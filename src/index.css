@@ -65,3 +65,52 @@
   72% { transform: rotate(-4deg); }
 }
 
+@keyframes splashWallpaperDrift {
+  0% {
+    transform: scale(1.16) translate3d(-2.5%, -1.5%, 0);
+  }
+  50% {
+    transform: scale(1.24) translate3d(2.5%, 1.5%, 0);
+  }
+  100% {
+    transform: scale(1.2) translate3d(-1.5%, 2%, 0);
+  }
+}
+
+@keyframes splashAuroraShift {
+  0% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(6%, 4%, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-3%, 5%, 0) scale(1.04);
+  }
+}
+
+@keyframes splashTitleReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes splashProgressFill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-motion-layer {
+    animation: none !important;
+  }
+}

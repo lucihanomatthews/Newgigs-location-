@@ -12,6 +12,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
 import { getFirestore, doc, setDoc, getDoc, getDocs, query, where, collection, addDoc, onSnapshot, getDocFromServer, updateDoc, deleteDoc, limit } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import splashWallpaperImg from './assets/images/newgigs_splash_wallpaper_1797416528215.jpg';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -44,8 +45,10 @@ interface FirestoreErrorInfo {
 }
 
 function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const errMsg = error instanceof Error ? error.message : String(error);
+  const isQuota = /quota|RESOURCE_EXHAUSTED|Free daily read units/i.test(errMsg);
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: errMsg,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -61,6 +64,9 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
     path
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (isQuota && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('firestore_quota_exceeded', { detail: { message: errMsg } }));
+  }
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -822,8 +828,29 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [activeTab, setActiveTab] = useState<'seekers' | 'referrals' | 'gigs' | 'market' | 'profile'>('gigs');
+  const [showLaunchSplash, setShowLaunchSplash] = useState(true);
+  const [splashFadingOut, setSplashFadingOut] = useState(false);
+  const [splashWallpaperError, setSplashWallpaperError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
+
+  useEffect(() => {
+    const fadeTimer = setTimeout(() => {
+      setSplashFadingOut(true);
+    }, 4550);
+    const hideTimer = setTimeout(() => {
+      setShowLaunchSplash(false);
+      if (mapInstanceRef.current) {
+        try {
+          mapInstanceRef.current.invalidateSize();
+        } catch {}
+      }
+    }, 5000);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(hideTimer);
+    };
+  }, []);
   
   const [seekersQuery, setSeekersQuery] = useState('');
   const [isSearchingSeekers, setIsSearchingSeekers] = useState(false);
@@ -1649,6 +1676,20 @@ export default function App() {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  const [quotaExceededNotice, setQuotaExceededNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const handleQuotaEvent = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      if (customEvent.detail?.message) {
+        setQuotaExceededNotice(customEvent.detail.message);
+      } else {
+        setQuotaExceededNotice('Firestore free tier quota limit exceeded. Running in offline/cached mode.');
+      }
+    };
+    window.addEventListener('firestore_quota_exceeded', handleQuotaEvent);
+    return () => window.removeEventListener('firestore_quota_exceeded', handleQuotaEvent);
+  }, []);
 
   // Test Firestore connection on startup
   useEffect(() => {
@@ -4443,6 +4484,218 @@ export default function App() {
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden', fontFamily: 'sans-serif', backgroundColor: '#ffffff', color: '#000000' }}>
+
+      {/* FIRESTORE QUOTA EXCEEDED FALLBACK NOTICE BANNER */}
+      {quotaExceededNotice && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          zIndex: 9998,
+          backgroundColor: '#fef2f2',
+          borderBottom: '2px solid #ef4444',
+          padding: '10px 16px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)',
+          fontSize: '13px',
+          color: '#b91c1c'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '16px' }}>⚠️</span>
+            <span><b>Cloud Sync Notice:</b> Firestore quota limit reached. The application is running in local offline-first fallback mode.</span>
+          </div>
+          <button
+            onClick={() => setQuotaExceededNotice(null)}
+            style={{
+              backgroundColor: '#ef4444',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '6px',
+              padding: '4px 10px',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* 5-SECOND NEWGIGS INTRO SPLASH SCREEN WITH BLURRED MOVING WALLPAPER */}
+      {showLaunchSplash && (
+        <div
+          aria-label="NewGiGs Loading Screen"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: '#020617',
+            opacity: splashFadingOut ? 0 : 1,
+            transition: 'opacity 0.45s ease-out',
+            pointerEvents: splashFadingOut ? 'none' : 'auto',
+            padding: '24px',
+            boxSizing: 'border-box'
+          }}
+        >
+          {/* Fallback Moving Gradient Mesh */}
+          <div
+            className="splash-motion-layer"
+            style={{
+              position: 'absolute',
+              inset: '-15%',
+              background: 'radial-gradient(circle at 24% 30%, rgba(16, 185, 129, 0.45), transparent 48%), radial-gradient(circle at 76% 65%, rgba(37, 99, 235, 0.5), transparent 52%), radial-gradient(circle at 50% 85%, rgba(245, 158, 11, 0.35), transparent 45%), linear-gradient(135deg, #020617 0%, #0f172a 55%, #064e3b 100%)',
+              filter: 'blur(36px)',
+              animation: 'splashAuroraShift 5.2s ease-in-out infinite alternate',
+              zIndex: 0
+            }}
+          />
+
+          {/* Moving Blurred Wallpaper Image */}
+          {!splashWallpaperError && (
+            <img
+              src={splashWallpaperImg}
+              alt="NewGiGs atmospheric cityscape background"
+              referrerPolicy="no-referrer"
+              onError={() => setSplashWallpaperError(true)}
+              className="splash-motion-layer"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                filter: 'blur(16px) saturate(1.22) brightness(0.88)',
+                animation: 'splashWallpaperDrift 5.2s ease-in-out infinite alternate',
+                transformOrigin: 'center center',
+                zIndex: 1
+              }}
+            />
+          )}
+
+          {/* Secondary Moving Blurred Accent Glow Layer */}
+          <div
+            className="splash-motion-layer"
+            style={{
+              position: 'absolute',
+              inset: '-10%',
+              background: 'radial-gradient(circle at 30% 40%, rgba(56, 189, 248, 0.24), transparent 42%), radial-gradient(circle at 70% 55%, rgba(16, 185, 129, 0.24), transparent 44%)',
+              filter: 'blur(42px)',
+              animation: 'splashAuroraShift 4.8s ease-in-out infinite alternate-reverse',
+              zIndex: 2,
+              pointerEvents: 'none'
+            }}
+          />
+
+          {/* Measured Contrast Scrim */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'linear-gradient(180deg, rgba(2, 6, 23, 0.48) 0%, rgba(2, 6, 23, 0.38) 50%, rgba(2, 6, 23, 0.72) 100%)',
+              backdropFilter: 'blur(8px)',
+              zIndex: 3,
+              pointerEvents: 'none'
+            }}
+          />
+
+          {/* Centered NewGiGs Wordmark Anchor */}
+          <div
+            style={{
+              position: 'relative',
+              zIndex: 4,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center',
+              animation: 'splashTitleReveal 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards'
+            }}
+          >
+            <div
+              style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '20px',
+                backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                border: '1px solid rgba(255, 255, 255, 0.24)',
+                backdropFilter: 'blur(12px)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: '18px',
+                boxShadow: '0 14px 36px rgba(2, 6, 23, 0.45)'
+              }}
+            >
+              <MapPin style={{ width: '32px', height: '32px', color: '#34d399' }} />
+            </div>
+
+            <h1
+              style={{
+                fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
+                fontSize: 'clamp(2.85rem, 9vw, 4.75rem)',
+                fontWeight: 800,
+                letterSpacing: '-0.03em',
+                lineHeight: 1.05,
+                margin: 0,
+                color: '#ffffff',
+                textShadow: '0 8px 28px rgba(2, 6, 23, 0.55)'
+              }}
+            >
+              New<span style={{ color: '#34d399' }}>GiGs</span>
+            </h1>
+
+            <div
+              style={{
+                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                marginTop: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '13px',
+                fontWeight: 500,
+                color: 'rgba(241, 245, 249, 0.88)',
+                letterSpacing: '0.02em'
+              }}
+            >
+              <span>Local Services</span>
+              <span aria-hidden="true">·</span>
+              <span>Market</span>
+              <span aria-hidden="true">·</span>
+              <span>Live Map</span>
+            </div>
+
+            {/* 5-Second Progress Indicator */}
+            <div
+              style={{
+                width: '164px',
+                height: '3px',
+                borderRadius: '9999px',
+                backgroundColor: 'rgba(255, 255, 255, 0.2)',
+                overflow: 'hidden',
+                marginTop: '28px'
+              }}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #34d399 0%, #38bdf8 100%)',
+                  transformOrigin: 'left center',
+                  animation: 'splashProgressFill 4.65s linear forwards'
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
       
       {/* MAIN CONTENT AREA */}
       <div style={{ position: 'absolute', inset: 0, bottom: '56px' }}>
