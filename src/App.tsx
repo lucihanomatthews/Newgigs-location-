@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet } from 'lucide-react';
+import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone } from 'lucide-react';
 
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -68,6 +68,15 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
     window.dispatchEvent(new CustomEvent('firestore_quota_exceeded', { detail: { message: errMsg } }));
   }
   throw new Error(JSON.stringify(errInfo));
+}
+
+function handleSnapshotError(error: unknown, context: string) {
+  const errMsg = error instanceof Error ? error.message : String(error);
+  const isQuota = /quota|RESOURCE_EXHAUSTED|Free daily read units/i.test(errMsg);
+  console.warn(`${context}:`, errMsg);
+  if (isQuota && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('firestore_quota_exceeded', { detail: { message: errMsg } }));
+  }
 }
 
 interface ServiceItem {
@@ -831,6 +840,7 @@ export default function App() {
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
   const [splashFadingOut, setSplashFadingOut] = useState(false);
   const [splashWallpaperError, setSplashWallpaperError] = useState(false);
+  const [showTrustBoard, setShowTrustBoard] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
 
@@ -840,6 +850,7 @@ export default function App() {
     }, 4550);
     const hideTimer = setTimeout(() => {
       setShowLaunchSplash(false);
+      setShowTrustBoard(true);
       if (mapInstanceRef.current) {
         try {
           mapInstanceRef.current.invalidateSize();
@@ -966,6 +977,39 @@ export default function App() {
   const [myReferralRecord, setMyReferralRecord] = useState<ReferralJoin | null>(null);
   const [referralStatusFilter, setReferralStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'frozen'>('all');
   const [copiedInviteLink, setCopiedInviteLink] = useState(false);
+  const [customSubMonthlyFee, setCustomSubMonthlyFee] = useState<number>(() => {
+    const saved = localStorage.getItem('osm_custom_sub_fee');
+    return saved ? parseFloat(saved) : 0;
+  });
+  const [subscriptionFeeModalOpen, setSubscriptionFeeModalOpen] = useState(false);
+  const [tempFeeInput, setTempFeeInput] = useState('');
+  const [referralLinkHidden, setReferralLinkHidden] = useState<boolean>(() => localStorage.getItem('osm_ref_link_hidden') === 'true');
+  const [referralsMenuOpen, setReferralsMenuOpen] = useState(false);
+  const [referralsPhoneSubView, setReferralsPhoneSubView] = useState<'grid' | 'invite' | 'profit' | 'standing' | 'safety'>('grid');
+
+  const handleDownloadFile = (dataUrl: string, fileName: string) => {
+    try {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch {
+      alert('Unable to download file.');
+    }
+  };
+
+  const getSubscriptionCountdown = (createdAt?: string) => {
+    const start = createdAt ? new Date(createdAt).getTime() : Date.now() - 86400000;
+    const expiry = start + (30 * 24 * 60 * 60 * 1000);
+    const diff = expiry - Date.now();
+    if (diff <= 0) return 'Renewal Due / Active';
+    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+    return `${days}d ${hours}h ${mins}m remaining`;
+  };
   const [selectedReferralReview, setSelectedReferralReview] = useState<ReferralJoin | null>(null);
   const [focusedAttachment, setFocusedAttachment] = useState<{ label: string; fileType: string; dataUrl: string } | null>(null);
   const [attachmentZoom, setAttachmentZoom] = useState(1);
@@ -1781,7 +1825,7 @@ export default function App() {
         }
       }
     }, (err) => {
-      console.warn('Services sync error:', err);
+      handleSnapshotError(err, 'Services sync error');
     });
     return () => unsub();
   }, []);
@@ -1863,7 +1907,7 @@ export default function App() {
         }
       }
     }, (err) => {
-      console.warn('Market listings sync error:', err);
+      handleSnapshotError(err, 'Market listings sync error');
     });
     return () => unsub();
   }, []);
@@ -1902,7 +1946,7 @@ export default function App() {
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setJoinedReferrals(list);
     }, (err) => {
-      console.warn('Referrals sync error:', err);
+      handleSnapshotError(err, 'Referrals sync error');
     });
 
     const myReferralDocRef = doc(db, 'referrals', currentUid);
@@ -1933,7 +1977,7 @@ export default function App() {
         setMyReferralRecord(null);
       }
     }, (err) => {
-      console.warn('My referral status sync error:', err);
+      handleSnapshotError(err, 'My referral status sync error');
     });
 
     // Real-time Market Viewing & Buy Requests for Owner
@@ -1973,7 +2017,7 @@ export default function App() {
         });
       }
     }, (err) => {
-      console.warn('Incoming market requests sync error:', err);
+      handleSnapshotError(err, 'Incoming market requests sync error');
     });
 
     // Real-time Market Viewing & Buy Requests sent by Current User (Buyer)
@@ -2006,7 +2050,7 @@ export default function App() {
         }
       }
     }, (err) => {
-      console.warn('Sent market requests sync error:', err);
+      handleSnapshotError(err, 'Sent market requests sync error');
     });
 
     return () => {
@@ -2021,7 +2065,20 @@ export default function App() {
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       setCurrentUid(firebaseUser ? firebaseUser.uid : null);
-      if (firebaseUser) {
+      if (!firebaseUser) return;
+
+      const cacheKey = `osm_user_profile_cache_${firebaseUser.uid}`;
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          setUserProfile(parsed);
+          setProfileForm(parsed);
+          if (parsed.isVerified) setAuthStep('verified_profile');
+        }
+      } catch {}
+
+      try {
         const userDocRef = doc(db, 'users', firebaseUser.uid);
         const userDoc = await getDoc(userDocRef);
         const activeRefUid = extractReferrerId(invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
@@ -2034,6 +2091,10 @@ export default function App() {
             : data;
           setUserProfile(mergedData);
           setProfileForm(mergedData);
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(mergedData));
+          } catch {}
+
           if (mergedData.countryCode) {
             const mapped = getCurrencyForCountryCode(mergedData.countryCode, mergedData.countryName);
             setUserCountryCode(mapped.countryCode);
@@ -2080,27 +2141,32 @@ export default function App() {
           };
           setUserProfile(initialProfile);
           setProfileForm(initialProfile);
-          await setDoc(userDocRef, initialProfile);
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(initialProfile));
+          } catch {}
+          await setDoc(userDocRef, initialProfile).catch(() => {});
         }
+      } catch (err) {
+        console.warn('Non-blocking onAuthStateChanged Firestore profile sync skipped:', err);
+      }
 
-        // Bring user's services back online on login unless manually turned off
-        try {
-          const userServicesSnap = await getDocs(
-            query(collection(db, 'services'), where('userId', '==', firebaseUser.uid))
-          );
-          const restorePromises: Promise<void>[] = [];
-          userServicesSnap.forEach((svcDoc) => {
-            const svcData = svcDoc.data();
-            if (!svcData.manuallyOffline && svcData.isOnline === false) {
-              restorePromises.push(updateDoc(doc(db, 'services', svcDoc.id), { isOnline: true }));
-            }
-          });
-          if (restorePromises.length > 0) {
-            await Promise.all(restorePromises);
+      // Bring user's services back online on login (non-blocking)
+      try {
+        const userServicesSnap = await getDocs(
+          query(collection(db, 'services'), where('userId', '==', firebaseUser.uid))
+        );
+        const restorePromises: Promise<void>[] = [];
+        userServicesSnap.forEach((svcDoc) => {
+          const svcData = svcDoc.data();
+          if (!svcData.manuallyOffline && svcData.isOnline === false) {
+            restorePromises.push(updateDoc(doc(db, 'services', svcDoc.id), { isOnline: true }));
           }
-        } catch (err) {
-          console.warn('Error restoring service online status:', err);
+        });
+        if (restorePromises.length > 0) {
+          await Promise.all(restorePromises);
         }
+      } catch (err) {
+        console.warn('Error restoring service online status (quota/offline):', err);
       }
     });
     return () => unsubAuth();
@@ -2186,7 +2252,7 @@ export default function App() {
         }
       });
     }, (err) => {
-      console.warn('Hire requests sync error:', err);
+      handleSnapshotError(err, 'Hire requests sync error');
     });
     return () => unsub();
   }, [currentUid]);
@@ -2226,41 +2292,48 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     try {
       const provider = new GoogleAuthProvider();
-      // Prompt user to select an account so they can sign in with different Google accounts
       provider.setCustomParameters({ prompt: 'select_account' });
       const result = await signInWithPopup(auth, provider);
       const user = result.user;
 
-      // Check if user already exists and is verified
-      const userDocRef = doc(db, 'users', user.uid);
-      const userDoc = await getDoc(userDocRef);
-      if (userDoc.exists()) {
-        const data = userDoc.data() as UserProfile;
-        if (data.isVerified) {
-          // Remember verified user: do not let user register again, direct straight to verified profile!
-          setUserProfile(data);
-          setProfileForm(data);
-          setAuthStep('verified_profile');
-          setSuccessMessage(`Welcome back, ${data.name || 'User'}! You are signed in.`);
-          setSuccessModalOpen(true);
-          setActiveTab('gigs');
-          return;
-        }
-      }
-
+      setCurrentUid(user.uid);
       const activeRefUid = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
       const validReferrer = activeRefUid && activeRefUid !== user.uid ? activeRefUid : undefined;
 
-      // If new or not yet verified, prepare profile and direct to selfie verification
-      setUserProfile(prev => ({
-        ...prev,
+      const baseProfile: UserProfile = {
         email: user.email || '',
-        name: user.displayName?.split(' ')[0] || prev.name || 'Google',
-        surname: user.displayName?.split(' ').slice(1).join(' ') || prev.surname || 'User',
-        selfieUrl: user.photoURL || prev.selfieUrl,
+        name: user.displayName?.split(' ')[0] || 'Google',
+        surname: user.displayName?.split(' ').slice(1).join(' ') || 'User',
+        location: '',
+        contact: '',
+        selfieUrl: user.photoURL || null,
+        idDocumentUploaded: false,
+        isVerified: false,
+        isLocked: false,
         ...(validReferrer ? { referredBy: validReferrer } : {})
-      }));
+      };
+      setUserProfile(baseProfile);
+      setProfileForm(baseProfile);
       setAuthStep('verify_selfie');
+
+      // Non-blocking background check for existing verified profile
+      try {
+        const userDocRef = doc(db, 'users', user.uid);
+        const userDoc = await getDoc(userDocRef);
+        if (userDoc.exists()) {
+          const data = userDoc.data() as UserProfile;
+          if (data.isVerified) {
+            setUserProfile(data);
+            setProfileForm(data);
+            setAuthStep('verified_profile');
+            setSuccessMessage(`Welcome back, ${data.name || 'User'}! You are signed in.`);
+            setSuccessModalOpen(true);
+            setActiveTab('gigs');
+          }
+        }
+      } catch (docErr) {
+        console.warn('Non-blocking Google sign-in user doc check skipped (quota/offline):', docErr);
+      }
     } catch (err: any) {
       console.warn('Google Sign-In popup error:', err);
       if (err.code !== 'auth/popup-closed-by-user') {
@@ -4453,6 +4526,8 @@ export default function App() {
     }
   };
 
+  const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : getSubscriptionProfitPerReferral(activeCurrency);
+
   const filteredJoinedReferrals = joinedReferrals.filter(ref => {
     if (referralStatusFilter !== 'all' && ref.status !== referralStatusFilter) return false;
     const q = referralsQuery.trim().toLowerCase();
@@ -4693,6 +4768,242 @@ export default function App() {
                 }}
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* POP-UP BOARD: EXPLAINS APP IS SELF-FUNDED, SAFE & TRUSTED */}
+      {showTrustBoard && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="NewGiGs Safe & Self-Funded Information Board"
+          onClick={() => {
+            playClickSound();
+            setShowTrustBoard(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9995,
+            backgroundColor: 'rgba(15, 23, 42, 0.75)',
+            backdropFilter: 'blur(10px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+            animation: 'fadeIn 0.28s ease-out'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '26px',
+              width: '100%',
+              maxWidth: '470px',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              padding: '24px 22px',
+              boxShadow: '0 25px 60px -12px rgba(15, 23, 42, 0.45)',
+              border: '1.5px solid #d1fae5',
+              position: 'relative',
+              boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+              animation: 'bounceIn 0.32s ease-out'
+            }}
+          >
+            {/* Top Close Button */}
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setShowTrustBoard(false);
+              }}
+              style={{
+                position: 'absolute',
+                top: '16px',
+                right: '16px',
+                width: '32px',
+                height: '32px',
+                borderRadius: '50%',
+                backgroundColor: '#f1f5f9',
+                color: '#64748b',
+                border: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transition: 'background-color 0.2s'
+              }}
+              title="Close"
+              aria-label="Close Trust Board"
+            >
+              <X style={{ width: '18px', height: '18px' }} />
+            </button>
+
+            {/* Header Badge & Title */}
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px', paddingRight: '36px' }}>
+              <div style={{
+                width: '52px',
+                height: '52px',
+                borderRadius: '16px',
+                backgroundColor: '#ecfdf5',
+                color: '#059669',
+                border: '1.5px solid #a7f3d0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                boxShadow: '0 4px 12px rgba(16, 185, 129, 0.18)'
+              }}>
+                <ShieldCheck style={{ width: '28px', height: '28px' }} />
+              </div>
+              <div>
+                <span style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  fontSize: '10px',
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  color: '#047857',
+                  backgroundColor: '#d1fae5',
+                  padding: '3px 9px',
+                  borderRadius: '9999px',
+                  marginBottom: '4px'
+                }}>
+                  <Sparkles style={{ width: '11px', height: '11px' }} /> 100% Self-Funded &amp; Trusted
+                </span>
+                <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', margin: '2px 0 0 0', lineHeight: 1.25 }}>
+                  Welcome to NewGiGs
+                </h3>
+                <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0' }}>
+                  Independent, Safe &amp; Community Verified
+                </p>
+              </div>
+            </div>
+
+            {/* Main Statement Cards */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {/* Card 1: 100% Self-Funded */}
+              <div style={{
+                backgroundColor: '#f8fafc',
+                borderRadius: '16px',
+                padding: '14px 16px',
+                border: '1px solid #e2e8f0',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#fef3c7', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Award style={{ width: '15px', height: '15px' }} />
+                  </div>
+                  <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                    100% Independently Self-Funded
+                  </h4>
+                </div>
+                <p style={{ fontSize: '12px', color: '#334155', lineHeight: 1.5, margin: 0 }}>
+                  NewGiGs is wholly self-funded and community-focused. We operate without corporate venture pressure or surveillance ad models, and <strong>we never sell or monetize your personal information</strong> to third parties.
+                </p>
+              </div>
+
+              {/* Card 2: Safe & Identity-Verified */}
+              <div style={{
+                backgroundColor: '#f0fdf4',
+                borderRadius: '16px',
+                padding: '14px 16px',
+                border: '1px solid #bbf7d0',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#dcfce7', color: '#15803d', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <ShieldCheck style={{ width: '15px', height: '15px' }} />
+                  </div>
+                  <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#14532d', margin: 0 }}>
+                    Safe, Scam-Free &amp; Verified
+                  </h4>
+                </div>
+                <p style={{ fontSize: '12px', color: '#166534', lineHeight: 1.5, margin: 0 }}>
+                  Every service provider, marketplace seller, and referral passes live face selfie validation and official ID document checks. This protects our community from fraud, spam bots, and fake listings.
+                </p>
+              </div>
+
+              {/* Card 3: Transparent Community Trust Network */}
+              <div style={{
+                backgroundColor: '#eff6ff',
+                borderRadius: '16px',
+                padding: '14px 16px',
+                border: '1px solid #bfdbfe',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#dbeafe', color: '#1d4ed8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Users style={{ width: '15px', height: '15px' }} />
+                  </div>
+                  <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#1e3a8a', margin: 0 }}>
+                    Trusted Local Community
+                  </h4>
+                </div>
+                <p style={{ fontSize: '12px', color: '#1e40af', lineHeight: 1.5, margin: 0 }}>
+                  Directly connect with local tradespeople, explore local market goods with photo slideshows, and track service arrivals with real-time road navigation so you always know who is arriving.
+                </p>
+              </div>
+            </div>
+
+            {/* Trust Checklist Bullets */}
+            <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '12px 14px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#334155' }}>
+                <CheckCircle2 style={{ width: '15px', height: '15px', color: '#059669', flexShrink: 0 }} />
+                <span>Zero third-party trackers or corporate data harvesting</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#334155' }}>
+                <CheckCircle2 style={{ width: '15px', height: '15px', color: '#059669', flexShrink: 0 }} />
+                <span>Mandatory live face selfie &amp; ID verification checks</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#334155' }}>
+                <CheckCircle2 style={{ width: '15px', height: '15px', color: '#059669', flexShrink: 0 }} />
+                <span>Transparent referral profits &amp; direct community connections</span>
+              </div>
+            </div>
+
+            {/* Action Button */}
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setShowTrustBoard(false);
+              }}
+              style={{
+                width: '100%',
+                padding: '13px',
+                backgroundColor: '#0f172a',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '14px',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                boxShadow: '0 4px 14px rgba(15, 23, 42, 0.25)',
+                transition: 'transform 0.1s ease'
+              }}
+            >
+              <CheckCircle2 style={{ width: '16px', height: '16px', color: '#34d399' }} />
+              Got It, Continue to NewGiGs
+            </button>
           </div>
         </div>
       )}
@@ -5587,402 +5898,761 @@ export default function App() {
         )}
 
         {/* Referrals Tab - Only Shows Referrals Who Joined Through User's Link */}
-        {activeTab === 'referrals' && (
-          <div style={{ width: '100%', height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', backgroundColor: '#f1f5f9', boxSizing: 'border-box', overflow: 'hidden' }}>
-            {/* Background Wallpaper & Blurred Icons */}
-            <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)', zIndex: 0, pointerEvents: 'none' }} />
-            <div style={{ position: 'absolute', top: '12%', left: '12%', filter: 'blur(8px)', opacity: 0.25, transform: 'rotate(-15deg)', zIndex: 1, pointerEvents: 'none' }}>
-              <Share2 style={{ width: '96px', height: '96px', color: '#0f172a' }} />
-            </div>
-            <div style={{ position: 'absolute', top: '52%', left: '74%', filter: 'blur(10px)', opacity: 0.25, transform: 'rotate(20deg)', zIndex: 1, pointerEvents: 'none' }}>
-              <ShieldCheck style={{ width: '104px', height: '104px', color: '#0f172a' }} />
-            </div>
-            <div style={{ position: 'absolute', bottom: '12%', left: '18%', filter: 'blur(9px)', opacity: 0.25, transform: 'rotate(-25deg)', zIndex: 1, pointerEvents: 'none' }}>
-              <Award style={{ width: '96px', height: '96px', color: '#0f172a' }} />
-            </div>
+        {/* Referrals Tab - Shows Only Referrals Under Search Bar, Other Features in 3-Bar Phone Menu */}
+        {activeTab === 'referrals' && (() => {
+          const approvedReferrals = joinedReferrals.filter(r => r.status === 'approved');
+          const pendingReferrals = joinedReferrals.filter(r => r.status === 'pending');
+          const defaultProfit = getSubscriptionProfitPerReferral(activeCurrency);
+          const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : defaultProfit;
+          const totalProfitBalance = approvedReferrals.length * perReferralProfit;
 
-            {/* FIXED TOP HEADER WITH IDENTICAL SEARCH BAR AS SEEKERS */}
-            <div style={{ position: 'relative', zIndex: 10, width: '100%', padding: '16px 16px 12px 16px', backgroundColor: 'rgba(241, 245, 249, 0.88)', backdropFilter: 'blur(12px)', borderBottom: '1px solid rgba(226, 232, 240, 0.8)', boxSizing: 'border-box', flexShrink: 0 }}>
-              <div style={{ maxWidth: '600px', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px', boxSizing: 'border-box' }}>
-                <form onSubmit={handleReferralsSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 4px 15px rgba(0, 0, 0, 0.08)', border: '1px solid #cbd5e1', boxSizing: 'border-box', width: '100%' }}>
-                  <input
-                    type="text"
-                    value={referralsQuery}
-                    onChange={(e) => setReferralsQuery(e.target.value)}
-                    placeholder="Search referrals who joined via your link..."
-                    style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', color: '#000000', minWidth: 0 }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={isSearchingReferrals}
-                    onClick={() => playClickSound()}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                    title="Search Referrals"
+          return (
+            <div style={{ width: '100%', height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', backgroundColor: '#f1f5f9', boxSizing: 'border-box', overflow: 'hidden' }}>
+              {/* Background Wallpaper & Blurred Icons */}
+              <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)', zIndex: 0, pointerEvents: 'none' }} />
+              <div style={{ position: 'absolute', top: '12%', left: '12%', filter: 'blur(8px)', opacity: 0.25, transform: 'rotate(-15deg)', zIndex: 1, pointerEvents: 'none' }}>
+                <Share2 style={{ width: '96px', height: '96px', color: '#0f172a' }} />
+              </div>
+              <div style={{ position: 'absolute', top: '52%', left: '74%', filter: 'blur(10px)', opacity: 0.25, transform: 'rotate(20deg)', zIndex: 1, pointerEvents: 'none' }}>
+                <ShieldCheck style={{ width: '104px', height: '104px', color: '#0f172a' }} />
+              </div>
+              <div style={{ position: 'absolute', bottom: '12%', left: '18%', filter: 'blur(9px)', opacity: 0.25, transform: 'rotate(-25deg)', zIndex: 1, pointerEvents: 'none' }}>
+                <Award style={{ width: '96px', height: '96px', color: '#0f172a' }} />
+              </div>
+
+              {/* 3-BAR PHONE MAIN MENU DRAWER MODAL */}
+              {referralsMenuOpen && (
+                <div
+                  onClick={() => {
+                    playClickSound();
+                    setReferralsMenuOpen(false);
+                  }}
+                  style={{
+                    position: 'fixed',
+                    inset: 0,
+                    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+                    backdropFilter: 'blur(8px)',
+                    zIndex: 3500,
+                    display: 'flex',
+                    alignItems: 'stretch',
+                    justifyContent: 'flex-start',
+                    animation: 'fadeIn 0.2s ease-out'
+                  }}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      width: '100%',
+                      maxWidth: '310px',
+                      backgroundColor: '#f8fafc',
+                      height: '100%',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      boxShadow: '10px 0 30px rgba(0,0,0,0.25)',
+                      animation: 'slideInLeft 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+                      boxSizing: 'border-box',
+                      overflow: 'hidden'
+                    }}
                   >
-                    {isSearchingReferrals ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : <Search style={{ width: '18px', height: '18px' }} />}
-                  </button>
-                </form>
-
-                {/* Personal Invite Link Bar + Social Media Share Icons */}
-                {currentUid ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', backgroundColor: '#ffffff', border: '1px solid #ddd6fe', borderRadius: '14px', padding: '10px 12px', boxShadow: '0 2px 8px rgba(124, 58, 237, 0.08)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                        <Link2 style={{ width: '15px', height: '15px', color: '#7c3aed', flexShrink: 0 }} />
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ fontSize: '10px', fontWeight: 700, color: '#6d28d9', textTransform: 'uppercase' }}>Your Referral Invite Link</div>
-                          <div style={{ fontSize: '12px', color: '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userReferralInviteUrl}</div>
+                    {/* Phone Menu Header Bar (Smaller & Sleeker) */}
+                    <div style={{ padding: '10px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%)', color: '#ffffff', flexShrink: 0 }}>
+                      {referralsPhoneSubView === 'grid' ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Smartphone style={{ width: '15px', height: '15px', color: '#a7f3d0' }} />
+                          </div>
+                          <div>
+                            <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>Features Hub</div>
+                            <div style={{ fontSize: '10px', color: '#c4b5fd', fontWeight: 600 }}>Phone Main Menu</div>
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setReferralsPhoneSubView('grid');
+                          }}
+                          style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: '6px', padding: '4px 8px', color: '#ffffff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          <ChevronLeft style={{ width: '14px', height: '14px' }} />
+                          Main Menu
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
                           playClickSound();
-                          handleCopyInviteLink();
+                          setReferralsMenuOpen(false);
                         }}
-                        style={{ backgroundColor: copiedInviteLink ? '#059669' : '#7c3aed', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                        style={{ width: '26px', height: '26px', borderRadius: '8px', border: 'none', backgroundColor: 'rgba(255,255,255,0.15)', color: '#ffffff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        title="Close menu"
+                        aria-label="Close menu"
                       >
-                        {copiedInviteLink ? <><Check style={{ width: '13px', height: '13px' }} /> Copied</> : <><Copy style={{ width: '13px', height: '13px' }} /> Copy Link</>}
+                        <X style={{ width: '14px', height: '14px' }} />
                       </button>
                     </div>
 
-                    {/* Social Media Share Icons Directly Under Referral Link */}
-                    {(() => {
-                      const encodedUrl = encodeURIComponent(userReferralInviteUrl);
-                      const shareText = encodeURIComponent('Join my trusted network and verify your account via my referral link:');
-                      const socialLinks = [
-                        {
-                          name: 'WhatsApp',
-                          href: `https://wa.me/?text=${shareText}%20${encodedUrl}`,
-                          bg: '#25D366',
-                          color: '#ffffff',
-                          svg: (
-                            <svg viewBox="0 0 24 24" style={{ width: '16px', height: '16px', fill: 'currentColor' }}>
-                              <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.79 14.08c-.24.68-1.42 1.3-1.97 1.38-.52.08-1.18.11-1.9-.12-.44-.14-1-.33-1.72-.64-3.03-1.31-5.01-4.38-5.16-4.58-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.28-.3.61-.38.81-.38.2 0 .4 0 .58.01.19.01.44-.07.69.53.26.62.88 2.14.95 2.29.08.15.13.33.03.53-.1.2-.15.33-.3.5-.15.18-.32.4-.45.54-.15.15-.31.31-.13.62.18.3.79 1.3 1.7 2.11 1.17 1.04 2.16 1.36 2.47 1.51.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.4-.25.68-.15.28.1 1.77.83 2.07.98.3.15.5.23.58.35.08.13.08.73-.16 1.41z" />
-                            </svg>
-                          )
-                        },
-                        {
-                          name: 'Facebook',
-                          href: `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`,
-                          bg: '#1877F2',
-                          color: '#ffffff',
-                          svg: (
-                            <svg viewBox="0 0 24 24" style={{ width: '16px', height: '16px', fill: 'currentColor' }}>
-                              <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.13 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.51 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.77l-.44 2.89h-2.33v6.99C18.34 21.13 22 16.99 22 12z" />
-                            </svg>
-                          )
-                        },
-                        {
-                          name: 'X',
-                          href: `https://twitter.com/intent/tweet?text=${shareText}&url=${encodedUrl}`,
-                          bg: '#0f172a',
-                          color: '#ffffff',
-                          svg: (
-                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: 'currentColor' }}>
-                              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                            </svg>
-                          )
-                        },
-                        {
-                          name: 'LinkedIn',
-                          href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodedUrl}`,
-                          bg: '#0A66C2',
-                          color: '#ffffff',
-                          svg: (
-                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: 'currentColor' }}>
-                              <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
-                            </svg>
-                          )
-                        },
-                        {
-                          name: 'Telegram',
-                          href: `https://t.me/share/url?url=${encodedUrl}&text=${shareText}`,
-                          bg: '#26A5E4',
-                          color: '#ffffff',
-                          svg: (
-                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: 'currentColor' }}>
-                              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.12.03-1.99 1.27-5.62 3.72-.53.36-1.01.54-1.44.53-.47-.01-1.38-.27-2.06-.49-.83-.27-1.49-.42-1.43-.88.03-.24.37-.48 1.02-.73 4.01-1.75 6.68-2.9 8.03-3.46 3.82-1.59 4.61-1.87 5.13-1.88.11 0 .37.03.54.17.14.12.18.28.2.45-.01.07-.01.14-.02.2z" />
-                            </svg>
-                          )
-                        },
-                        {
-                          name: 'Email',
-                          href: `mailto:?subject=${encodeURIComponent('Join my network')}&body=${shareText}%20${encodedUrl}`,
-                          bg: '#64748b',
-                          color: '#ffffff',
-                          svg: <Mail style={{ width: '15px', height: '15px' }} />
-                        }
-                      ];
-                      return (
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', paddingTop: '6px', borderTop: '1px solid #f1f5f9', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>Share link to build network:</span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            {socialLinks.map((social) => (
-                              <a
-                                key={social.name}
-                                href={social.href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() => playClickSound()}
-                                title={`Share on ${social.name}`}
-                                aria-label={`Share referral link on ${social.name}`}
-                                style={{
-                                  width: '32px',
-                                  height: '32px',
-                                  borderRadius: '50%',
-                                  backgroundColor: social.bg,
-                                  color: social.color,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  textDecoration: 'none',
-                                  boxShadow: '0 2px 6px rgba(15,23,42,0.16)',
-                                  transition: 'transform 0.15s'
+                    {/* Phone Menu Content View (Compact) */}
+                    <div style={{ flex: 1, overflowY: 'auto', boxSizing: 'border-box' }}>
+                      {referralsPhoneSubView === 'grid' ? (
+                        /* PHONE MAIN MENU APP LAUNCHER GRID (COMPACT) */
+                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          {/* Mini Status & Total Profit Widget */}
+                          <div
+                            onClick={() => {
+                              playClickSound();
+                              setReferralsPhoneSubView('profit');
+                            }}
+                            style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #065f46 100%)', borderRadius: '12px', padding: '10px 12px', color: '#ffffff', cursor: 'pointer', boxShadow: '0 4px 14px rgba(15,23,42,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid rgba(255,255,255,0.15)' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(16, 185, 129, 0.25)', color: '#6ee7b7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                <Wallet style={{ width: '15px', height: '15px' }} />
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '9px', fontWeight: 800, color: '#a7f3d0', textTransform: 'uppercase', letterSpacing: '0.02em' }}>Subscription Profit</div>
+                                <div style={{ fontSize: '15px', fontWeight: 800, color: '#ffffff', marginTop: '1px' }}>
+                                  {formatCurrencyBalance(totalProfitBalance, activeCurrency)}
+                                </div>
+                              </div>
+                            </div>
+                            <div style={{ textAlign: 'right' }}>
+                              <span style={{ fontSize: '9px', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.18)', padding: '2px 6px', borderRadius: '9999px' }}>
+                                {activeCurrency.code}
+                              </span>
+                              <div style={{ fontSize: '9px', color: '#c4b5fd', marginTop: '3px', fontWeight: 600 }}>Tap to View</div>
+                            </div>
+                          </div>
+
+                          {/* App Icon Grid (Phone Main Menu Style - Smaller) */}
+                          <div>
+                            <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px', paddingLeft: '2px' }}>
+                              App Feature Launcher
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px 4px', justifyItems: 'center' }}>
+                              {/* 1. Invite & Share App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setReferralsPhoneSubView('invite');
                                 }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
                               >
-                                {social.svg}
-                              </a>
-                            ))}
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #a855f7 0%, #7c3aed 100%)', boxShadow: '0 4px 12px rgba(124, 58, 237, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Share2 style={{ width: '20px', height: '20px' }} />
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Invite &amp; Share</span>
+                                <span style={{ fontSize: '8.5px', color: '#6d28d9', fontWeight: 600 }}>Social Link</span>
+                              </button>
+
+                              {/* 2. Total Profit App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setReferralsPhoneSubView('profit');
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Wallet style={{ width: '20px', height: '20px' }} />
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Total Profit</span>
+                                <span style={{ fontSize: '8.5px', color: '#059669', fontWeight: 600 }}>Earnings</span>
+                              </button>
+
+                              {/* 3. Referrals Directory App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setReferralsMenuOpen(false);
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Users style={{ width: '20px', height: '20px' }} />
+                                  <span style={{ position: 'absolute', top: '-3px', right: '-3px', backgroundColor: '#ef4444', color: '#ffffff', fontSize: '8.5px', fontWeight: 800, padding: '1px 5px', borderRadius: '9999px', border: '1.5px solid #ffffff' }}>
+                                    {joinedReferrals.length}
+                                  </span>
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Referrals</span>
+                                <span style={{ fontSize: '8.5px', color: '#2563eb', fontWeight: 600 }}>Directory</span>
+                              </button>
+
+                              {/* 4. My Standing App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setReferralsPhoneSubView('standing');
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', boxShadow: '0 4px 12px rgba(217, 119, 6, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <ShieldCheck style={{ width: '20px', height: '20px' }} />
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>My Standing</span>
+                                <span style={{ fontSize: '8.5px', color: '#d97706', fontWeight: 600 }}>Verified</span>
+                              </button>
+
+                              {/* 5. Safety & Trust App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setReferralsPhoneSubView('safety');
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Award style={{ width: '20px', height: '20px' }} />
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Safety &amp; Trust</span>
+                                <span style={{ fontSize: '8.5px', color: '#4f46e5', fontWeight: 600 }}>Self-Funded</span>
+                              </button>
+
+                              {/* 6. Edit Sub Fee App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setTempFeeInput(String(perReferralProfit));
+                                  setSubscriptionFeeModalOpen(true);
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)', boxShadow: '0 4px 12px rgba(8, 145, 178, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Coins style={{ width: '20px', height: '20px' }} />
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Set Sub Fee</span>
+                                <span style={{ fontSize: '8.5px', color: '#0891b2', fontWeight: 600 }}>Monthly Rate</span>
+                              </button>
+
+                              {/* 7. Copy Invite Link App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  handleCopyInviteLink();
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: copiedInviteLink ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'linear-gradient(135deg, #ec4899 0%, #db2777 100%)', boxShadow: '0 4px 12px rgba(219, 39, 119, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  {copiedInviteLink ? <Check style={{ width: '20px', height: '20px' }} /> : <Copy style={{ width: '20px', height: '20px' }} />}
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>{copiedInviteLink ? 'Copied!' : 'Copy Link'}</span>
+                                <span style={{ fontSize: '8.5px', color: '#db2777', fontWeight: 600 }}>1-Tap</span>
+                              </button>
+
+                              {/* 8. Quick Share App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  handleNativeShareInviteLink();
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', boxShadow: '0 4px 12px rgba(22, 163, 74, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Link2 style={{ width: '20px', height: '20px' }} />
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Quick Share</span>
+                                <span style={{ fontSize: '8.5px', color: '#16a34a', fontWeight: 600 }}>Socials</span>
+                              </button>
+
+                              {/* 9. Platform Safety & Info App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setActiveFeatureInfo('referrals');
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #64748b 0%, #334155 100%)', boxShadow: '0 4px 12px rgba(51, 65, 85, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Info style={{ width: '20px', height: '20px' }} />
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
+                                <span style={{ fontSize: '8.5px', color: '#475569', fontWeight: 600 }}>Safety</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Quick Bottom Card: Referrals Directory Direct Link (Compact) */}
+                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '10px 12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>Joined Members</div>
+                              <span style={{ fontSize: '9px', fontWeight: 800, backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '1px 6px', borderRadius: '9999px' }}>
+                                {joinedReferrals.length} Total
+                              </span>
+                            </div>
+                            <p style={{ fontSize: '10px', color: '#64748b', margin: 0, lineHeight: 1.35 }}>
+                              Review face selfies &amp; government ID documents, check subscription countdown timers, and freeze/unfreeze accounts under the search bar.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setReferralsMenuOpen(false);
+                              }}
+                              style={{ width: '100%', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '7px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                            >
+                              <Users style={{ width: '13px', height: '13px' }} /> View Referrals Under Search Bar
+                            </button>
+                          </div>
+                        </div>
+                      ) : referralsPhoneSubView === 'invite' ? (
+                        /* INVITE LINK & SOCIAL SHARING SUB-VIEW (INSIDE PHONE MENU - COMPACT) */
+                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#fae8ff', color: '#a21caf', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <Share2 style={{ width: '14px', height: '14px' }} />
+                            </div>
+                            <div>
+                              <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Invite Link &amp; Sharing</h3>
+                              <p style={{ fontSize: '10px', color: '#6d28d9', margin: 0 }}>Build your network with your unique link</p>
+                            </div>
+                          </div>
+
+                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '10px', border: '1px solid #ddd6fe', boxShadow: '0 2px 8px rgba(124, 58, 237, 0.06)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ fontSize: '9px', fontWeight: 800, color: '#6d28d9', textTransform: 'uppercase' }}>Your Personal Invite Link</div>
+                            <div style={{ fontSize: '11px', color: '#334155', backgroundColor: '#f8fafc', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {referralLinkHidden ? '••••••••••••••••••••••••••••••••' : userReferralInviteUrl}
+                            </div>
+                            <div style={{ display: 'flex', gap: '5px' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setReferralLinkHidden(h => {
+                                    const next = !h;
+                                    localStorage.setItem('osm_ref_link_hidden', String(next));
+                                    return next;
+                                  });
+                                }}
+                                style={{ backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '6px 8px', fontSize: '10px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px' }}
+                              >
+                                {referralLinkHidden ? <Eye style={{ width: '12px', height: '12px' }} /> : <EyeOff style={{ width: '12px', height: '12px' }} />}
+                                {referralLinkHidden ? 'Reveal' : 'Hide'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  handleCopyInviteLink();
+                                }}
+                                style={{ flex: 1, backgroundColor: copiedInviteLink ? '#059669' : '#7c3aed', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                              >
+                                {copiedInviteLink ? <><Check style={{ width: '12px', height: '12px' }} /> Copied</> : <><Copy style={{ width: '12px', height: '12px' }} /> Copy Link</>}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Social Media Sharing Channels (Compact) */}
+                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '10px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>1-Tap Social Share Channels:</div>
+                            {(() => {
+                              const encodedUrl = encodeURIComponent(userReferralInviteUrl);
+                              const shareText = encodeURIComponent('Join my trusted network and verify your account via my referral link:');
+                              const socialLinks = [
+                                { name: 'WhatsApp', href: `https://wa.me/?text=${shareText}%20${encodedUrl}`, bg: '#25D366' },
+                                { name: 'Facebook', href: `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`, bg: '#1877F2' },
+                                { name: 'X', href: `https://twitter.com/intent/tweet?text=${shareText}&url=${encodedUrl}`, bg: '#0f172a' },
+                                { name: 'LinkedIn', href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodedUrl}`, bg: '#0A66C2' },
+                                { name: 'Telegram', href: `https://t.me/share/url?url=${encodedUrl}&text=${shareText}`, bg: '#26A5E4' },
+                                { name: 'Email', href: `mailto:?subject=${encodeURIComponent('Join my network')}&body=${shareText}%20${encodedUrl}`, bg: '#64748b' }
+                              ];
+                              return (
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                                  {socialLinks.map((s) => (
+                                    <a
+                                      key={s.name}
+                                      href={s.href}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={() => playClickSound()}
+                                      style={{ backgroundColor: s.bg, color: '#ffffff', borderRadius: '8px', padding: '6px 4px', textAlign: 'center', fontSize: '9.5px', fontWeight: 700, textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                    >
+                                      {s.name}
+                                    </a>
+                                  ))}
+                                </div>
+                              );
+                            })()}
                             <button
                               type="button"
                               onClick={() => {
                                 playClickSound();
                                 handleNativeShareInviteLink();
                               }}
-                              title="More share options"
-                              aria-label="Share referral link"
-                              style={{
-                                width: '32px',
-                                height: '32px',
-                                borderRadius: '50%',
-                                backgroundColor: '#ede9fe',
-                                color: '#6d28d9',
-                                border: '1px solid #ddd6fe',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                cursor: 'pointer'
-                              }}
+                              style={{ width: '100%', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '8px', padding: '7px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
                             >
-                              <Share2 style={{ width: '15px', height: '15px' }} />
+                              <Share2 style={{ width: '13px', height: '13px' }} /> Open System Share Menu
                             </button>
                           </div>
                         </div>
-                      );
-                    })()}
+                      ) : referralsPhoneSubView === 'profit' ? (
+                        /* SUBSCRIPTION PROFIT & FEE SUB-VIEW (INSIDE PHONE MENU - COMPACT) */
+                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#dcfce7', color: '#15803d', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <Wallet style={{ width: '14px', height: '14px' }} />
+                            </div>
+                            <div>
+                              <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Subscription Total Profit</h3>
+                              <p style={{ fontSize: '10px', color: '#059669', margin: 0 }}>Manage earnings &amp; monthly subscription fee</p>
+                            </div>
+                          </div>
+
+                          <div style={{ background: 'linear-gradient(135deg, #0f172a 0%, #312e81 58%, #047857 100%)', color: '#ffffff', borderRadius: '14px', padding: '14px 16px', boxShadow: '0 8px 20px rgba(15, 23, 42, 0.18)', border: '1px solid rgba(255,255,255,0.16)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <div>
+                                <div style={{ fontSize: '9px', fontWeight: 800, color: '#c4b5fd', textTransform: 'uppercase' }}>Current Balance</div>
+                                <div style={{ fontSize: '20px', fontWeight: 800, color: '#ffffff', marginTop: '1px' }}>
+                                  {formatCurrencyBalance(totalProfitBalance, activeCurrency)}
+                                </div>
+                              </div>
+                              <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: 'rgba(255,255,255,0.2)', padding: '3px 8px', borderRadius: '9999px' }}>
+                                {activeCurrency.code}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: '8px', fontSize: '10px', color: '#e2e8f0' }}>
+                              <span>Rate: <strong style={{ color: '#a7f3d0' }}>+{formatCurrencyBalance(perReferralProfit, activeCurrency)}</strong>/sub</span>
+                              <span>Approved: <strong style={{ color: '#6ee7b7' }}>{approvedReferrals.length}</strong></span>
+                            </div>
+                          </div>
+
+                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '10px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>Annual Profit Projections:</div>
+                            <div style={{ backgroundColor: '#f0fdf4', padding: '8px 10px', borderRadius: '8px', border: '1px solid #bbf7d0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span style={{ fontSize: '10px', fontWeight: 700, color: '#166534' }}>12-Mo Projected</span>
+                              <strong style={{ fontSize: '12px', color: '#15803d' }}>
+                                {formatCurrencyBalance(totalProfitBalance * 12, activeCurrency)}/yr
+                              </strong>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setTempFeeInput(String(perReferralProfit));
+                                setSubscriptionFeeModalOpen(true);
+                              }}
+                              style={{ width: '100%', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '8px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                            >
+                              <Coins style={{ width: '13px', height: '13px' }} /> Customize Monthly Sub Fee
+                            </button>
+                          </div>
+                        </div>
+                      ) : referralsPhoneSubView === 'standing' ? (
+                        /* MY STANDING SUB-VIEW (INSIDE PHONE MENU - COMPACT) */
+                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#fef3c7', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <ShieldCheck style={{ width: '14px', height: '14px' }} />
+                            </div>
+                            <div>
+                              <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>My Referral Standing</h3>
+                              <p style={{ fontSize: '10px', color: '#b45309', margin: 0 }}>Your authenticity and security profile</p>
+                            </div>
+                          </div>
+
+                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #fef08a', background: 'linear-gradient(135deg, #ffffff 0%, #fefce8 100%)', boxShadow: '0 2px 8px rgba(234, 179, 8, 0.06)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>Account Standing</span>
+                              <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                                <CheckCircle2 style={{ width: '11px', height: '11px' }} /> Verified Member
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#475569' }}>
+                              <strong>Referrer:</strong> {userProfile?.referredBy ? userProfile.referredBy : 'Direct Platform Registration'}
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingTop: '6px', borderTop: '1px solid #fef08a', fontSize: '10px', color: '#475569' }}>
+                              <div>Face Selfie: <strong style={{ color: userProfile?.selfieUrl ? '#059669' : '#dc2626' }}>{userProfile?.selfieUrl ? 'Uploaded & Verified' : 'None'}</strong></div>
+                              <div>ID Document: <strong style={{ color: userProfile?.idDocumentUploaded ? '#059669' : '#dc2626' }}>{userProfile?.idDocumentUploaded ? 'Uploaded & Protected' : 'Pending'}</strong></div>
+                              <div>Protection: <strong style={{ color: userProfile?.isLocked ? '#dc2626' : '#059669' }}>{userProfile?.isLocked ? 'Frozen' : 'Active & Safe'}</strong></div>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        /* SAFETY & TRUST SUB-VIEW (INSIDE PHONE MENU - COMPACT) */
+                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#ede9fe', color: '#6d28d9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <Award style={{ width: '14px', height: '14px' }} />
+                            </div>
+                            <div>
+                              <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Safety &amp; Trust Policies</h3>
+                              <p style={{ fontSize: '10px', color: '#6d28d9', margin: 0 }}>100% Self-Funded Platform Guarantee</p>
+                            </div>
+                          </div>
+
+                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <h4 style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                              Self-Funded, Safe &amp; Trusted Network
+                            </h4>
+                            <p style={{ fontSize: '10px', color: '#475569', margin: 0, lineHeight: 1.45 }}>
+                              NewGiGs is an independently developed, self-funded community network. We operate without predatory venture capital, never sell your data, and do not take platform commission fees from your referral subscription earnings.
+                            </p>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '6px', borderTop: '1px solid #f1f5f9', fontSize: '9.5px', color: '#64748b' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                <Check style={{ width: '12px', height: '12px', color: '#059669', flexShrink: 0 }} />
+                                <span>Government ID &amp; selfies are solely visible to your direct verified referrer.</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                <Check style={{ width: '12px', height: '12px', color: '#059669', flexShrink: 0 }} />
+                                <span>Zero subscription cuts or hidden fees taken from your monthly earnings.</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                <Check style={{ width: '12px', height: '12px', color: '#059669', flexShrink: 0 }} />
+                                <span>Direct referrer freeze and unfreeze protection keeps the network genuine.</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Phone Menu Drawer Footer (Compact) */}
+                    <div style={{ padding: '10px 14px', borderTop: '1px solid #e2e8f0', backgroundColor: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#059669', fontWeight: 700 }}>
+                        <ShieldCheck style={{ width: '13px', height: '13px' }} />
+                        Safe &amp; Trusted Platform
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setReferralsMenuOpen(false);
+                        }}
+                        style={{ padding: '5px 12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Close
+                      </button>
+                    </div>
                   </div>
-                ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '8px 12px' }}>
-                    <span style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>Sign in to generate your referral link and review referrals.</span>
+                </div>
+              )}
+
+              {/* FIXED TOP HEADER WITH 3-BAR MENU BUTTON & SEARCH BAR */}
+              <div style={{ position: 'relative', zIndex: 10, width: '100%', padding: '14px 16px 12px 16px', backgroundColor: 'rgba(241, 245, 249, 0.94)', backdropFilter: 'blur(12px)', borderBottom: '1px solid rgba(226, 232, 240, 0.8)', boxSizing: 'border-box', flexShrink: 0 }}>
+                <div style={{ maxWidth: '600px', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px', boxSizing: 'border-box' }}>
+                  {/* Top Row: 3-Bar Menu + Search Input + Info */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
                     <button
                       type="button"
                       onClick={() => {
                         playClickSound();
-                        setActiveTab('profile');
+                        setReferralsPhoneSubView('grid');
+                        setReferralsMenuOpen(true);
                       }}
-                      style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                      aria-label="Open Referrals Phone Main Menu"
+                      title="Open Features Phone Menu"
+                      style={{
+                        width: '42px',
+                        height: '42px',
+                        borderRadius: '12px',
+                        backgroundColor: '#ffffff',
+                        color: '#6d28d9',
+                        border: '1px solid #ddd6fe',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: '0 2px 8px rgba(109, 40, 217, 0.12)',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                        transition: 'all 0.15s ease'
+                      }}
                     >
-                      Sign In
+                      <Menu style={{ width: '22px', height: '22px' }} />
                     </button>
-                  </div>
-                )}
 
-                {/* Section Header & Status Filter */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <h3 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                      Joined Via Your Link ({filteredJoinedReferrals.length})
-                    </h3>
+                    <form onSubmit={handleReferralsSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 4px 15px rgba(0, 0, 0, 0.08)', border: '1px solid #cbd5e1', boxSizing: 'border-box', flex: 1, minWidth: 0 }}>
+                      <input
+                        type="text"
+                        value={referralsQuery}
+                        onChange={(e) => setReferralsQuery(e.target.value)}
+                        placeholder="Search referrals who joined via your link..."
+                        style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', color: '#000000', minWidth: 0 }}
+                      />
+                      <button
+                        type="submit"
+                        disabled={isSearchingReferrals}
+                        onClick={() => playClickSound()}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                        title="Search Referrals"
+                      >
+                        {isSearchingReferrals ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : <Search style={{ width: '18px', height: '18px' }} />}
+                      </button>
+                    </form>
+
                     <button
                       type="button"
                       onClick={() => {
                         playClickSound();
                         setActiveFeatureInfo('referrals');
                       }}
-                      style={{ width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
-                      title="About Referrals & Profit"
+                      style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, flexShrink: 0 }}
+                      title="About Referrals"
                       aria-label="About Referrals feature"
                     >
-                      <Info style={{ width: '13px', height: '13px' }} />
+                      <Info style={{ width: '18px', height: '18px' }} />
                     </button>
                   </div>
-                  <div style={{ display: 'flex', backgroundColor: '#e2e8f0', borderRadius: '8px', padding: '2px', gap: '2px', flexWrap: 'wrap' }}>
-                    {(['all', 'pending', 'approved', 'rejected', 'frozen'] as const).map((statusKey) => (
-                      <button
-                        key={statusKey}
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setReferralStatusFilter(statusKey);
-                        }}
-                        style={{
-                          border: 'none',
-                          borderRadius: '6px',
-                          padding: '4px 8px',
-                          fontSize: '11px',
-                          fontWeight: referralStatusFilter === statusKey ? 700 : 600,
-                          backgroundColor: referralStatusFilter === statusKey ? '#ffffff' : 'transparent',
-                          color: referralStatusFilter === statusKey ? '#0f172a' : '#475569',
-                          cursor: 'pointer',
-                          textTransform: 'capitalize'
-                        }}
-                      >
-                        {statusKey}
-                      </button>
-                    ))}
+
+                  {/* DIRECTLY UNDER SEARCH BAR: SHOW ONLY REFERRALS HEADER & STATUS FILTERS */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Users style={{ width: '15px', height: '15px', color: '#2563eb' }} />
+                      <h3 style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                        Referrals ({filteredJoinedReferrals.length})
+                      </h3>
+                    </div>
+
+                    <div style={{ display: 'flex', backgroundColor: '#e2e8f0', borderRadius: '10px', padding: '3px', gap: '3px', flexWrap: 'wrap' }}>
+                      {(['all', 'pending', 'approved', 'rejected', 'frozen'] as const).map((statusKey) => (
+                        <button
+                          key={statusKey}
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setReferralStatusFilter(statusKey);
+                          }}
+                          style={{
+                            border: 'none',
+                            borderRadius: '8px',
+                            padding: '4px 9px',
+                            fontSize: '11px',
+                            fontWeight: referralStatusFilter === statusKey ? 700 : 600,
+                            backgroundColor: referralStatusFilter === statusKey ? '#ffffff' : 'transparent',
+                            color: referralStatusFilter === statusKey ? '#0f172a' : '#475569',
+                            cursor: 'pointer',
+                            textTransform: 'capitalize',
+                            boxShadow: referralStatusFilter === statusKey ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                            transition: 'all 0.15s ease'
+                          }}
+                        >
+                          {statusKey}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* SCROLLABLE REFERRALS WHO JOINED THROUGH USER LINK */}
-            <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
-              <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
-                {/* SUBSCRIPTION TOTAL PROFIT BALANCE CARD */}
-                {(() => {
-                  const approvedReferrals = joinedReferrals.filter(r => r.status === 'approved');
-                  const pendingReferrals = joinedReferrals.filter(r => r.status === 'pending');
-                  const perReferralProfit = getSubscriptionProfitPerReferral(activeCurrency);
-                  const totalProfitBalance = approvedReferrals.length * perReferralProfit;
-                  return (
-                    <div style={{ background: 'linear-gradient(135deg, #0f172a 0%, #312e81 58%, #047857 100%)', color: '#ffffff', borderRadius: '18px', padding: '16px 18px', boxShadow: '0 12px 26px rgba(15, 23, 42, 0.22)', border: '1px solid rgba(255,255,255,0.16)', display: 'flex', flexDirection: 'column', gap: '10px', boxSizing: 'border-box' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.22)', color: '#6ee7b7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, border: '1px solid rgba(110, 231, 183, 0.35)' }}>
-                            <Wallet style={{ width: '20px', height: '20px' }} />
-                          </div>
-                          <div>
-                            <div style={{ fontSize: '11px', fontWeight: 700, color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                              Subscription Total Profit
-                            </div>
-                            <div style={{ fontSize: '26px', fontWeight: 800, color: '#ffffff', lineHeight: 1.15, marginTop: '2px' }}>
-                              {formatCurrencyBalance(totalProfitBalance, activeCurrency)}
-                            </div>
-                          </div>
-                        </div>
-                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                          <span style={{ display: 'inline-block', fontSize: '10px', fontWeight: 800, backgroundColor: 'rgba(255,255,255,0.16)', color: '#ffffff', padding: '3px 8px', borderRadius: '9999px' }}>
-                            {activeCurrency.code} Balance
-                          </span>
-                          <div style={{ fontSize: '11px', color: '#a7f3d0', fontWeight: 700, marginTop: '4px' }}>
-                            +{formatCurrencyBalance(perReferralProfit, activeCurrency)} / active sub
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.14)', fontSize: '11px', color: '#e2e8f0', flexWrap: 'wrap' }}>
-                        <span>
-                          <strong style={{ color: '#6ee7b7' }}>{approvedReferrals.length}</strong> Approved Active Subscription{approvedReferrals.length === 1 ? '' : 's'}
-                        </span>
-                        <span>
-                          <strong style={{ color: '#fde68a' }}>{pendingReferrals.length}</strong> Pending Approval
-                        </span>
-                      </div>
+              {/* SCROLLABLE VIEW: SHOW ONLY REFERRALS UNDER SEARCH BAR */}
+              <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
+                <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
+                  {!currentUid ? (
+                    <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
+                      <Lock style={{ width: '36px', height: '36px', color: '#94a3b8', margin: '0 auto 10px auto' }} />
+                      <p style={{ fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>Sign In Required</p>
+                      <p style={{ fontSize: '12px', margin: '0 0 14px 0' }}>Sign in to review referrals who joined through your link and manage verification decisions.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setActiveTab('profile');
+                        }}
+                        style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '8px 16px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Go to Profile
+                      </button>
                     </div>
-                  );
-                })()}
-
-                {!currentUid ? (
-                  <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
-                    <Lock style={{ width: '36px', height: '36px', color: '#94a3b8', margin: '0 auto 10px auto' }} />
-                    <p style={{ fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>Sign In Required</p>
-                    <p style={{ fontSize: '12px', margin: '0 0 14px 0' }}>Sign in to see your personal referral link and approve, reject, or freeze referrals who join through it.</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setActiveTab('profile');
-                      }}
-                      style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '8px 16px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      Go to Profile
-                    </button>
-                  </div>
-                ) : filteredJoinedReferrals.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
-                    <Users style={{ width: '36px', height: '36px', color: '#7c3aed', margin: '0 auto 10px auto' }} />
-                    <p style={{ fontWeight: 700, margin: '0 0 6px 0', color: '#0f172a' }}>
-                      {joinedReferrals.length === 0 ? 'No referrals have joined your link yet' : 'No referrals match your filter'}
-                    </p>
-                    <p style={{ fontSize: '12px', margin: 0, lineHeight: 1.5 }}>
-                      Share your referral invite link above using any social media icon. When someone signs up through your link and verifies their face selfie &amp; ID documents, they will appear here for your full-screen review and approval.
-                    </p>
-                  </div>
-                ) : (
-                  filteredJoinedReferrals.map((referral) => {
-                    const statusBadge =
-                      referral.status === 'approved'
-                        ? { bg: '#d1fae5', color: '#047857', label: 'Approved' }
-                        : referral.status === 'rejected'
-                          ? { bg: '#fee2e2', color: '#dc2626', label: 'Rejected' }
-                          : referral.status === 'frozen'
-                            ? { bg: '#e0f2fe', color: '#0284c7', label: 'Frozen' }
-                            : { bg: '#fef3c7', color: '#b45309', label: 'Pending Review' };
-                    return (
-                      <div key={referral.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '16px', padding: '16px 20px', border: referral.status === 'frozen' ? '1.5px solid #7dd3fc' : '1px solid rgba(255, 255, 255, 0.9)', boxShadow: '0 8px 20px rgba(0,0,0,0.06)', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
-                            <img
-                              src={referral.selfieUrl}
-                              alt={referral.referredName || 'Referral Selfie'}
-                              onClick={() => {
-                                playClickSound();
-                                setSelectedReferralReview(referral);
-                                setRejectReasonMode(false);
-                                setFreezeReasonMode(false);
-                                setReferralRejectReason(referral.rejectionReason || '');
-                                setReferralFreezeReason(referral.frozenReason || '');
-                                setFocusedAttachment(null);
-                              }}
-                              style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: `2.5px solid ${statusBadge.color}`, cursor: 'pointer', flexShrink: 0, opacity: referral.status === 'frozen' ? 0.72 : 1 }}
-                            />
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {referral.referredName || referral.referredEmail}
-                              </h4>
-                              <div style={{ fontSize: '12px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {referral.referredEmail}
+                  ) : filteredJoinedReferrals.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '40px 20px', backgroundColor: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
+                      <Users style={{ width: '40px', height: '40px', color: '#7c3aed', margin: '0 auto 10px auto' }} />
+                      <p style={{ fontWeight: 700, margin: '0 0 6px 0', color: '#0f172a' }}>
+                        {joinedReferrals.length === 0 ? 'No referrals have joined your link yet' : 'No referrals match your filter'}
+                      </p>
+                      <p style={{ fontSize: '12px', margin: '0 0 16px 0', lineHeight: 1.5 }}>
+                        Open the 3-bar menu at the top to access your invite link and share it on WhatsApp, Facebook, or X. When members join through your link, they will appear right here for your document review.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setReferralsPhoneSubView('invite');
+                          setReferralsMenuOpen(true);
+                        }}
+                        style={{ backgroundColor: '#7c3aed', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '8px 16px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Share2 style={{ width: '14px', height: '14px' }} /> Open Invite Link in Menu
+                      </button>
+                    </div>
+                  ) : (
+                    /* RENDER ONLY REFERRAL CARDS */
+                    filteredJoinedReferrals.map((referral) => {
+                      const statusBadge =
+                        referral.status === 'approved'
+                          ? { bg: '#d1fae5', color: '#047857', label: 'Approved' }
+                          : referral.status === 'rejected'
+                            ? { bg: '#fee2e2', color: '#dc2626', label: 'Rejected' }
+                            : referral.status === 'frozen'
+                              ? { bg: '#e0f2fe', color: '#0284c7', label: 'Frozen' }
+                              : { bg: '#fef3c7', color: '#b45309', label: 'Pending Review' };
+                      return (
+                        <div key={referral.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '16px', padding: '16px 20px', border: referral.status === 'frozen' ? '1.5px solid #7dd3fc' : '1px solid rgba(255, 255, 255, 0.9)', boxShadow: '0 8px 20px rgba(0,0,0,0.06)', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                              <img
+                                src={referral.selfieUrl}
+                                alt={referral.referredName || 'Referral Selfie'}
+                                onClick={() => {
+                                  playClickSound();
+                                  setSelectedReferralReview(referral);
+                                  setRejectReasonMode(false);
+                                  setFreezeReasonMode(false);
+                                  setReferralRejectReason(referral.rejectionReason || '');
+                                  setReferralFreezeReason(referral.frozenReason || '');
+                                  setFocusedAttachment(null);
+                                }}
+                                style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: `2.5px solid ${statusBadge.color}`, cursor: 'pointer', flexShrink: 0, opacity: referral.status === 'frozen' ? 0.72 : 1 }}
+                              />
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {referral.referredName || referral.referredEmail}
+                                </h4>
+                                <div style={{ fontSize: '12px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {referral.referredEmail}
+                                </div>
                               </div>
                             </div>
+                            <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '9999px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              {referral.status === 'frozen' && <Snowflake style={{ width: '12px', height: '12px' }} />}
+                              {statusBadge.label}
+                            </span>
                           </div>
-                          <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '9999px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            {referral.status === 'frozen' && <Snowflake style={{ width: '12px', height: '12px' }} />}
-                            {statusBadge.label}
-                          </span>
-                        </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#475569', flexWrap: 'wrap', gap: '8px', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <MapPin style={{ width: '14px', height: '14px', color: '#7c3aed', flexShrink: 0 }} />
-                            <span>{referral.referredLocation || 'Location pending profile save'}</span>
+                          {/* Invites Count, Monthly Profit & Subscription Countdown Timer */}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11px', backgroundColor: '#f0fdf4', padding: '8px 12px', borderRadius: '10px', border: '1px solid #bbf7d0', color: '#166534', flexWrap: 'wrap' }}>
+                            <span><strong>Total Invites:</strong> {joinedReferrals.length} • <strong>Profit:</strong> {formatCurrencyBalance(perReferralProfit, activeCurrency)}/mo</span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700, color: '#047857' }}>
+                              <Clock style={{ width: '13px', height: '13px' }} /> {getSubscriptionCountdown(referral.createdAt)}
+                            </span>
                           </div>
-                          {referral.referredContact && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: '#059669' }}>
-                              <Phone style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                              <span>{referral.referredContact}</span>
+
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#475569', flexWrap: 'wrap', gap: '8px', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <MapPin style={{ width: '14px', height: '14px', color: '#7c3aed', flexShrink: 0 }} />
+                              <span>{referral.referredLocation || 'Location pending profile save'}</span>
                             </div>
-                          )}
-                        </div>
-
-                        {/* Attached Face Selfie & ID Documents Thumbnail Preview */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <div
-                            onClick={() => {
-                              playClickSound();
-                              setSelectedReferralReview(referral);
-                              setRejectReasonMode(false);
-                              setFreezeReasonMode(false);
-                              setReferralRejectReason(referral.rejectionReason || '');
-                              setReferralFreezeReason(referral.frozenReason || '');
-                              setFocusedAttachment(null);
-                            }}
-                            style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#ede9fe', color: '#6d28d9', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                          >
-                            <Camera style={{ width: '13px', height: '13px' }} /> Face Selfie Attached
+                            {referral.referredContact && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: '#059669' }}>
+                                <Phone style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                                <span>{referral.referredContact}</span>
+                              </div>
+                            )}
                           </div>
-                          {referral.idDocuments.map((docItem, idx) => (
+
+                          {/* Attached Face Selfie & ID Documents Thumbnail Preview + Download Buttons */}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <div
-                              key={idx}
                               onClick={() => {
                                 playClickSound();
                                 setSelectedReferralReview(referral);
@@ -5992,81 +6662,125 @@ export default function App() {
                                 setReferralFreezeReason(referral.frozenReason || '');
                                 setFocusedAttachment(null);
                               }}
-                              style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#eff6ff', color: '#1d4ed8', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                              style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#ede9fe', color: '#6d28d9', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
                             >
-                              <FileText style={{ width: '13px', height: '13px' }} /> {docItem.name || `ID Document ${idx + 1}`}
+                              <Camera style={{ width: '13px', height: '13px' }} /> Selfie
                             </div>
-                          ))}
-                        </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                playClickSound();
+                                handleDownloadFile(referral.selfieUrl, `referral_selfie_${referral.referredName || 'user'}.jpg`);
+                              }}
+                              style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              title="Download Face Selfie"
+                            >
+                              <Download style={{ width: '12px', height: '12px' }} /> Download Selfie
+                            </button>
 
-                        {referral.status === 'rejected' && referral.rejectionReason && (
-                          <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#991b1b' }}>
-                            <strong>Rejection Reason:</strong> {referral.rejectionReason}
+                            {referral.idDocuments.map((docItem, idx) => (
+                              <React.Fragment key={idx}>
+                                <div
+                                  onClick={() => {
+                                    playClickSound();
+                                    setSelectedReferralReview(referral);
+                                    setRejectReasonMode(false);
+                                    setFreezeReasonMode(false);
+                                    setReferralRejectReason(referral.rejectionReason || '');
+                                    setReferralFreezeReason(referral.frozenReason || '');
+                                    setFocusedAttachment(null);
+                                  }}
+                                  style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#eff6ff', color: '#1d4ed8', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                  <FileText style={{ width: '13px', height: '13px' }} /> {docItem.name || `ID ${idx + 1}`}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playClickSound();
+                                    handleDownloadFile(docItem.dataUrl, docItem.name || `id_document_${idx + 1}.jpg`);
+                                  }}
+                                  style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                  title={`Download ${docItem.name}`}
+                                >
+                                  <Download style={{ width: '12px', height: '12px' }} /> Download ID {idx + 1}
+                                </button>
+                              </React.Fragment>
+                            ))}
                           </div>
-                        )}
 
-                        {referral.status === 'frozen' && (
-                          <div style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#0369a1', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <Snowflake style={{ width: '15px', height: '15px', flexShrink: 0 }} />
-                            <div>
-                              <strong>Account Frozen</strong>{referral.frozenReason ? `: ${referral.frozenReason}` : ''}
+                          {referral.status === 'rejected' && referral.rejectionReason && (
+                            <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#991b1b' }}>
+                              <strong>Rejection Reason:</strong> {referral.rejectionReason}
                             </div>
-                          </div>
-                        )}
+                          )}
 
-                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playClickSound();
-                              setSelectedReferralReview(referral);
-                              setRejectReasonMode(false);
-                              setFreezeReasonMode(false);
-                              setReferralRejectReason(referral.rejectionReason || '');
-                              setReferralFreezeReason(referral.frozenReason || '');
-                              setFocusedAttachment(null);
-                            }}
-                            style={{ flex: 2, backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '180px' }}
-                          >
-                            <Maximize2 style={{ width: '15px', height: '15px' }} />
-                            {referral.status === 'pending' ? 'View Selfie & ID Full Screen to Decide' : 'View Full Screen & Attachments'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isSubmittingReferralDecision}
-                            onClick={() => {
-                              playClickSound();
-                              handleToggleFreezeReferral(referral);
-                            }}
-                            style={{
-                              flex: 1,
-                              backgroundColor: referral.status === 'frozen' ? '#ecfeff' : '#e0f2fe',
-                              color: '#0369a1',
-                              border: '1px solid #7dd3fc',
-                              borderRadius: '10px',
-                              padding: '10px 12px',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '5px',
-                              minWidth: '115px'
-                            }}
-                          >
-                            <Snowflake style={{ width: '14px', height: '14px' }} />
-                            {referral.status === 'frozen' ? 'Unfreeze' : 'Freeze'}
-                          </button>
+                          {referral.status === 'frozen' && (
+                            <div style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#0369a1', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <Snowflake style={{ width: '15px', height: '15px', flexShrink: 0 }} />
+                              <div>
+                                <strong>Account Frozen</strong>{referral.frozenReason ? `: ${referral.frozenReason}` : ''}
+                              </div>
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setSelectedReferralReview(referral);
+                                setRejectReasonMode(false);
+                                setFreezeReasonMode(false);
+                                setReferralRejectReason(referral.rejectionReason || '');
+                                setReferralFreezeReason(referral.frozenReason || '');
+                                setFocusedAttachment(null);
+                              }}
+                              style={{ flex: 2, backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '180px' }}
+                            >
+                              <Maximize2 style={{ width: '15px', height: '15px' }} />
+                              {referral.status === 'pending' ? 'View Selfie & ID Full Screen to Decide' : 'View Full Screen & Attachments'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSubmittingReferralDecision}
+                              onClick={() => {
+                                playClickSound();
+                                handleToggleFreezeReferral(referral);
+                              }}
+                              style={{
+                                flex: 1,
+                                backgroundColor: referral.status === 'frozen' ? '#ecfeff' : '#e0f2fe',
+                                color: '#0369a1',
+                                border: '1px solid #7dd3fc',
+                                borderRadius: '10px',
+                                padding: '10px 12px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '5px',
+                                minWidth: '115px'
+                              }}
+                            >
+                              <Snowflake style={{ width: '14px', height: '14px' }} />
+                              {referral.status === 'frozen' ? 'Unfreeze' : 'Freeze'}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })
-                )}
+                      );
+                    })
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
+
 
         {/* Market Tab - Items for Sale with up to 4 Device Images & View on Map */}
         {activeTab === 'market' && (
@@ -7764,6 +8478,29 @@ export default function App() {
               </div>
             </div>
 
+            {/* App Trust & Self-Funded Tile in Settings */}
+            <div style={{ backgroundColor: '#f0fdf4', borderRadius: '16px', padding: '14px 16px', border: '1px solid #bbf7d0', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <ShieldCheck style={{ width: '22px', height: '22px', color: '#059669', flexShrink: 0 }} />
+                  <div style={{ minWidth: 0 }}>
+                    <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#14532d', margin: 0 }}>Self-Funded &amp; Trusted App</h4>
+                    <p style={{ fontSize: '11px', color: '#166534', margin: '2px 0 0 0' }}>Learn how NewGiGs protects your privacy &amp; safety</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setShowTrustBoard(true);
+                  }}
+                  style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 12px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                >
+                  View
+                </button>
+              </div>
+            </div>
+
             {/* Done Button */}
             <button
               type="button"
@@ -9384,25 +10121,38 @@ export default function App() {
                 <div style={{ maxWidth: '960px', width: '100%', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '16px' }}>
                   {/* Attached Face Selfie Card */}
                   <div style={{ backgroundColor: '#0f172a', borderRadius: '18px', border: '1px solid #334155', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
                       <span style={{ fontSize: '13px', fontWeight: 700, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <Camera style={{ width: '16px', height: '16px', color: '#a78bfa' }} /> Attached Face Selfie
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setAttachmentZoom(1);
-                          setFocusedAttachment({
-                            label: 'Face Selfie',
-                            fileType: 'image/jpeg',
-                            dataUrl: liveReferral.selfieUrl
-                          });
-                        }}
-                        style={{ backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #475569', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        <Maximize2 style={{ width: '12px', height: '12px' }} /> Zoom
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleDownloadFile(liveReferral.selfieUrl, `referral_selfie_${liveReferral.referredName || 'user'}.jpg`);
+                          }}
+                          style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                          title="Download Selfie"
+                        >
+                          <Download style={{ width: '12px', height: '12px' }} /> Download
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setAttachmentZoom(1);
+                            setFocusedAttachment({
+                              label: 'Face Selfie',
+                              fileType: 'image/jpeg',
+                              dataUrl: liveReferral.selfieUrl
+                            });
+                          }}
+                          style={{ backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #475569', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                        >
+                          <Maximize2 style={{ width: '12px', height: '12px' }} /> Zoom
+                        </button>
+                      </div>
                     </div>
                     <img
                       src={liveReferral.selfieUrl}
@@ -9423,25 +10173,38 @@ export default function App() {
                   {/* Attached ID Document Cards */}
                   {liveReferral.idDocuments.map((docItem, idx) => (
                     <div key={idx} style={{ backgroundColor: '#0f172a', borderRadius: '18px', border: '1px solid #334155', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '13px', fontWeight: 700, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           <FileText style={{ width: '16px', height: '16px', color: '#60a5fa', flexShrink: 0 }} /> ID Document {idx + 1}: {docItem.name}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            setAttachmentZoom(1);
-                            setFocusedAttachment({
-                              label: `ID Document ${idx + 1}: ${docItem.name}`,
-                              fileType: docItem.fileType || 'image/jpeg',
-                              dataUrl: docItem.dataUrl
-                            });
-                          }}
-                          style={{ backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #475569', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
-                        >
-                          <Maximize2 style={{ width: '12px', height: '12px' }} /> Expand
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              handleDownloadFile(docItem.dataUrl, docItem.name || `id_document_${idx + 1}.jpg`);
+                            }}
+                            style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                            title={`Download ${docItem.name}`}
+                          >
+                            <Download style={{ width: '12px', height: '12px' }} /> Download
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setAttachmentZoom(1);
+                              setFocusedAttachment({
+                                label: `ID Document ${idx + 1}: ${docItem.name}`,
+                                fileType: docItem.fileType || 'image/jpeg',
+                                dataUrl: docItem.dataUrl
+                              });
+                            }}
+                            style={{ backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #475569', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                          >
+                            <Maximize2 style={{ width: '12px', height: '12px' }} /> Expand
+                          </button>
+                        </div>
                       </div>
                       {docItem.fileType.startsWith('image/') ? (
                         <img
@@ -10271,6 +11034,79 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* SUBSCRIPTION MONTHLY FEE CUSTOMIZATION MODAL */}
+      {subscriptionFeeModalOpen && (
+        <div
+          onClick={() => {
+            playClickSound();
+            setSubscriptionFeeModalOpen(false);
+          }}
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(6px)', zIndex: 3250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ backgroundColor: '#ffffff', borderRadius: '22px', width: '100%', maxWidth: '380px', padding: '22px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)', animation: 'bounceIn 0.3s ease-out', boxSizing: 'border-box' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                Set Monthly Subscription Fee ({activeCurrency.code})
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSubscriptionFeeModalOpen(false);
+                }}
+                style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer' }}
+              >
+                <X style={{ width: '18px', height: '18px' }} />
+              </button>
+            </div>
+            <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 14px 0' }}>
+              Customize the monthly profit earned per approved active referral subscription.
+            </p>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={tempFeeInput}
+              onChange={(e) => setTempFeeInput(e.target.value)}
+              placeholder="e.g. 15.00"
+              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '14px', outline: 'none', boxSizing: 'border-box', marginBottom: '14px' }}
+            />
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setCustomSubMonthlyFee(0);
+                  localStorage.removeItem('osm_custom_sub_fee');
+                  setSubscriptionFeeModalOpen(false);
+                }}
+                style={{ flex: 1, padding: '10px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Reset Default
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  const val = parseFloat(tempFeeInput);
+                  if (!isNaN(val) && val >= 0) {
+                    setCustomSubMonthlyFee(val);
+                    localStorage.setItem('osm_custom_sub_fee', String(val));
+                  }
+                  setSubscriptionFeeModalOpen(false);
+                }}
+                style={{ flex: 1, padding: '10px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Save Fee
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* FEATURE INFORMATION EXPLANATION MODAL */}
       {activeFeatureInfo && (() => {
