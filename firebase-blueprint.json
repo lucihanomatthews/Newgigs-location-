@@ -24,15 +24,54 @@
       "properties": {
         "trade": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 500 },
         "location": { "type": "string", "maxLength": 256 },
         "contact": { "type": "string", "maxLength": 64 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
-        "rating": { "type": "string", "maxLength": 10 },
+        "isOnline": { "type": "boolean" },
+        "manuallyOffline": { "type": "boolean" },
+        "rating": { "type": "string", "maxLength": 16 },
+        "ratingCount": { "type": "number" },
+        "ratingTotal": { "type": "number" },
+        "completedGigs": { "type": "number" },
+        "lastRating": { "type": "number" },
+        "lastReview": { "type": "string", "maxLength": 512 },
         "providerLogo": { "type": "string", "maxLength": 500000 },
         "userId": { "type": "string", "maxLength": 128 }
       },
-      "required": ["trade", "name", "location", "contact", "lat", "lng", "userId"]
+      "required": ["trade", "name", "description", "location", "contact", "lat", "lng", "userId"]
+    },
+    "hireRequest": {
+      "title": "Hire Request",
+      "description": "Real-time gig hire request with navigation, tracking, and ratings",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "maxLength": 128 },
+        "serviceName": { "type": "string", "maxLength": 128 },
+        "serviceTrade": { "type": "string", "maxLength": 64 },
+        "serviceProviderId": { "type": "string", "maxLength": 128 },
+        "serviceProviderLogo": { "type": "string", "maxLength": 500000 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 128 },
+        "clientEmail": { "type": "string", "maxLength": 128 },
+        "clientSelfieUrl": { "type": "string", "maxLength": 500000 },
+        "clientLat": { "type": "number" },
+        "clientLng": { "type": "number" },
+        "destination": { "type": "string", "maxLength": 256 },
+        "serviceLat": { "type": "number" },
+        "serviceLng": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 },
+        "cancelReason": { "type": "string", "maxLength": 256 },
+        "cancelledBy": { "type": "string", "maxLength": 64 },
+        "cancelNotified": { "type": "boolean" },
+        "serviceNotified": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "ratingComment": { "type": "string", "maxLength": 512 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["serviceId", "serviceName", "clientId", "status"]
     }
   },
   "firestore": {
@@ -43,6 +82,10 @@
     "/services/{serviceId}": {
       "schema": { "$ref": "#/entities/serviceItem" },
       "description": "Work trade services collection"
+    },
+    "/hireRequests/{hireRequestId}": {
+      "schema": { "$ref": "#/entities/hireRequest" },
+      "description": "Real-time hire requests and navigation state"
     }
   }
 }

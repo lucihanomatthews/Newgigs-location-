@@ -27,7 +27,15 @@ service cloud.firestore {
     match /services/{serviceId} {
       allow get, list: if true;
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      // Allow service owner to edit/delete, or signed-in client to update rating
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /hireRequests/{hireRequestId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.clientId == request.auth.uid;
+      allow update, delete: if isSignedIn();
     }
   }
 }
