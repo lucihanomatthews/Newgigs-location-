@@ -274,8 +274,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Floating Bubbles positioned higher on the right side */}
-          <div style={{ position: 'absolute', bottom: '24px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {/* Floating Bubbles positioned safely above bottom menu bar */}
+          <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {/* Search Toggle Bubble */}
             <button
               type="button"
