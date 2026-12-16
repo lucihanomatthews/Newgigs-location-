@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell } from 'lucide-react';
+import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet } from 'lucide-react';
 
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -83,6 +83,46 @@ interface ServiceItem {
   lastReview?: string;
   providerLogo?: string;
   userId?: string;
+  createdAt?: string;
+}
+
+interface PostNotification {
+  id: string;
+  kind: 'service' | 'market';
+  refId: string;
+  title: string;
+  subtitle: string;
+  location: string;
+  image?: string;
+  createdAt: string;
+}
+
+function calculateDistanceMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 3958.8; // Earth radius in miles
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function getMarkerScaleForZoom(zoom: number): number {
+  if (!isFinite(zoom) || zoom >= 15) return 1;
+  return Math.max(0.32, Number((1 - (15 - zoom) * 0.11).toFixed(2)));
+}
+
+function formatRelativeNotifTime(iso?: string): string {
+  if (!iso) return 'Just now';
+  const ts = new Date(iso).getTime();
+  if (!isFinite(ts)) return 'Recent';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
 interface MarketListing {
@@ -375,6 +415,192 @@ function normalizeSellingPriceForSave(rawValue: string, currency: CurrencyConfig
   return trimmed;
 }
 
+const SUBSCRIPTION_PROFIT_PER_REFERRAL_USD = 15;
+const CURRENCY_RATE_FROM_USD: Record<string, number> = {
+  USD: 1,
+  ZAR: 18,
+  GBP: 0.79,
+  EUR: 0.92,
+  CAD: 1.36,
+  AUD: 1.52,
+  NZD: 1.65,
+  NGN: 1550,
+  KES: 130,
+  GHS: 15,
+  BWP: 13.5,
+  NAD: 18,
+  ZMW: 26,
+  TZS: 2600,
+  UGX: 3700,
+  RWF: 1300,
+  ETB: 115,
+  EGP: 49,
+  MAD: 10,
+  DZD: 134,
+  TND: 3.1,
+  INR: 84,
+  PKR: 278,
+  BDT: 119,
+  LKR: 300,
+  PHP: 57,
+  IDR: 15600,
+  MYR: 4.4,
+  SGD: 1.34,
+  THB: 34,
+  VND: 25000,
+  JPY: 150,
+  CNY: 7.2,
+  KRW: 1360,
+  HKD: 7.8,
+  TWD: 32,
+  AED: 3.67,
+  SAR: 3.75,
+  QAR: 3.64,
+  KWD: 0.31,
+  ILS: 3.7,
+  TRY: 34,
+  BRL: 5.5,
+  MXN: 19,
+  ARS: 980,
+  COP: 4200,
+  CLP: 950,
+  PEN: 3.75,
+  CHF: 0.88,
+  NOK: 10.8,
+  SEK: 10.6,
+  DKK: 6.85,
+  PLN: 4.0,
+  CZK: 23.5,
+  HUF: 370,
+  RON: 4.6,
+  UAH: 41,
+  RUB: 95
+};
+
+function getSubscriptionProfitPerReferral(currency: CurrencyConfig): number {
+  const rate = CURRENCY_RATE_FROM_USD[currency.code] ?? 1;
+  const raw = SUBSCRIPTION_PROFIT_PER_REFERRAL_USD * rate;
+  if (raw >= 1000) return Math.round(raw / 50) * 50;
+  if (raw >= 100) return Math.round(raw / 5) * 5;
+  return Math.round(raw * 100) / 100;
+}
+
+function formatCurrencyBalance(amount: number, currency: CurrencyConfig): string {
+  const sep = currency.symbol.length > 1 && !currency.symbol.endsWith('$') ? ' ' : '';
+  const hasDecimals = Math.abs(amount % 1) > 0.001 || amount === 0;
+  const formattedNumber = amount.toLocaleString(undefined, {
+    minimumFractionDigits: hasDecimals && currency.code !== 'JPY' && currency.code !== 'KRW' && currency.code !== 'VND' ? 2 : 0,
+    maximumFractionDigits: currency.code === 'JPY' || currency.code === 'KRW' || currency.code === 'VND' ? 0 : 2
+  });
+  return `${currency.symbol}${sep}${formattedNumber}`;
+}
+
+type FeatureInfoKey = 'gigs' | 'seekers' | 'referrals' | 'market' | 'profile' | 'notifications' | 'settings';
+
+interface FeatureInfoDetails {
+  key: FeatureInfoKey;
+  badge: string;
+  title: string;
+  accentColor: string;
+  bgTint: string;
+  description: string;
+  highlights: string[];
+}
+
+const FEATURE_INFO_MAP: Record<FeatureInfoKey, FeatureInfoDetails> = {
+  gigs: {
+    key: 'gigs',
+    badge: 'Live Map',
+    title: 'GiGs Map & Live Navigation',
+    accentColor: '#2563eb',
+    bgTint: '#eff6ff',
+    description: 'Explore online service providers and Market items for sale around your current location or any searched city in real time.',
+    highlights: [
+      'Service and Market pins automatically space apart without overlapping and resize cleanly as you zoom.',
+      'Tap any green Market pin to preview its photo slideshow, view full-screen images, edit/delete your own listing, or request a viewing/purchase.',
+      'Search any location to inspect available services and items there, or start turn-by-turn live road navigation with ETA & voice alerts.'
+    ]
+  },
+  seekers: {
+    key: 'seekers',
+    badge: 'Services',
+    title: 'Seekers & Nearby Trades',
+    accentColor: '#2563eb',
+    bgTint: '#dbeafe',
+    description: 'Find verified, online trade professionals within your chosen miles distance and hire them straight to your location.',
+    highlights: [
+      'Filter nearby online services by your custom miles radius (2 to 500 miles) or search by trade, name, or location.',
+      'Open any provider profile to see ratings, completed gigs, and contact details, or hire them for live GPS tracking.',
+      'Add your own trade services and toggle them online or offline anytime.'
+    ]
+  },
+  referrals: {
+    key: 'referrals',
+    badge: 'Network & Profit',
+    title: 'Referrals & Subscription Profit',
+    accentColor: '#7c3aed',
+    bgTint: '#ede9fe',
+    description: 'Grow your trusted community network with your personal invite link, verify new members, and track your Subscription Total Profit balance.',
+    highlights: [
+      'Copy or share your personal referral invite link across WhatsApp, Facebook, X, LinkedIn, Telegram, or Email.',
+      'Inspect each joined referral’s face selfie and ID documents in full screen before approving, rejecting, or freezing their account.',
+      'Track your live Subscription Total Profit balance earned from your approved active referrals in your local currency.'
+    ]
+  },
+  market: {
+    key: 'market',
+    badge: 'Buy & Sell',
+    title: 'Market Items & Slideshows',
+    accentColor: '#059669',
+    bgTint: '#d1fae5',
+    description: 'Browse and post tools, materials, vehicles, electronics, and supplies for sale in a clean 2-column card layout.',
+    highlights: [
+      'Post items with up to 4 photos, local country currency pricing, and a pinned map location.',
+      'Click item photos to open full-screen zoomable slideshows or jump straight to the listing slideshow on the map.',
+      'Arrange viewings or request to buy items, and edit or delete your own listings anytime from Market or the Map.'
+    ]
+  },
+  profile: {
+    key: 'profile',
+    badge: 'Identity & Account',
+    title: 'Verified Profile & Services',
+    accentColor: '#0f172a',
+    bgTint: '#f1f5f9',
+    description: 'Manage your sign-in account, face selfie & ID verification, personal details, and your own posted trade services.',
+    highlights: [
+      'Complete identity verification with a live face selfie and ID document upload for trusted community access.',
+      'Update your location and contact details with automatic country currency detection.',
+      'Open Settings in the top corner to manage sound effects, notification filters, bell chime, and miles radius.'
+    ]
+  },
+  notifications: {
+    key: 'notifications',
+    badge: 'Live Alerts',
+    title: 'Notifications Bell & Feed',
+    accentColor: '#d97706',
+    bgTint: '#fef3c7',
+    description: 'Stay updated with glowing bell alerts and optional chimes whenever new services or market items are posted.',
+    highlights: [
+      'Tap any notification to jump directly to the service profile or item slideshow on the map.',
+      'Mark messages as read, remove individual alerts, or clear all notification messages at once.',
+      'Customize whether you receive service alerts, item alerts, and bell chime sound in Settings.'
+    ]
+  },
+  settings: {
+    key: 'settings',
+    badge: 'Preferences',
+    title: 'App Settings & Preferences',
+    accentColor: '#2563eb',
+    bgTint: '#eff6ff',
+    description: 'Control app audio, notification filters, nearby miles search radius, and your active country currency.',
+    highlights: [
+      'Turn button click sounds, post notifications, or the notification bell chime on or off anytime.',
+      'Choose which post types appear in your bell feed (Latest Services and/or Latest Items).',
+      'Set your preferred nearby miles radius and local currency used across Market prices and Referral profits.'
+    ]
+  }
+};
+
 const MARKET_ITEM_CATEGORIES = [
   'Tools & Equipment',
   'Building Materials',
@@ -527,6 +753,11 @@ interface UserProfile {
   countryCode?: string;
   countryName?: string;
   currencyCode?: string;
+  notificationsEnabled?: boolean;
+  notifyServicesEnabled?: boolean;
+  notifyItemsEnabled?: boolean;
+  notificationSoundEnabled?: boolean;
+  nearbyMilesRadius?: number;
 }
 
 const WORK_TRADES = [
@@ -583,7 +814,9 @@ export default function App() {
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const serviceMarkersRef = useRef<{ [key: string]: L.Marker }>({});
   const marketMarkersRef = useRef<{ [key: string]: L.Marker }>({});
+  const searchAreaMarkerRef = useRef<L.Marker | null>(null);
   const pendingMapFocusRef = useRef<[number, number] | null>(null);
+  const updateAllMapMarkersRef = useRef<() => void>(() => {});
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -836,6 +1069,77 @@ export default function App() {
     return saved !== null ? saved === 'true' : true;
   });
 
+  // Notifications & Nearby Miles Preferences
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('osm_notifications_enabled');
+    return saved !== null ? saved === 'true' : true;
+  });
+  const [notifyServicesEnabled, setNotifyServicesEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('osm_notify_services');
+    return saved !== null ? saved === 'true' : true;
+  });
+  const [notifyItemsEnabled, setNotifyItemsEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('osm_notify_items');
+    return saved !== null ? saved === 'true' : true;
+  });
+  const [notificationSoundEnabled, setNotificationSoundEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('osm_notification_sound_enabled');
+    return saved !== null ? saved === 'true' : true;
+  });
+  const [nearbyMilesRadius, setNearbyMilesRadius] = useState<number>(() => {
+    const saved = parseFloat(localStorage.getItem('osm_nearby_miles') || '');
+    return isFinite(saved) && saved > 0 ? saved : 10;
+  });
+  const [customMilesInput, setCustomMilesInput] = useState<string>(() => {
+    const saved = parseFloat(localStorage.getItem('osm_nearby_miles') || '');
+    return isFinite(saved) && saved > 0 ? String(saved) : '10';
+  });
+  const [notificationsModalOpen, setNotificationsModalOpen] = useState(false);
+  const [postNotifications, setPostNotifications] = useState<PostNotification[]>([]);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('osm_read_notif_ids');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [clearedNotifIds, setClearedNotifIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('osm_cleared_notif_ids');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [bellRinging, setBellRinging] = useState(false);
+
+  // Full-Screen Item Photo Viewer & Feature Info Modal States
+  const [fullScreenItemViewer, setFullScreenItemViewer] = useState<{
+    images: string[];
+    index: number;
+    title: string;
+    price?: string;
+  } | null>(null);
+  const [fullScreenItemZoom, setFullScreenItemZoom] = useState<number>(1);
+  const [activeFeatureInfo, setActiveFeatureInfo] = useState<FeatureInfoKey | null>(null);
+
+  // Location Search Prompt & Area Filter States
+  const [searchedLocationPrompt, setSearchedLocationPrompt] = useState<{
+    lat: number;
+    lng: number;
+    shortName: string;
+    fullName: string;
+  } | null>(null);
+  const [searchedAreaFilter, setSearchedAreaFilter] = useState<{
+    lat: number;
+    lng: number;
+    shortName: string;
+    fullName: string;
+  } | null>(null);
+  const [searchedLocationResultsOpen, setSearchedLocationResultsOpen] = useState(false);
+  const [searchedResultsTab, setSearchedResultsTab] = useState<'all' | 'services' | 'market'>('all');
+
   const playClickSound = () => {
     if (!soundEnabled) return;
     try {
@@ -862,6 +1166,175 @@ export default function App() {
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
+
+  const notificationsEnabledRef = useRef<boolean>(notificationsEnabled);
+  const notifyServicesEnabledRef = useRef<boolean>(notifyServicesEnabled);
+  const notifyItemsEnabledRef = useRef<boolean>(notifyItemsEnabled);
+  const notificationSoundEnabledRef = useRef<boolean>(notificationSoundEnabled);
+  const servicesSnapInitRef = useRef<boolean>(false);
+  const knownServiceIdsRef = useRef<Set<string>>(new Set());
+  const marketSnapInitRef = useRef<boolean>(false);
+  const knownMarketIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    notificationsEnabledRef.current = notificationsEnabled;
+    notifyServicesEnabledRef.current = notifyServicesEnabled;
+    notifyItemsEnabledRef.current = notifyItemsEnabled;
+    notificationSoundEnabledRef.current = notificationSoundEnabled;
+  }, [notificationsEnabled, notifyServicesEnabled, notifyItemsEnabled, notificationSoundEnabled]);
+
+  const playNotificationBellSound = () => {
+    if (!notificationSoundEnabledRef.current || !soundEnabledRef.current) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      [0, 0.16].forEach((delay, idx) => {
+        const baseFreq = idx === 0 ? 1174.66 : 1567.98;
+        [1, 2].forEach((harmonic) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = harmonic === 1 ? 'sine' : 'triangle';
+          osc.frequency.setValueAtTime(baseFreq * harmonic, ctx.currentTime + delay);
+          gain.gain.setValueAtTime(harmonic === 1 ? 0.16 : 0.05, ctx.currentTime + delay);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.42);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + delay);
+          osc.stop(ctx.currentTime + delay + 0.44);
+        });
+      });
+    } catch {
+      // Audio autoplay restrictions fallback
+    }
+  };
+
+  const syncPrefToFirestore = async (patch: Partial<UserProfile>) => {
+    setUserProfile(prev => ({ ...prev, ...patch }));
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'users', auth.currentUser.uid), patch, { merge: true });
+      } catch (err) {
+        console.warn('Could not sync preference to profile:', err);
+      }
+    }
+  };
+
+  const handleToggleNotifications = (nextVal: boolean) => {
+    setNotificationsEnabled(nextVal);
+    try {
+      localStorage.setItem('osm_notifications_enabled', String(nextVal));
+    } catch {}
+    syncPrefToFirestore({ notificationsEnabled: nextVal });
+  };
+
+  const handleToggleNotifyServices = (nextVal: boolean) => {
+    setNotifyServicesEnabled(nextVal);
+    try {
+      localStorage.setItem('osm_notify_services', String(nextVal));
+    } catch {}
+    syncPrefToFirestore({ notifyServicesEnabled: nextVal });
+  };
+
+  const handleToggleNotifyItems = (nextVal: boolean) => {
+    setNotifyItemsEnabled(nextVal);
+    try {
+      localStorage.setItem('osm_notify_items', String(nextVal));
+    } catch {}
+    syncPrefToFirestore({ notifyItemsEnabled: nextVal });
+  };
+
+  const handleToggleNotificationSound = () => {
+    const nextVal = !notificationSoundEnabled;
+    setNotificationSoundEnabled(nextVal);
+    notificationSoundEnabledRef.current = nextVal;
+    try {
+      localStorage.setItem('osm_notification_sound_enabled', String(nextVal));
+    } catch {}
+    syncPrefToFirestore({ notificationSoundEnabled: nextVal });
+    if (nextVal) {
+      setTimeout(() => {
+        playNotificationBellSound();
+      }, 30);
+    }
+  };
+
+  const handleChangeNearbyMiles = (nextMilesRaw: number) => {
+    const clamped = Math.max(0.5, Math.min(500, Math.round(nextMilesRaw * 10) / 10));
+    setNearbyMilesRadius(clamped);
+    setCustomMilesInput(String(clamped));
+    try {
+      localStorage.setItem('osm_nearby_miles', String(clamped));
+    } catch {}
+    syncPrefToFirestore({ nearbyMilesRadius: clamped });
+  };
+
+  const markNotifAsRead = (notifId: string) => {
+    setReadNotifIds(prev => {
+      if (prev.includes(notifId)) return prev;
+      const next = [notifId, ...prev].slice(0, 120);
+      try {
+        localStorage.setItem('osm_read_notif_ids', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const markAllNotifsRead = () => {
+    const allIds = postNotifications.map(n => n.id);
+    setReadNotifIds(prev => {
+      const merged = Array.from(new Set([...allIds, ...prev])).slice(0, 150);
+      try {
+        localStorage.setItem('osm_read_notif_ids', JSON.stringify(merged));
+        localStorage.setItem('osm_notif_last_seen_at', new Date().toISOString());
+      } catch {}
+      return merged;
+    });
+    setBellRinging(false);
+  };
+
+  const clearSingleNotification = (notifId: string) => {
+    setClearedNotifIds(prev => {
+      if (prev.includes(notifId)) return prev;
+      const next = [notifId, ...prev].slice(0, 200);
+      try {
+        localStorage.setItem('osm_cleared_notif_ids', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    markNotifAsRead(notifId);
+  };
+
+  const clearAllNotifications = () => {
+    const allIds = postNotifications.map(n => n.id);
+    setClearedNotifIds(prev => {
+      const merged = Array.from(new Set([...allIds, ...prev])).slice(0, 250);
+      try {
+        localStorage.setItem('osm_cleared_notif_ids', JSON.stringify(merged));
+      } catch {}
+      return merged;
+    });
+    setReadNotifIds(prev => {
+      const merged = Array.from(new Set([...allIds, ...prev])).slice(0, 250);
+      try {
+        localStorage.setItem('osm_read_notif_ids', JSON.stringify(merged));
+        localStorage.setItem('osm_notif_last_seen_at', new Date().toISOString());
+      } catch {}
+      return merged;
+    });
+    setBellRinging(false);
+  };
+
+  const openFullScreenItemImages = (images: string[], index: number, title: string, price?: string) => {
+    if (!images || images.length === 0) return;
+    setFullScreenItemZoom(1);
+    setFullScreenItemViewer({
+      images: images.slice(0, 4),
+      index: Math.max(0, Math.min(index, images.length - 1)),
+      title,
+      price
+    });
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -1182,7 +1655,7 @@ export default function App() {
     getDocFromServer(doc(db, 'test', 'connection')).catch(() => {});
   }, []);
 
-  // Sync services from Firestore real-time collection
+  // Sync services from Firestore real-time collection + post notifications
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'services'), (snapshot) => {
       const list: ServiceItem[] = [];
@@ -1198,13 +1671,81 @@ export default function App() {
         } as ServiceItem);
       });
       setServices(list);
+
+      const onlineServices = list.filter(s => s.isOnline !== false);
+      if (!servicesSnapInitRef.current) {
+        servicesSnapInitRef.current = true;
+        list.forEach(s => knownServiceIdsRef.current.add(s.id));
+        const lastSeenAt = localStorage.getItem('osm_notif_last_seen_at') || '';
+        const seededNotifs: PostNotification[] = onlineServices
+          .slice()
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          .slice(0, 8)
+          .map(s => ({
+            id: `svc_${s.id}`,
+            kind: 'service',
+            refId: s.id,
+            title: `${s.name} • ${s.trade}`,
+            subtitle: s.description || 'Service is online and ready to hire',
+            location: s.location,
+            image: s.providerLogo,
+            createdAt: s.createdAt || ''
+          }));
+
+        if (!lastSeenAt && seededNotifs.length > 0) {
+          setReadNotifIds(prev => {
+            const merged = Array.from(new Set([...prev, ...seededNotifs.map(n => n.id)])).slice(0, 150);
+            try {
+              localStorage.setItem('osm_read_notif_ids', JSON.stringify(merged));
+              localStorage.setItem('osm_notif_last_seen_at', new Date().toISOString());
+            } catch {}
+            return merged;
+          });
+        } else if (lastSeenAt && seededNotifs.some(n => n.createdAt && n.createdAt > lastSeenAt) && notificationsEnabledRef.current && notifyServicesEnabledRef.current) {
+          setBellRinging(true);
+          setTimeout(() => setBellRinging(false), 1500);
+        }
+
+        if (seededNotifs.length > 0) {
+          setPostNotifications(prev => {
+            const existingIds = new Set(prev.map(p => p.id));
+            const merged = [...seededNotifs.filter(n => !existingIds.has(n.id)), ...prev];
+            merged.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+            return merged.slice(0, 30);
+          });
+        }
+      } else {
+        const newlyAdded = onlineServices.filter(s => !knownServiceIdsRef.current.has(s.id));
+        list.forEach(s => knownServiceIdsRef.current.add(s.id));
+        if (newlyAdded.length > 0) {
+          const freshNotifs: PostNotification[] = newlyAdded.map(s => ({
+            id: `svc_${s.id}`,
+            kind: 'service',
+            refId: s.id,
+            title: `${s.name} • ${s.trade}`,
+            subtitle: s.description || 'New service posted nearby',
+            location: s.location,
+            image: s.providerLogo,
+            createdAt: s.createdAt || new Date().toISOString()
+          }));
+          setPostNotifications(prev => {
+            const existingIds = new Set(prev.map(p => p.id));
+            return [...freshNotifs.filter(n => !existingIds.has(n.id)), ...prev].slice(0, 30);
+          });
+          if (notificationsEnabledRef.current && notifyServicesEnabledRef.current) {
+            setBellRinging(true);
+            setTimeout(() => setBellRinging(false), 1500);
+            playNotificationBellSound();
+          }
+        }
+      }
     }, (err) => {
       console.warn('Services sync error:', err);
     });
     return () => unsub();
   }, []);
 
-  // Sync referrals & market listings from Firestore real-time collection
+  // Sync market listings from Firestore real-time collection + post notifications
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'marketListings'), (snapshot) => {
       const list: MarketListing[] = [];
@@ -1216,6 +1757,70 @@ export default function App() {
       });
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setMarketListings(list);
+
+      const marketOnly = list.filter(m => m.type === 'market');
+      if (!marketSnapInitRef.current) {
+        marketSnapInitRef.current = true;
+        list.forEach(m => knownMarketIdsRef.current.add(m.id));
+        const lastSeenAt = localStorage.getItem('osm_notif_last_seen_at') || '';
+        const seededNotifs: PostNotification[] = marketOnly.slice(0, 8).map(m => ({
+          id: `mkt_${m.id}`,
+          kind: 'market',
+          refId: m.id,
+          title: m.title,
+          subtitle: `${m.category}${m.priceOrReward ? ` • ${m.priceOrReward}` : ''}`,
+          location: m.location,
+          image: m.images && m.images[0] ? m.images[0] : m.providerLogo,
+          createdAt: m.createdAt || ''
+        }));
+
+        if (!lastSeenAt && seededNotifs.length > 0) {
+          setReadNotifIds(prev => {
+            const merged = Array.from(new Set([...prev, ...seededNotifs.map(n => n.id)])).slice(0, 150);
+            try {
+              localStorage.setItem('osm_read_notif_ids', JSON.stringify(merged));
+              localStorage.setItem('osm_notif_last_seen_at', new Date().toISOString());
+            } catch {}
+            return merged;
+          });
+        } else if (lastSeenAt && seededNotifs.some(n => n.createdAt && n.createdAt > lastSeenAt) && notificationsEnabledRef.current && notifyItemsEnabledRef.current) {
+          setBellRinging(true);
+          setTimeout(() => setBellRinging(false), 1500);
+        }
+
+        if (seededNotifs.length > 0) {
+          setPostNotifications(prev => {
+            const existingIds = new Set(prev.map(p => p.id));
+            const merged = [...seededNotifs.filter(n => !existingIds.has(n.id)), ...prev];
+            merged.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+            return merged.slice(0, 30);
+          });
+        }
+      } else {
+        const newlyAdded = marketOnly.filter(m => !knownMarketIdsRef.current.has(m.id));
+        list.forEach(m => knownMarketIdsRef.current.add(m.id));
+        if (newlyAdded.length > 0) {
+          const freshNotifs: PostNotification[] = newlyAdded.map(m => ({
+            id: `mkt_${m.id}`,
+            kind: 'market',
+            refId: m.id,
+            title: m.title,
+            subtitle: `${m.category}${m.priceOrReward ? ` • ${m.priceOrReward}` : ''}`,
+            location: m.location,
+            image: m.images && m.images[0] ? m.images[0] : m.providerLogo,
+            createdAt: m.createdAt || new Date().toISOString()
+          }));
+          setPostNotifications(prev => {
+            const existingIds = new Set(prev.map(p => p.id));
+            return [...freshNotifs.filter(n => !existingIds.has(n.id)), ...prev].slice(0, 30);
+          });
+          if (notificationsEnabledRef.current && notifyItemsEnabledRef.current) {
+            setBellRinging(true);
+            setTimeout(() => setBellRinging(false), 1500);
+            playNotificationBellSound();
+          }
+        }
+      }
     }, (err) => {
       console.warn('Market listings sync error:', err);
     });
@@ -1399,6 +2004,22 @@ export default function App() {
               setUserCountryCode(mapped.countryCode);
               setDetectedCountryName(mapped.countryName);
             }
+          }
+          if (typeof mergedData.notificationsEnabled === 'boolean') {
+            setNotificationsEnabled(mergedData.notificationsEnabled);
+          }
+          if (typeof mergedData.notifyServicesEnabled === 'boolean') {
+            setNotifyServicesEnabled(mergedData.notifyServicesEnabled);
+          }
+          if (typeof mergedData.notifyItemsEnabled === 'boolean') {
+            setNotifyItemsEnabled(mergedData.notifyItemsEnabled);
+          }
+          if (typeof mergedData.notificationSoundEnabled === 'boolean') {
+            setNotificationSoundEnabled(mergedData.notificationSoundEnabled);
+          }
+          if (typeof mergedData.nearbyMilesRadius === 'number' && mergedData.nearbyMilesRadius > 0) {
+            setNearbyMilesRadius(mergedData.nearbyMilesRadius);
+            setCustomMilesInput(String(mergedData.nearbyMilesRadius));
           }
           if (mergedData.isVerified) {
             setAuthStep('verified_profile');
@@ -1854,7 +2475,7 @@ export default function App() {
     setSuccessModalOpen(true);
   };
 
-  // Initialize Map when GiGs tab is active
+  // Initialize Map once when GiGs tab becomes active (attach zoomend for marker scaling & separation)
   useEffect(() => {
     if (activeTab !== 'gigs') return;
 
@@ -1884,6 +2505,10 @@ export default function App() {
           subdomains: ['a', 'b', 'c'],
         }).addTo(map);
 
+        map.on('zoomend', () => {
+          updateAllMapMarkersRef.current();
+        });
+
         tileLayerRef.current = tileLayer;
         mapInstanceRef.current = map;
       } else {
@@ -1894,27 +2519,22 @@ export default function App() {
           try {
             mapInstanceRef.current.setView(focusTarget, 16);
           } catch {}
-        } else if (userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
-          try {
-            mapInstanceRef.current.setView(userLatLng, 16);
-          } catch {}
         }
       }
 
-      updateServiceMarkersOnMap();
-      updateMarketMarkersOnMap();
+      updateAllMapMarkersRef.current();
     }, 100);
 
     return () => clearTimeout(timer);
-  }, [activeTab, services]);
+  }, [activeTab]);
 
   useEffect(() => {
     if (activeTab !== 'gigs') return;
     const timer = setTimeout(() => {
-      updateMarketMarkersOnMap();
-    }, 120);
+      updateAllMapMarkersRef.current();
+    }, 90);
     return () => clearTimeout(timer);
-  }, [activeTab, marketListings, userCountryCode]);
+  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode]);
 
   // Auto-advance slideshow for Market item pins on the map AND the focused map slideshow preview card
   useEffect(() => {
@@ -1954,112 +2574,300 @@ export default function App() {
     return () => clearInterval(interval);
   }, [selectedMarketListing?.id, selectedMarketListing?.images?.length]);
 
-  // Update service markers on the map co-ordinates as profile picture logos
-  const updateServiceMarkersOnMap = () => {
+  // Helper: Check if a listing/service matches a searched location by distance OR name
+  const matchesSearchedArea = (
+    lat: number,
+    lng: number,
+    locationText: string,
+    area: { lat: number; lng: number; shortName: string; fullName: string }
+  ): boolean => {
+    if (isFinite(lat) && isFinite(lng)) {
+      const dist = calculateDistanceMiles(area.lat, area.lng, lat, lng);
+      if (dist <= nearbyMilesRadius) return true;
+    }
+    const locLower = (locationText || '').toLowerCase();
+    const shortLower = area.shortName.toLowerCase();
+    if (shortLower && locLower.includes(shortLower)) return true;
+    const parts = area.fullName
+      .split(',')
+      .map(p => p.trim().toLowerCase())
+      .filter(p => p.length >= 3)
+      .slice(0, 2);
+    return parts.some(p => locLower.includes(p));
+  };
+
+  // Unified Map Marker Layout: scales smaller on zoom-out, filters nearby services by user miles,
+  // and runs pixel-space collision separation so services & market items NEVER touch each other.
+  const updateAllMapMarkers = () => {
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
 
     Object.values(serviceMarkersRef.current).forEach(m => m.remove());
     serviceMarkersRef.current = {};
-
-    services.forEach(service => {
-      if (service.isOnline === false) return;
-      const sLat = Number(service.lat);
-      const sLng = Number(service.lng);
-      if (!isFinite(sLat) || !isFinite(sLng)) return;
-
-      const serviceInitials = service.name ? service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() : 'SR';
-      const avatarHtml = service.providerLogo
-        ? `<img src="${service.providerLogo}" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; display: block;" />`
-        : `<div style="width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #1e40af); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 800;">${serviceInitials}</div>`;
-
-      const serviceIcon = L.divIcon({
-        className: 'custom-service-logo-marker',
-        html: `
-          <div style="position: relative; width: 50px; height: 58px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
-            <div style="width: 50px; height: 50px; border-radius: 50%; padding: 2px; background: #ffffff; border: 2.5px solid #2563eb; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden;">
-              ${avatarHtml}
-            </div>
-            <div style="position: absolute; top: 1px; right: 1px; width: 12px; height: 12px; border-radius: 50%; background-color: #16a34a; border: 2px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.3);"></div>
-            <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #2563eb; margin-top: -1px;"></div>
-          </div>
-        `,
-        iconSize: [50, 58],
-        iconAnchor: [25, 58],
-      });
-
-      const marker = L.marker([sLat, sLng], { icon: serviceIcon }).addTo(map);
-      marker.bindTooltip(`${service.name} • ${service.trade}`, {
-        direction: 'top',
-        offset: [0, -56],
-      });
-      marker.on('click', () => {
-        playClickSound();
-        setSelectedServiceProfile(service);
-      });
-      serviceMarkersRef.current[service.id] = marker;
-    });
-  };
-
-  // Update Market items for sale markers on the map with live image slideshow
-  const updateMarketMarkersOnMap = () => {
-    if (!mapInstanceRef.current) return;
-    const map = mapInstanceRef.current;
-
     Object.values(marketMarkersRef.current).forEach(m => m.remove());
     marketMarkersRef.current = {};
 
-    marketListings.forEach(item => {
-      if (item.type !== 'market') return;
+    const currentZoom = map.getZoom();
+    const scale = getMarkerScaleForZoom(currentZoom);
+
+    // 1. Filter online services nearby user location (or searched location if user opted in)
+    const activeServiceCenter: [number, number] | null = searchedAreaFilter
+      ? [searchedAreaFilter.lat, searchedAreaFilter.lng]
+      : userLatLng;
+
+    const visibleServices = services.filter(service => {
+      if (service.isOnline === false) return false;
+      const sLat = Number(service.lat);
+      const sLng = Number(service.lng);
+      if (!isFinite(sLat) || !isFinite(sLng)) return false;
+
+      if (searchedAreaFilter) {
+        return matchesSearchedArea(sLat, sLng, service.location, searchedAreaFilter);
+      }
+      if (activeServiceCenter && isFinite(activeServiceCenter[0]) && isFinite(activeServiceCenter[1])) {
+        const distMiles = calculateDistanceMiles(activeServiceCenter[0], activeServiceCenter[1], sLat, sLng);
+        return distMiles <= nearbyMilesRadius;
+      }
+      return true;
+    });
+
+    // 2. Filter market items (filter to searched location when area filter is active)
+    const visibleMarketItems = marketListings.filter(item => {
+      if (item.type !== 'market') return false;
       const mLat = Number(item.lat);
       const mLng = Number(item.lng);
-      if (!isFinite(mLat) || !isFinite(mLng)) return;
+      if (!isFinite(mLat) || !isFinite(mLng)) return false;
 
-      const imgs = (item.images || []).slice(0, 4);
-      const thumbHtml = imgs.length > 0
-        ? `
-          <div style="position: relative; width: 46px; height: 46px; border-radius: 10px; overflow: hidden;">
-            ${imgs.map((src, idx) => `
-              <img
-                src="${src}"
-                class="market-map-slide-${item.id}"
-                style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: ${idx === 0 ? 1 : 0}; transition: opacity 0.45s ease;"
-              />
-            `).join('')}
-            ${imgs.length > 1 ? `<span class="market-map-badge-${item.id}" style="position: absolute; bottom: 2px; right: 2px; background: rgba(15, 23, 42, 0.8); color: #ffffff; font-size: 9px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; z-index: 2;">1/${imgs.length}</span>` : ''}
-          </div>
-        `
-        : `<div style="width: 46px; height: 46px; border-radius: 10px; background: linear-gradient(135deg, #059669, #047857); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800;">🛍️</div>`;
+      if (searchedAreaFilter) {
+        return matchesSearchedArea(mLat, mLng, item.location, searchedAreaFilter);
+      }
+      return true;
+    });
 
-      const marketIcon = L.divIcon({
-        className: 'custom-market-item-marker',
-        html: `
-          <div style="position: relative; width: 52px; height: 60px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
-            <div style="width: 52px; height: 52px; border-radius: 14px; padding: 2px; background: #ffffff; border: 2.5px solid #059669; box-shadow: 0 6px 16px rgba(5, 150, 105, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden;">
-              ${thumbHtml}
+    type LayoutNode = {
+      kind: 'service' | 'market';
+      id: string;
+      x: number;
+      y: number;
+      radius: number;
+      service?: ServiceItem;
+      item?: MarketListing;
+    };
+
+    const nodes: LayoutNode[] = [];
+    const svcWidth = Math.max(18, Math.round(50 * scale));
+    const svcHeight = Math.max(22, Math.round(58 * scale));
+    const mktWidth = Math.max(20, Math.round(52 * scale));
+    const mktHeight = Math.max(24, Math.round(60 * scale));
+    const svcRadius = Math.max(svcWidth, svcHeight) * 0.54;
+    const mktRadius = Math.max(mktWidth, mktHeight) * 0.54;
+
+    try {
+      visibleServices.forEach((service) => {
+        const pt = map.latLngToLayerPoint([Number(service.lat), Number(service.lng)]);
+        nodes.push({
+          kind: 'service',
+          id: service.id,
+          x: pt.x,
+          y: pt.y,
+          radius: svcRadius,
+          service,
+        });
+      });
+
+      visibleMarketItems.forEach((item) => {
+        const pt = map.latLngToLayerPoint([Number(item.lat), Number(item.lng)]);
+        nodes.push({
+          kind: 'market',
+          id: item.id,
+          x: pt.x,
+          y: pt.y,
+          radius: mktRadius,
+          item,
+        });
+      });
+
+      const userPt = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
+        ? map.latLngToLayerPoint(userLatLng)
+        : null;
+      const userAvoidRadius = 24;
+      const minGapPx = Math.max(6, Math.round(10 * scale));
+
+      // Seed tiny deterministic spiral offsets for exact-duplicate coordinates so repulsion resolves cleanly
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const dx = nodes[j].x - nodes[i].x;
+          const dy = nodes[j].y - nodes[i].y;
+          if (Math.hypot(dx, dy) < 1) {
+            const angle = (j * 2.39996) % (Math.PI * 2);
+            nodes[j].x += Math.cos(angle) * 4;
+            nodes[j].y += Math.sin(angle) * 4;
+          }
+        }
+      }
+
+      // Iterative collision separation in screen pixels so NO two markers touch
+      const iterations = 28;
+      for (let iter = 0; iter < iterations; iter++) {
+        let moved = false;
+        for (let i = 0; i < nodes.length; i++) {
+          for (let j = i + 1; j < nodes.length; j++) {
+            const a = nodes[i];
+            const b = nodes[j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let dist = Math.hypot(dx, dy);
+            const requiredDist = a.radius + b.radius + minGapPx;
+            if (dist < requiredDist) {
+              if (dist < 0.01) {
+                const angle = ((i + 1) * 1.9 + j * 2.3) % (Math.PI * 2);
+                dx = Math.cos(angle);
+                dy = Math.sin(angle);
+                dist = 1;
+              }
+              const overlap = (requiredDist - dist) * 0.55;
+              const ux = dx / dist;
+              const uy = dy / dist;
+              a.x -= ux * overlap;
+              a.y -= uy * overlap;
+              b.x += ux * overlap;
+              b.y += uy * overlap;
+              moved = true;
+            }
+          }
+
+          if (userPt) {
+            const a = nodes[i];
+            let dx = a.x - userPt.x;
+            let dy = a.y - userPt.y;
+            let dist = Math.hypot(dx, dy);
+            const requiredUserDist = a.radius + userAvoidRadius + minGapPx;
+            if (dist < requiredUserDist) {
+              if (dist < 0.01) {
+                const angle = (i * 2.39996) % (Math.PI * 2);
+                dx = Math.cos(angle);
+                dy = Math.sin(angle);
+                dist = 1;
+              }
+              const push = requiredUserDist - dist;
+              a.x += (dx / dist) * push;
+              a.y += (dy / dist) * push;
+              moved = true;
+            }
+          }
+        }
+        if (!moved) break;
+      }
+    } catch {
+      // Fallback if map pane is not yet mounted
+    }
+
+    // 3. Render scaled, non-touching markers
+    nodes.forEach((node) => {
+      let resolvedLatLng: L.LatLng;
+      try {
+        resolvedLatLng = map.layerPointToLatLng(L.point(node.x, node.y));
+      } catch {
+        const fallbackLat = node.kind === 'service' ? Number(node.service?.lat) : Number(node.item?.lat);
+        const fallbackLng = node.kind === 'service' ? Number(node.service?.lng) : Number(node.item?.lng);
+        resolvedLatLng = L.latLng(fallbackLat, fallbackLng);
+      }
+
+      if (node.kind === 'service' && node.service) {
+        const service = node.service;
+        const innerImg = Math.max(14, Math.round(44 * scale));
+        const borderW = Math.max(1.5, Number((2.5 * scale).toFixed(1)));
+        const dotSize = Math.max(6, Math.round(12 * scale));
+        const arrowSide = Math.max(3, Math.round(6 * scale));
+        const arrowTop = Math.max(4, Math.round(8 * scale));
+        const fontPx = Math.max(8, Math.round(15 * scale));
+        const serviceInitials = service.name ? service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() : 'SR';
+        const avatarHtml = service.providerLogo
+          ? `<img src="${service.providerLogo}" style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; object-fit: cover; display: block;" />`
+          : `<div style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #1e40af); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: ${fontPx}px; font-weight: 800;">${serviceInitials}</div>`;
+
+        const serviceIcon = L.divIcon({
+          className: 'custom-service-logo-marker',
+          html: `
+            <div style="position: relative; width: ${svcWidth}px; height: ${svcHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+              <div style="width: ${svcWidth}px; height: ${svcWidth}px; border-radius: 50%; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid #2563eb; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
+                ${avatarHtml}
+              </div>
+              <div style="position: absolute; top: 0px; right: 0px; width: ${dotSize}px; height: ${dotSize}px; border-radius: 50%; background-color: #16a34a; border: ${Math.max(1, Math.round(2 * scale))}px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.3);"></div>
+              <div style="width: 0; height: 0; border-left: ${arrowSide}px solid transparent; border-right: ${arrowSide}px solid transparent; border-top: ${arrowTop}px solid #2563eb; margin-top: -1px;"></div>
             </div>
-            <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #059669; margin-top: -1px;"></div>
-          </div>
-        `,
-        iconSize: [52, 60],
-        iconAnchor: [26, 60],
-      });
+          `,
+          iconSize: [svcWidth, svcHeight],
+          iconAnchor: [Math.round(svcWidth / 2), svcHeight],
+        });
 
-      const marker = L.marker([mLat, mLng], { icon: marketIcon }).addTo(map);
-      const formattedTooltipPrice = formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode);
-      marker.bindTooltip(`${item.title}${formattedTooltipPrice ? ` • ${formattedTooltipPrice}` : ''}`, {
-        direction: 'top',
-        offset: [0, -58],
-      });
-      marker.on('click', () => {
-        playClickSound();
-        setMapSlideIndex(0);
-        setFocusedMapMarketItem(item);
-        setSelectedMarketListing(item);
-      });
-      marketMarkersRef.current[item.id] = marker;
+        const marker = L.marker(resolvedLatLng, { icon: serviceIcon }).addTo(map);
+        marker.bindTooltip(`${service.name} • ${service.trade}`, {
+          direction: 'top',
+          offset: [0, -svcHeight + 2],
+        });
+        marker.on('click', () => {
+          playClickSound();
+          setSelectedServiceProfile(service);
+        });
+        serviceMarkersRef.current[service.id] = marker;
+      } else if (node.kind === 'market' && node.item) {
+        const item = node.item;
+        const innerSize = Math.max(16, Math.round(46 * scale));
+        const outerRadius = Math.max(5, Math.round(14 * scale));
+        const innerRadius = Math.max(4, Math.round(10 * scale));
+        const borderW = Math.max(1.5, Number((2.5 * scale).toFixed(1)));
+        const arrowSide = Math.max(3, Math.round(6 * scale));
+        const arrowTop = Math.max(4, Math.round(8 * scale));
+        const showCounterBadge = scale >= 0.65;
+        const imgs = (item.images || []).slice(0, 4);
+        const thumbHtml = imgs.length > 0
+          ? `
+            <div style="position: relative; width: ${innerSize}px; height: ${innerSize}px; border-radius: ${innerRadius}px; overflow: hidden;">
+              ${imgs.map((src, idx) => `
+                <img
+                  src="${src}"
+                  class="market-map-slide-${item.id}"
+                  style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: ${idx === 0 ? 1 : 0}; transition: opacity 0.45s ease;"
+                />
+              `).join('')}
+              ${imgs.length > 1 && showCounterBadge ? `<span class="market-map-badge-${item.id}" style="position: absolute; bottom: 2px; right: 2px; background: rgba(15, 23, 42, 0.8); color: #ffffff; font-size: ${Math.max(7, Math.round(9 * scale))}px; font-weight: 800; line-height: 1; padding: 2px 3px; border-radius: 4px; z-index: 2;">1/${imgs.length}</span>` : ''}
+            </div>
+          `
+          : `<div style="width: ${innerSize}px; height: ${innerSize}px; border-radius: ${innerRadius}px; background: linear-gradient(135deg, #059669, #047857); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: ${Math.max(10, Math.round(20 * scale))}px; font-weight: 800;">🛍️</div>`;
+
+        const marketIcon = L.divIcon({
+          className: 'custom-market-item-marker',
+          html: `
+            <div style="position: relative; width: ${mktWidth}px; height: ${mktHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+              <div style="width: ${mktWidth}px; height: ${mktWidth}px; border-radius: ${outerRadius}px; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid #059669; box-shadow: 0 4px 12px rgba(5, 150, 105, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
+                ${thumbHtml}
+              </div>
+              <div style="width: 0; height: 0; border-left: ${arrowSide}px solid transparent; border-right: ${arrowSide}px solid transparent; border-top: ${arrowTop}px solid #059669; margin-top: -1px;"></div>
+            </div>
+          `,
+          iconSize: [mktWidth, mktHeight],
+          iconAnchor: [Math.round(mktWidth / 2), mktHeight],
+        });
+
+        const marker = L.marker(resolvedLatLng, { icon: marketIcon }).addTo(map);
+        const formattedTooltipPrice = formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode);
+        marker.bindTooltip(`${item.title}${formattedTooltipPrice ? ` • ${formattedTooltipPrice}` : ''}`, {
+          direction: 'top',
+          offset: [0, -mktHeight + 2],
+        });
+        marker.on('click', () => {
+          playClickSound();
+          setMapSlideIndex(0);
+          setFocusedMapMarketItem(item);
+          setSelectedMarketListing(item);
+        });
+        marketMarkersRef.current[item.id] = marker;
+      }
     });
   };
+
+  updateAllMapMarkersRef.current = updateAllMapMarkers;
 
   // Switch between Standard OSM and Free Esri Satellite Tiles
   useEffect(() => {
@@ -2239,21 +3047,35 @@ export default function App() {
         const lonVal = parseFloat(lon);
         if (isFinite(latVal) && isFinite(lonVal)) {
           const latLng: [number, number] = [latVal, lonVal];
-          
+
+          if (searchAreaMarkerRef.current && mapInstanceRef.current) {
+            try { mapInstanceRef.current.removeLayer(searchAreaMarkerRef.current); } catch {}
+            searchAreaMarkerRef.current = null;
+          }
+
           try {
             const size = mapInstanceRef.current.getSize();
             if (size && size.x > 50 && size.y > 50) {
-              mapInstanceRef.current.flyTo(latLng, 16, { animate: true, duration: 1.5 });
+              mapInstanceRef.current.flyTo(latLng, 14, { animate: true, duration: 1.3 });
             } else {
-              mapInstanceRef.current.setView(latLng, 16);
+              mapInstanceRef.current.setView(latLng, 14);
             }
           } catch {
-            mapInstanceRef.current.setView(latLng, 16);
+            mapInstanceRef.current.setView(latLng, 14);
           }
 
           const searchMarker = L.marker(latLng).addTo(mapInstanceRef.current);
           searchMarker.bindPopup(`<b>${display_name}</b>`).openPopup();
+          searchAreaMarkerRef.current = searchMarker;
           setSearchOpen(false);
+
+          const shortName = display_name.split(',')[0].trim() || searchQuery.trim();
+          setSearchedLocationPrompt({
+            lat: latVal,
+            lng: lonVal,
+            shortName,
+            fullName: display_name
+          });
         } else {
           alert('Location coordinates invalid.');
         }
@@ -2487,7 +3309,8 @@ export default function App() {
         ratingTotal: 0,
         completedGigs: 0,
         providerLogo: userProfile.selfieUrl || undefined,
-        userId: auth.currentUser ? auth.currentUser.uid : 'anonymous'
+        userId: auth.currentUser ? auth.currentUser.uid : 'anonymous',
+        createdAt: new Date().toISOString()
       };
       await addDoc(collection(db, 'services'), newService);
       setSuccessMessage('Your service has been successfully created, set online, and pinned to the map and Seekers feed!');
@@ -2837,6 +3660,14 @@ export default function App() {
   };
 
   const handleCenterUser = () => {
+    setSearchedAreaFilter(null);
+    setSearchedLocationResultsOpen(false);
+    setSearchedLocationPrompt(null);
+    if (searchAreaMarkerRef.current && mapInstanceRef.current) {
+      try { mapInstanceRef.current.removeLayer(searchAreaMarkerRef.current); } catch {}
+      searchAreaMarkerRef.current = null;
+    }
+
     if (userLatLng && mapInstanceRef.current && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
       try {
         const size = mapInstanceRef.current.getSize();
@@ -2881,14 +3712,72 @@ export default function App() {
     }
   };
 
-  const filteredServices = services
+  const filteredServicesWithDistance = services
     .filter(s => s.isOnline !== false)
-    .filter(s =>
-      s.name.toLowerCase().includes(seekersQuery.toLowerCase()) ||
-      s.trade.toLowerCase().includes(seekersQuery.toLowerCase()) ||
-      s.location.toLowerCase().includes(seekersQuery.toLowerCase()) ||
-      (s.description || '').toLowerCase().includes(seekersQuery.toLowerCase())
-    );
+    .map(s => {
+      const sLat = Number(s.lat);
+      const sLng = Number(s.lng);
+      const distMiles =
+        userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]) && isFinite(sLat) && isFinite(sLng)
+          ? calculateDistanceMiles(userLatLng[0], userLatLng[1], sLat, sLng)
+          : null;
+      return { service: s, distMiles };
+    })
+    .filter(({ service, distMiles }) => {
+      if (distMiles !== null && distMiles > nearbyMilesRadius) return false;
+      const q = seekersQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        service.name.toLowerCase().includes(q) ||
+        service.trade.toLowerCase().includes(q) ||
+        service.location.toLowerCase().includes(q) ||
+        (service.description || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      if (a.distMiles !== null && b.distMiles !== null) return a.distMiles - b.distMiles;
+      return 0;
+    });
+
+  const filteredServices = filteredServicesWithDistance.map(entry => entry.service);
+
+  const visiblePostNotifications = notificationsEnabled
+    ? postNotifications.filter(n =>
+        !clearedNotifIds.includes(n.id) &&
+        ((n.kind === 'service' && notifyServicesEnabled) ||
+        (n.kind === 'market' && notifyItemsEnabled))
+      )
+    : [];
+  const unreadPostNotifCount = visiblePostNotifications.filter(n => !readNotifIds.includes(n.id)).length;
+  const isBellGlowing = notificationsEnabled && unreadPostNotifCount > 0;
+
+  const searchedAreaServices = searchedAreaFilter
+    ? services.filter(s =>
+        s.isOnline !== false &&
+        matchesSearchedArea(Number(s.lat), Number(s.lng), s.location, searchedAreaFilter)
+      )
+    : [];
+
+  const searchedAreaMarketItems = searchedAreaFilter
+    ? marketListings.filter(m =>
+        m.type === 'market' &&
+        matchesSearchedArea(Number(m.lat), Number(m.lng), m.location, searchedAreaFilter)
+      )
+    : [];
+
+  const promptAvailableServicesCount = searchedLocationPrompt
+    ? services.filter(s =>
+        s.isOnline !== false &&
+        matchesSearchedArea(Number(s.lat), Number(s.lng), s.location, searchedLocationPrompt)
+      ).length
+    : 0;
+
+  const promptAvailableItemsCount = searchedLocationPrompt
+    ? marketListings.filter(m =>
+        m.type === 'market' &&
+        matchesSearchedArea(Number(m.lat), Number(m.lng), m.location, searchedLocationPrompt)
+      ).length
+    : 0;
 
   const myServices = services.filter(s => s.userId && s.userId === (currentUid || auth.currentUser?.uid));
 
@@ -3378,6 +4267,9 @@ export default function App() {
       if (selectedMarketListing?.id === marketListingToDelete.id) {
         setSelectedMarketListing(null);
       }
+      if (focusedMapMarketItem?.id === marketListingToDelete.id) {
+        setFocusedMapMarketItem(null);
+      }
       setMarketListingToDelete(null);
       setSuccessMessage('Listing deleted successfully.');
       setSuccessModalOpen(true);
@@ -3653,9 +4545,45 @@ export default function App() {
             </div>
           )}
 
+          {/* Active Searched Location Filter Banner */}
+          {searchedAreaFilter && !navigationActive && (
+            <div style={{ position: 'absolute', top: '18px', left: '50%', transform: 'translateX(-50%)', zIndex: 1018, maxWidth: '92%', backgroundColor: 'rgba(15, 23, 42, 0.92)', backdropFilter: 'blur(10px)', color: '#ffffff', borderRadius: '9999px', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 8px 20px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.18)' }}>
+              <MapPin style={{ width: '14px', height: '14px', color: '#38bdf8', flexShrink: 0 }} />
+              <span style={{ fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '180px' }}>
+                {searchedAreaFilter.shortName} ({searchedAreaServices.length} svc • {searchedAreaMarketItems.length} items)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSearchedLocationResultsOpen(true);
+                }}
+                style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '9999px', padding: '3px 9px', fontSize: '10px', fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}
+              >
+                View List
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSearchedAreaFilter(null);
+                  setSearchedLocationResultsOpen(false);
+                  if (searchAreaMarkerRef.current && mapInstanceRef.current) {
+                    try { mapInstanceRef.current.removeLayer(searchAreaMarkerRef.current); } catch {}
+                    searchAreaMarkerRef.current = null;
+                  }
+                }}
+                style={{ backgroundColor: 'rgba(255,255,255,0.16)', color: '#ffffff', border: 'none', borderRadius: '9999px', padding: '3px 8px', fontSize: '10px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                title="Reset to my location"
+              >
+                Reset
+              </button>
+            </div>
+          )}
+
           {/* Collapsible Search Bar Popup with Small Icon Inside (No X) */}
           {searchOpen && (
-            <div style={{ position: 'absolute', top: '24px', left: '50%', transform: 'translateX(-50%)', zIndex: 1000, width: '90%', maxWidth: '480px' }}>
+            <div style={{ position: 'absolute', top: '24px', left: '50%', transform: 'translateX(-50%)', zIndex: 1025, width: '90%', maxWidth: '480px' }}>
               <form onSubmit={handleSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
                 <input
                   type="text"
@@ -3678,8 +4606,121 @@ export default function App() {
             </div>
           )}
 
+          {/* Post-Search Question Card: Ask if user wants to see items & services in searched location */}
+          {searchedLocationPrompt && (
+            <div style={{ position: 'absolute', top: '68px', left: '50%', transform: 'translateX(-50%)', zIndex: 1030, width: '90%', maxWidth: '390px', backgroundColor: 'rgba(255, 255, 255, 0.97)', backdropFilter: 'blur(14px)', borderRadius: '20px', padding: '16px', boxShadow: '0 18px 40px rgba(15, 23, 42, 0.28)', border: '1.5px solid #bfdbfe', animation: 'bounceIn 0.35s ease-out', boxSizing: 'border-box' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', marginBottom: '10px' }}>
+                <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <MapPin style={{ width: '18px', height: '18px' }} />
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <h4 style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {searchedLocationPrompt.shortName}
+                  </h4>
+                  <p style={{ fontSize: '12px', color: '#475569', margin: '3px 0 0 0', lineHeight: 1.4 }}>
+                    Would you like to see items and services available in this location?
+                  </p>
+                  <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 8px', borderRadius: '9999px' }}>
+                      {promptAvailableServicesCount} Service{promptAvailableServicesCount === 1 ? '' : 's'}
+                    </span>
+                    <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#d1fae5', color: '#047857', padding: '2px 8px', borderRadius: '9999px' }}>
+                      {promptAvailableItemsCount} Market Item{promptAvailableItemsCount === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSearchedLocationPrompt(null);
+                  }}
+                  style={{ flex: 1, padding: '9px 10px', backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  No, Just Map
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSearchedAreaFilter(searchedLocationPrompt);
+                    setSearchedLocationPrompt(null);
+                    setSearchedResultsTab('all');
+                    setSearchedLocationResultsOpen(true);
+                  }}
+                  style={{ flex: 1.4, padding: '9px 10px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)' }}
+                >
+                  Yes, Show Available
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Floating Bubbles positioned safely above bottom menu bar */}
           <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {/* Notification Bell Bubble ON TOP OF Search Icon */}
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setNotificationsModalOpen(true);
+                setBellRinging(false);
+              }}
+              style={{
+                position: 'relative',
+                width: '46px',
+                height: '46px',
+                borderRadius: '50%',
+                backgroundColor: isBellGlowing ? '#fef3c7' : notificationsModalOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)',
+                color: isBellGlowing ? '#b45309' : notificationsModalOpen ? '#ffffff' : '#000000',
+                border: isBellGlowing ? '2px solid #f59e0b' : '1px solid rgba(0, 0, 0, 0.15)',
+                boxShadow: isBellGlowing ? undefined : '0 6px 20px rgba(0, 0, 0, 0.2)',
+                animation: isBellGlowing ? 'bellGlowPulse 1.6s infinite' : 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transition: 'all 0.2s'
+              }}
+              title={notificationsEnabled ? `Notifications (${unreadPostNotifCount} new)` : 'Notifications (Muted in Settings)'}
+              aria-label="Notifications"
+            >
+              <Bell
+                style={{
+                  width: '20px',
+                  height: '20px',
+                  animation: bellRinging ? 'bellRing 0.85s ease-in-out infinite' : 'none',
+                  transformOrigin: 'top center'
+                }}
+              />
+              {notificationsEnabled && unreadPostNotifCount > 0 && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: '-4px',
+                    right: '-4px',
+                    minWidth: '19px',
+                    height: '19px',
+                    borderRadius: '9999px',
+                    backgroundColor: '#ef4444',
+                    color: '#ffffff',
+                    fontSize: '10px',
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '0 4px',
+                    border: '2px solid #ffffff',
+                    boxShadow: '0 2px 6px rgba(239, 68, 68, 0.45)'
+                  }}
+                >
+                  {unreadPostNotifCount > 9 ? '9+' : unreadPostNotifCount}
+                </span>
+              )}
+            </button>
+
             {/* Search Toggle Bubble */}
             <button
               type="button"
@@ -3745,6 +4786,38 @@ export default function App() {
               <Minus style={{ width: '20px', height: '20px' }} />
             </button>
           </div>
+
+          {/* GiGs Map Feature Info Button (Top-Right) */}
+          {!navigationActive && (
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setActiveFeatureInfo('gigs');
+              }}
+              style={{
+                position: 'absolute',
+                top: '18px',
+                right: '24px',
+                zIndex: 1005,
+                width: '38px',
+                height: '38px',
+                borderRadius: '50%',
+                backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                color: '#0f172a',
+                border: '1px solid rgba(0, 0, 0, 0.14)',
+                boxShadow: '0 4px 14px rgba(0, 0, 0, 0.16)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer'
+              }}
+              title="About GiGs Map"
+              aria-label="About GiGs Map"
+            >
+              <Info style={{ width: '18px', height: '18px' }} />
+            </button>
+          )}
 
           {/* Pending Market Requests Floating Pill on Map for Item Owners */}
           {!navigationActive && incomingMarketRequests.some(r => r.status === 'pending') && (
@@ -3823,7 +4896,7 @@ export default function App() {
                           alt={`${liveMapItem.title} slide ${idx + 1}`}
                           onClick={() => {
                             playClickSound();
-                            setSelectedMarketListing(liveMapItem);
+                            openFullScreenItemImages(slideImgs, activeIdx, liveMapItem.title, mapDisplayPrice);
                           }}
                           style={{
                             position: 'absolute',
@@ -3833,10 +4906,26 @@ export default function App() {
                             objectFit: 'cover',
                             opacity: idx === activeIdx ? 1 : 0,
                             transition: 'opacity 0.45s ease',
-                            cursor: 'pointer'
+                            cursor: 'zoom-in',
+                            pointerEvents: idx === activeIdx ? 'auto' : 'none'
                           }}
                         />
                       ))}
+                      {slideImgs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            playClickSound();
+                            openFullScreenItemImages(slideImgs, activeIdx, liveMapItem.title, mapDisplayPrice);
+                          }}
+                          style={{ position: 'absolute', bottom: '8px', right: '8px', width: '26px', height: '26px', borderRadius: '7px', backgroundColor: 'rgba(15, 23, 42, 0.7)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 3 }}
+                          title="View full screen"
+                          aria-label="View image full screen"
+                        >
+                          <Maximize2 style={{ width: '13px', height: '13px' }} />
+                        </button>
+                      )}
                       {slideImgs.length > 1 && (
                         <>
                           <button
@@ -3944,16 +5033,38 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setSelectedMarketListing(liveMapItem);
-                      }}
-                      style={{ width: '100%', padding: '7px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      Manage Your Listing
-                    </button>
+                    <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleOpenEditMarketListing(liveMapItem);
+                        }}
+                        style={{ flex: 1, padding: '7px 6px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                      >
+                        <Edit3 style={{ width: '12px', height: '12px' }} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setMarketListingToDelete(liveMapItem);
+                        }}
+                        style={{ flex: 1, padding: '7px 6px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                      >
+                        <Trash2 style={{ width: '12px', height: '12px' }} /> Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSelectedMarketListing(liveMapItem);
+                        }}
+                        style={{ flex: 1, padding: '7px 6px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                      >
+                        <Eye style={{ width: '12px', height: '12px' }} /> Manage
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -4000,8 +5111,31 @@ export default function App() {
                 </form>
 
                 {/* Section Header & Add Button */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h3 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Available Services ({filteredServices.length})</h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <h3 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                        Nearby Services ({filteredServices.length})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setActiveFeatureInfo('seekers');
+                        }}
+                        style={{ width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                        title="About Seekers"
+                        aria-label="About Seekers feature"
+                      >
+                        <Info style={{ width: '13px', height: '13px' }} />
+                      </button>
+                    </div>
+                    <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
+                      {userLatLng
+                        ? `Showing online services within ${nearbyMilesRadius} mi of your location`
+                        : `Waiting for GPS — showing online services (radius: ${nearbyMilesRadius} mi)`}
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -4014,19 +5148,78 @@ export default function App() {
                   </button>
                 </div>
 
+                {/* User-Selectable Miles Radius Bar */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '6px 10px' }}>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', marginRight: '2px' }}>
+                    <Compass style={{ width: '13px', height: '13px', color: '#2563eb' }} />
+                    Miles:
+                  </span>
+                  {[2, 5, 10, 25, 50].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        handleChangeNearbyMiles(m);
+                      }}
+                      style={{
+                        border: nearbyMilesRadius === m ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                        backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#f8fafc',
+                        color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
+                        borderRadius: '9999px',
+                        padding: '3px 8px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {m} mi
+                    </button>
+                  ))}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={500}
+                      step="0.5"
+                      value={customMilesInput}
+                      onChange={(e) => {
+                        setCustomMilesInput(e.target.value);
+                        const parsed = parseFloat(e.target.value);
+                        if (isFinite(parsed) && parsed >= 0.5) {
+                          handleChangeNearbyMiles(parsed);
+                        }
+                      }}
+                      aria-label="Custom miles radius"
+                      style={{ width: '52px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 700, textAlign: 'center', color: '#0f172a', outline: 'none' }}
+                    />
+                    <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>mi</span>
+                  </div>
+                </div>
+
               </div>
             </div>
 
             {/* SCROLLABLE COMPACT CONTACT LIST VIEW */}
             <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '12px 14px', boxSizing: 'border-box' }}>
               <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
-                {filteredServices.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '36px 24px', backgroundColor: 'rgba(255,255,255,0.88)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
-                    <p style={{ fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>No online services found</p>
-                    <p style={{ fontSize: '12px', margin: 0 }}>Only online services appear here. Try another search or add a new service.</p>
+                {filteredServicesWithDistance.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '32px 24px', backgroundColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
+                    <p style={{ fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>No online services within {nearbyMilesRadius} miles</p>
+                    <p style={{ fontSize: '12px', margin: '0 0 12px 0' }}>Only online services near your location appear here. Try increasing your miles radius or searching another trade.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        handleChangeNearbyMiles(Math.min(500, nearbyMilesRadius * 2));
+                      }}
+                      style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '9999px', padding: '7px 14px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Expand to {Math.min(500, nearbyMilesRadius * 2)} miles
+                    </button>
                   </div>
                 ) : (
-                  filteredServices.map((service) => {
+                  filteredServicesWithDistance.map(({ service, distMiles }) => {
                     const isOwner = Boolean(service.userId && service.userId === (currentUid || auth.currentUser?.uid));
                     return (
                       <div
@@ -4077,7 +5270,12 @@ export default function App() {
                               {service.rating}
                             </span>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: '#64748b', minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#64748b', minWidth: 0 }}>
+                            {distMiles !== null && (
+                              <span style={{ backgroundColor: '#ecfdf5', color: '#047857', fontWeight: 700, fontSize: '10px', padding: '1px 6px', borderRadius: '9999px', flexShrink: 0 }}>
+                                {distMiles.toFixed(1)} mi
+                              </span>
+                            )}
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {service.contact} • {service.location}
                             </span>
@@ -4339,9 +5537,23 @@ export default function App() {
 
                 {/* Section Header & Status Filter */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <h3 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                    Joined Via Your Link ({filteredJoinedReferrals.length})
-                  </h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <h3 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                      Joined Via Your Link ({filteredJoinedReferrals.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setActiveFeatureInfo('referrals');
+                      }}
+                      style={{ width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                      title="About Referrals & Profit"
+                      aria-label="About Referrals feature"
+                    >
+                      <Info style={{ width: '13px', height: '13px' }} />
+                    </button>
+                  </div>
                   <div style={{ display: 'flex', backgroundColor: '#e2e8f0', borderRadius: '8px', padding: '2px', gap: '2px', flexWrap: 'wrap' }}>
                     {(['all', 'pending', 'approved', 'rejected', 'frozen'] as const).map((statusKey) => (
                       <button
@@ -4374,6 +5586,49 @@ export default function App() {
             {/* SCROLLABLE REFERRALS WHO JOINED THROUGH USER LINK */}
             <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
               <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
+                {/* SUBSCRIPTION TOTAL PROFIT BALANCE CARD */}
+                {(() => {
+                  const approvedReferrals = joinedReferrals.filter(r => r.status === 'approved');
+                  const pendingReferrals = joinedReferrals.filter(r => r.status === 'pending');
+                  const perReferralProfit = getSubscriptionProfitPerReferral(activeCurrency);
+                  const totalProfitBalance = approvedReferrals.length * perReferralProfit;
+                  return (
+                    <div style={{ background: 'linear-gradient(135deg, #0f172a 0%, #312e81 58%, #047857 100%)', color: '#ffffff', borderRadius: '18px', padding: '16px 18px', boxShadow: '0 12px 26px rgba(15, 23, 42, 0.22)', border: '1px solid rgba(255,255,255,0.16)', display: 'flex', flexDirection: 'column', gap: '10px', boxSizing: 'border-box' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.22)', color: '#6ee7b7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, border: '1px solid rgba(110, 231, 183, 0.35)' }}>
+                            <Wallet style={{ width: '20px', height: '20px' }} />
+                          </div>
+                          <div>
+                            <div style={{ fontSize: '11px', fontWeight: 700, color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                              Subscription Total Profit
+                            </div>
+                            <div style={{ fontSize: '26px', fontWeight: 800, color: '#ffffff', lineHeight: 1.15, marginTop: '2px' }}>
+                              {formatCurrencyBalance(totalProfitBalance, activeCurrency)}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          <span style={{ display: 'inline-block', fontSize: '10px', fontWeight: 800, backgroundColor: 'rgba(255,255,255,0.16)', color: '#ffffff', padding: '3px 8px', borderRadius: '9999px' }}>
+                            {activeCurrency.code} Balance
+                          </span>
+                          <div style={{ fontSize: '11px', color: '#a7f3d0', fontWeight: 700, marginTop: '4px' }}>
+                            +{formatCurrencyBalance(perReferralProfit, activeCurrency)} / active sub
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.14)', fontSize: '11px', color: '#e2e8f0', flexWrap: 'wrap' }}>
+                        <span>
+                          <strong style={{ color: '#6ee7b7' }}>{approvedReferrals.length}</strong> Approved Active Subscription{approvedReferrals.length === 1 ? '' : 's'}
+                        </span>
+                        <span>
+                          <strong style={{ color: '#fde68a' }}>{pendingReferrals.length}</strong> Pending Approval
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {!currentUid ? (
                   <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
                     <Lock style={{ width: '36px', height: '36px', color: '#94a3b8', margin: '0 auto 10px auto' }} />
@@ -4605,6 +5860,18 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         playClickSound();
+                        setActiveFeatureInfo('market');
+                      }}
+                      style={{ width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#ecfdf5', color: '#059669', border: '1px solid #a7f3d0', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                      title="About Market"
+                      aria-label="About Market feature"
+                    >
+                      <Info style={{ width: '13px', height: '13px' }} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
                         setSettingsModalOpen(true);
                       }}
                       title="Change Country / Currency in Settings"
@@ -4699,7 +5966,12 @@ export default function App() {
                               <img
                                 src={itemImages[0]}
                                 alt={item.title}
-                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playClickSound();
+                                  openFullScreenItemImages(itemImages, 0, item.title, displayPrice);
+                                }}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', cursor: 'zoom-in' }}
                               />
                             ) : (
                               <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #d1fae5 0%, #ecfdf5 100%)', color: '#059669' }}>
@@ -4713,8 +5985,23 @@ export default function App() {
                               </div>
                             )}
 
+                            {itemImages.length > 0 && (
+                              <button
+                                type="button"
+                                title="View Photo Full Screen"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playClickSound();
+                                  openFullScreenItemImages(itemImages, 0, item.title, displayPrice);
+                                }}
+                                style={{ position: 'absolute', bottom: '6px', right: '6px', width: '24px', height: '24px', borderRadius: '6px', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                              >
+                                <Maximize2 style={{ width: '12px', height: '12px' }} />
+                              </button>
+                            )}
+
                             {displayPrice && (
-                              <div style={{ position: 'absolute', bottom: '6px', left: '6px', maxWidth: 'calc(100% - 12px)', backgroundColor: '#059669', color: '#ffffff', fontSize: '11px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', boxShadow: '0 2px 6px rgba(0,0,0,0.2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <div style={{ position: 'absolute', bottom: '6px', left: '6px', maxWidth: 'calc(100% - 40px)', backgroundColor: '#059669', color: '#ffffff', fontSize: '11px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', boxShadow: '0 2px 6px rgba(0,0,0,0.2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {displayPrice}
                               </div>
                             )}
@@ -4814,7 +6101,36 @@ export default function App() {
             {/* Profile Card Container */}
             <div style={{ position: 'relative', zIndex: 2, maxWidth: '520px', margin: '0 auto', backgroundColor: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(16px)', borderRadius: '24px', padding: '32px', boxShadow: '0 20px 40px rgba(0,0,0,0.12)', border: '1px solid rgba(255, 255, 255, 0.9)', boxSizing: 'border-box' }}>
               
-              {/* Small Settings Icon in Profile at Top Corner */}
+              {/* Small Info & Settings Icons in Profile at Top Corner */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setActiveFeatureInfo('profile');
+                }}
+                style={{
+                  position: 'absolute',
+                  top: '16px',
+                  right: '56px',
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: '#2563eb',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
+                  transition: 'background-color 0.2s',
+                  zIndex: 10
+                }}
+                title="About Profile"
+                aria-label="About Profile feature"
+              >
+                <Info style={{ width: '16px', height: '16px' }} />
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -5815,7 +7131,7 @@ export default function App() {
       {/* SETTINGS MODAL */}
       {settingsModalOpen && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(6px)', zIndex: 2800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '420px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', position: 'relative', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '420px', maxHeight: '88vh', overflowY: 'auto', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', position: 'relative', boxSizing: 'border-box' }}>
             {/* Modal Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px', borderBottom: '1px solid #f1f5f9', paddingBottom: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -5824,17 +7140,31 @@ export default function App() {
                 </div>
                 <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Settings</h3>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setSettingsModalOpen(false);
-                }}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#64748b' }}
-                title="Close"
-              >
-                <X style={{ width: '20px', height: '20px' }} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setActiveFeatureInfo('settings');
+                  }}
+                  style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                  title="About Settings"
+                  aria-label="About Settings feature"
+                >
+                  <Info style={{ width: '15px', height: '15px' }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSettingsModalOpen(false);
+                  }}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#64748b' }}
+                  title="Close"
+                >
+                  <X style={{ width: '20px', height: '20px' }} />
+                </button>
+              </div>
             </div>
 
             {/* Sound Effects Toggle Setting */}
@@ -5890,6 +7220,212 @@ export default function App() {
                 <span style={{ fontWeight: 700, color: soundEnabled ? '#059669' : '#64748b' }}>
                   {soundEnabled ? '🔊 Sound Enabled' : '🔇 Muted'}
                 </span>
+              </div>
+            </div>
+
+            {/* Notifications & Bell Sound Setting */}
+            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: notificationsEnabled ? '#fef3c7' : '#f1f5f9', color: notificationsEnabled ? '#d97706' : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Bell style={{ width: '20px', height: '20px' }} />
+                  </div>
+                  <div>
+                    <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Notifications</h4>
+                    <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0' }}>Receive latest service &amp; market item posts</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    handleToggleNotifications(!notificationsEnabled);
+                  }}
+                  style={{
+                    position: 'relative',
+                    width: '50px',
+                    height: '28px',
+                    borderRadius: '9999px',
+                    backgroundColor: notificationsEnabled ? '#f59e0b' : '#cbd5e1',
+                    border: 'none',
+                    cursor: 'pointer',
+                    transition: 'background-color 0.2s',
+                    padding: 0,
+                    outline: 'none',
+                    flexShrink: 0
+                  }}
+                  title={notificationsEnabled ? 'Turn notifications off' : 'Turn notifications on'}
+                >
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '3px',
+                      left: notificationsEnabled ? '25px' : '3px',
+                      width: '22px',
+                      height: '22px',
+                      borderRadius: '50%',
+                      backgroundColor: '#ffffff',
+                      boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                      transition: 'left 0.2s'
+                    }}
+                  />
+                </button>
+              </div>
+
+              {notificationsEnabled && (
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleToggleNotifyServices(!notifyServicesEnabled);
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      border: notifyServicesEnabled ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                      backgroundColor: notifyServicesEnabled ? '#eff6ff' : '#ffffff',
+                      color: notifyServicesEnabled ? '#1d4ed8' : '#64748b',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <CheckCircle2 style={{ width: '14px', height: '14px', opacity: notifyServicesEnabled ? 1 : 0.35 }} />
+                    Latest Services
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleToggleNotifyItems(!notifyItemsEnabled);
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      border: notifyItemsEnabled ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                      backgroundColor: notifyItemsEnabled ? '#ecfdf5' : '#ffffff',
+                      color: notifyItemsEnabled ? '#047857' : '#64748b',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <CheckCircle2 style={{ width: '14px', height: '14px', opacity: notifyItemsEnabled ? 1 : 0.35 }} />
+                    Latest Items
+                  </button>
+                </div>
+              )}
+
+              {/* Notification Bell Sound Toggle */}
+              <div style={{ paddingTop: '10px', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <div>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>Notification Bell Sound</div>
+                  <div style={{ fontSize: '11px', color: '#64748b' }}>
+                    {notificationSoundEnabled ? '🔔 Bell chime plays on new messages' : '🔕 Bell sound is turned off'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleNotificationSound}
+                  style={{
+                    position: 'relative',
+                    width: '46px',
+                    height: '26px',
+                    borderRadius: '9999px',
+                    backgroundColor: notificationSoundEnabled ? '#059669' : '#cbd5e1',
+                    border: 'none',
+                    cursor: 'pointer',
+                    transition: 'background-color 0.2s',
+                    padding: 0,
+                    outline: 'none',
+                    flexShrink: 0
+                  }}
+                  title={notificationSoundEnabled ? 'Turn bell sound off' : 'Turn bell sound on'}
+                >
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '3px',
+                      left: notificationSoundEnabled ? '23px' : '3px',
+                      width: '20px',
+                      height: '20px',
+                      borderRadius: '50%',
+                      backgroundColor: '#ffffff',
+                      boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                      transition: 'left 0.2s'
+                    }}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {/* Nearby Services Miles Radius Setting */}
+            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#dbeafe', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Compass style={{ width: '20px', height: '20px' }} />
+                  </div>
+                  <div>
+                    <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Nearby Services Distance</h4>
+                    <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
+                      Show services within <strong>{nearbyMilesRadius} miles</strong>
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                {[2, 5, 10, 25, 50].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleChangeNearbyMiles(m);
+                    }}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: '9999px',
+                      border: nearbyMilesRadius === m ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                      backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#ffffff',
+                      color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {m} mi
+                  </button>
+                ))}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={500}
+                    step="0.5"
+                    value={customMilesInput}
+                    onChange={(e) => {
+                      setCustomMilesInput(e.target.value);
+                      const val = parseFloat(e.target.value);
+                      if (isFinite(val) && val >= 0.5) {
+                        handleChangeNearbyMiles(val);
+                      }
+                    }}
+                    style={{ width: '58px', padding: '5px 6px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', fontWeight: 700, textAlign: 'center', backgroundColor: '#ffffff', color: '#0f172a', outline: 'none' }}
+                  />
+                  <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>mi</span>
+                </div>
               </div>
             </div>
 
@@ -6425,6 +7961,9 @@ export default function App() {
               {/* Interactive Item Photo Slideshow */}
               {boardImages.length > 0 && (() => {
                 const safeIdx = boardSlideIndex % boardImages.length;
+                const boardPriceText = boardItem.priceOrReward
+                  ? formatPriceWithCurrencySymbol(boardItem.priceOrReward, activeCurrency, boardItem.currencyCode)
+                  : undefined;
                 return (
                   <div style={{ marginBottom: '14px' }}>
                     <div style={{ position: 'relative', width: '100%', height: '220px', borderRadius: '14px', overflow: 'hidden', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
@@ -6433,6 +7972,10 @@ export default function App() {
                           key={idx}
                           src={imgSrc}
                           alt={`${boardItem.title} image ${idx + 1}`}
+                          onClick={() => {
+                            playClickSound();
+                            openFullScreenItemImages(boardImages.slice(0, 4), safeIdx, boardItem.title, boardPriceText);
+                          }}
                           style={{
                             position: 'absolute',
                             inset: 0,
@@ -6440,10 +7983,25 @@ export default function App() {
                             height: '100%',
                             objectFit: 'cover',
                             opacity: idx === safeIdx ? 1 : 0,
-                            transition: 'opacity 0.4s ease'
+                            transition: 'opacity 0.4s ease',
+                            cursor: 'zoom-in',
+                            pointerEvents: idx === safeIdx ? 'auto' : 'none'
                           }}
                         />
                       ))}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          openFullScreenItemImages(boardImages.slice(0, 4), safeIdx, boardItem.title, boardPriceText);
+                        }}
+                        style={{ position: 'absolute', top: '8px', right: '8px', width: '30px', height: '30px', borderRadius: '8px', backgroundColor: 'rgba(15, 23, 42, 0.7)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 2 }}
+                        title="View Full Screen"
+                        aria-label="View item image full screen"
+                      >
+                        <Maximize2 style={{ width: '15px', height: '15px' }} />
+                      </button>
 
                       {boardImages.length > 1 && (
                         <>
@@ -7846,6 +9404,409 @@ export default function App() {
         );
       })()}
 
+      {/* NOTIFICATIONS MODAL (Latest Services & Market Item Posts) */}
+      {notificationsModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', backdropFilter: 'blur(6px)', zIndex: 2900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '460px', maxHeight: '84vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)', animation: 'bounceIn 0.3s ease-out', boxSizing: 'border-box' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#f8fafc' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{ width: '36px', height: '36px', borderRadius: '12px', backgroundColor: '#fef3c7', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Bell style={{ width: '19px', height: '19px' }} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                    Notifications {unreadPostNotifCount > 0 ? `(${unreadPostNotifCount} new)` : ''}
+                  </h3>
+                  <p style={{ fontSize: '11px', color: '#64748b', margin: '1px 0 0 0' }}>
+                    Latest service &amp; market item posts
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {unreadPostNotifCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      markAllNotifsRead();
+                    }}
+                    style={{ backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '5px 8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Mark read
+                  </button>
+                )}
+                {visiblePostNotifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      clearAllNotifications();
+                    }}
+                    style={{ backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '8px', padding: '5px 8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    title="Clear all notifications"
+                  >
+                    <Trash2 style={{ width: '12px', height: '12px' }} /> Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setActiveFeatureInfo('notifications');
+                  }}
+                  style={{ width: '30px', height: '30px', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title="About Notifications"
+                  aria-label="About Notifications feature"
+                >
+                  <Info style={{ width: '15px', height: '15px' }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setNotificationsModalOpen(false);
+                    setSettingsModalOpen(true);
+                  }}
+                  style={{ width: '30px', height: '30px', borderRadius: '8px', backgroundColor: '#ffffff', color: '#475569', border: '1px solid #cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title="Notification Settings"
+                >
+                  <Settings style={{ width: '15px', height: '15px' }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setNotificationsModalOpen(false);
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: '4px' }}
+                >
+                  <X style={{ width: '20px', height: '20px' }} />
+                </button>
+              </div>
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {!notificationsEnabled ? (
+                <div style={{ textAlign: 'center', padding: '32px 16px', color: '#64748b' }}>
+                  <Bell style={{ width: '36px', height: '36px', color: '#cbd5e1', margin: '0 auto 10px auto' }} />
+                  <p style={{ fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>Notifications are turned off</p>
+                  <p style={{ fontSize: '12px', margin: '0 0 14px 0' }}>Enable Notifications in Settings to get alerts for the latest services and items.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setNotificationsModalOpen(false);
+                      setSettingsModalOpen(true);
+                    }}
+                    style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '8px 14px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Open Settings
+                  </button>
+                </div>
+              ) : visiblePostNotifications.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '36px 16px', color: '#64748b' }}>
+                  <Bell style={{ width: '34px', height: '34px', color: '#cbd5e1', margin: '0 auto 10px auto' }} />
+                  <p style={{ fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>No notifications</p>
+                  <p style={{ fontSize: '12px', margin: 0 }}>New service and market item posts will appear here with a glowing bell alert.</p>
+                </div>
+              ) : (
+                visiblePostNotifications.map((notif) => {
+                  const isUnread = !readNotifIds.includes(notif.id);
+                  return (
+                    <div
+                      key={notif.id}
+                      onClick={() => {
+                        playClickSound();
+                        markNotifAsRead(notif.id);
+                        setNotificationsModalOpen(false);
+                        if (notif.kind === 'service') {
+                          const targetSvc = services.find(s => s.id === notif.refId);
+                          if (targetSvc) {
+                            const lat = Number(targetSvc.lat);
+                            const lng = Number(targetSvc.lng);
+                            if (isFinite(lat) && isFinite(lng) && mapInstanceRef.current) {
+                              try { mapInstanceRef.current.flyTo([lat, lng], 15, { animate: true, duration: 1.0 }); } catch {}
+                            }
+                            setSelectedServiceProfile(targetSvc);
+                          }
+                        } else {
+                          const targetItem = marketListings.find(m => m.id === notif.refId);
+                          if (targetItem) {
+                            handleViewListingOnMap(targetItem);
+                          }
+                        }
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '10px 12px',
+                        borderRadius: '14px',
+                        backgroundColor: isUnread ? '#fffbeb' : '#f8fafc',
+                        border: isUnread ? '1.5px solid #fcd34d' : '1px solid #e2e8f0',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s'
+                      }}
+                    >
+                      {notif.image ? (
+                        <img
+                          src={notif.image}
+                          alt={notif.title}
+                          style={{
+                            width: '44px',
+                            height: '44px',
+                            borderRadius: notif.kind === 'service' ? '50%' : '10px',
+                            objectFit: 'cover',
+                            border: notif.kind === 'service' ? '2px solid #2563eb' : '2px solid #059669',
+                            flexShrink: 0
+                          }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: '44px',
+                            height: '44px',
+                            borderRadius: notif.kind === 'service' ? '50%' : '10px',
+                            backgroundColor: notif.kind === 'service' ? '#dbeafe' : '#d1fae5',
+                            color: notif.kind === 'service' ? '#2563eb' : '#059669',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0
+                          }}
+                        >
+                          {notif.kind === 'service' ? <Briefcase style={{ width: '18px', height: '18px' }} /> : <ShoppingBag style={{ width: '18px', height: '18px' }} />}
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '2px' }}>
+                          <span style={{ fontSize: '10px', fontWeight: 800, padding: '1px 7px', borderRadius: '9999px', backgroundColor: notif.kind === 'service' ? '#dbeafe' : '#d1fae5', color: notif.kind === 'service' ? '#1d4ed8' : '#047857' }}>
+                            {notif.kind === 'service' ? 'New Service' : 'New Item'}
+                          </span>
+                          <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
+                            {formatRelativeNotifTime(notif.createdAt)}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {notif.title}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {notif.subtitle}
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '3px', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <MapPin style={{ width: '10px', height: '10px', flexShrink: 0 }} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{notif.location}</span>
+                        </div>
+                      </div>
+                      {isUnread && (
+                        <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#f59e0b', flexShrink: 0 }} />
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playClickSound();
+                          clearSingleNotification(notif.id);
+                        }}
+                        title="Clear notification"
+                        aria-label="Clear notification"
+                        style={{
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '8px',
+                          backgroundColor: '#ffffff',
+                          color: '#64748b',
+                          border: '1px solid #e2e8f0',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                          padding: 0
+                        }}
+                      >
+                        <X style={{ width: '13px', height: '13px' }} />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SEARCHED LOCATION ITEMS & SERVICES MODAL */}
+      {searchedLocationResultsOpen && searchedAreaFilter && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(6px)', zIndex: 2880, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '500px', maxHeight: '84vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)', animation: 'bounceIn 0.3s ease-out', boxSizing: 'border-box' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', backgroundColor: '#f8fafc' }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: '#2563eb', textTransform: 'uppercase' }}>Available in Searched Location</div>
+                <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {searchedAreaFilter.shortName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSearchedLocationResultsOpen(false);
+                }}
+                style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: '4px' }}
+              >
+                <X style={{ width: '20px', height: '20px' }} />
+              </button>
+            </div>
+
+            {/* Category Tabs */}
+            <div style={{ padding: '10px 16px', borderBottom: '1px solid #f1f5f9', display: 'flex', gap: '6px' }}>
+              {[
+                { key: 'all', label: `All (${searchedAreaServices.length + searchedAreaMarketItems.length})` },
+                { key: 'services', label: `Services (${searchedAreaServices.length})` },
+                { key: 'market', label: `Items (${searchedAreaMarketItems.length})` }
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSearchedResultsTab(tab.key as 'all' | 'services' | 'market');
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '7px 8px',
+                    borderRadius: '10px',
+                    border: searchedResultsTab === tab.key ? '1px solid #0f172a' : '1px solid #e2e8f0',
+                    backgroundColor: searchedResultsTab === tab.key ? '#0f172a' : '#f8fafc',
+                    color: searchedResultsTab === tab.key ? '#ffffff' : '#475569',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {(searchedResultsTab === 'all' || searchedResultsTab === 'services') && searchedAreaServices.map((service) => (
+                <div
+                  key={`sa_svc_${service.id}`}
+                  style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '14px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}
+                >
+                  {service.providerLogo ? (
+                    <img src={service.providerLogo} alt={service.name} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', flexShrink: 0 }} />
+                  ) : (
+                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '13px', flexShrink: 0 }}>
+                      {service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{service.name}</span>
+                      <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '1px 6px', borderRadius: '9999px', flexShrink: 0 }}>{service.trade}</span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {service.location}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '5px', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setSearchedLocationResultsOpen(false);
+                        setSelectedServiceProfile(service);
+                      }}
+                      style={{ padding: '6px 9px', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setSearchedLocationResultsOpen(false);
+                        handleHireService(service);
+                      }}
+                      style={{ padding: '6px 9px', borderRadius: '8px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Hire
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {(searchedResultsTab === 'all' || searchedResultsTab === 'market') && searchedAreaMarketItems.map((item) => {
+                const displayPrice = item.priceOrReward
+                  ? formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)
+                  : '';
+                return (
+                  <div
+                    key={`sa_mkt_${item.id}`}
+                    style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '14px', backgroundColor: '#f8fafc', border: '1px solid #d1fae5' }}
+                  >
+                    {item.images && item.images.length > 0 ? (
+                      <img src={item.images[0]} alt={item.title} style={{ width: '42px', height: '42px', borderRadius: '10px', objectFit: 'cover', border: '2px solid #059669', flexShrink: 0 }} />
+                    ) : (
+                      <div style={{ width: '42px', height: '42px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <ShoppingBag style={{ width: '18px', height: '18px' }} />
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
+                        {displayPrice && (
+                          <span style={{ fontSize: '10px', fontWeight: 800, backgroundColor: '#d1fae5', color: '#047857', padding: '1px 6px', borderRadius: '9999px', flexShrink: 0 }}>{displayPrice}</span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.category} • {item.location}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '5px', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSearchedLocationResultsOpen(false);
+                          handleViewListingOnMap(item);
+                        }}
+                        style={{ padding: '6px 9px', borderRadius: '8px', backgroundColor: '#059669', color: '#ffffff', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Map
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSearchedLocationResultsOpen(false);
+                          setSelectedMarketListing(item);
+                        }}
+                        style={{ padding: '6px 9px', borderRadius: '8px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        View
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {((searchedResultsTab === 'all' && searchedAreaServices.length === 0 && searchedAreaMarketItems.length === 0) ||
+                (searchedResultsTab === 'services' && searchedAreaServices.length === 0) ||
+                (searchedResultsTab === 'market' && searchedAreaMarketItems.length === 0)) && (
+                <div style={{ textAlign: 'center', padding: '28px 16px', color: '#64748b' }}>
+                  <p style={{ fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>Nothing listed in {searchedAreaFilter.shortName} yet</p>
+                  <p style={{ fontSize: '12px', margin: 0 }}>Try increasing your miles radius or searching another nearby city.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* DELETE REFERRAL / MARKET LISTING CONFIRMATION MODAL */}
       {marketListingToDelete && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)', zIndex: 2850, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
@@ -7884,6 +9845,248 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* FULL-SCREEN ITEM IMAGE VIEWER (LIGHTBOX SLIDESHOW & ZOOM) */}
+      {fullScreenItemViewer && (() => {
+        const imgs = fullScreenItemViewer.images;
+        const safeIdx = imgs.length > 0 ? fullScreenItemViewer.index % imgs.length : 0;
+        const currentSrc = imgs[safeIdx];
+        return (
+          <div
+            onClick={() => {
+              playClickSound();
+              setFullScreenItemViewer(null);
+            }}
+            style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(2, 6, 23, 0.94)', backdropFilter: 'blur(8px)', zIndex: 3300, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '16px', boxSizing: 'border-box' }}
+          >
+            {/* Top Controls */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', color: '#ffffff', flexWrap: 'wrap' }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ fontSize: '15px', fontWeight: 700, margin: 0, color: '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {fullScreenItemViewer.title}
+                  </h3>
+                  {fullScreenItemViewer.price && (
+                    <span style={{ backgroundColor: '#059669', color: '#ffffff', fontSize: '11px', fontWeight: 800, padding: '2px 8px', borderRadius: '9999px' }}>
+                      {fullScreenItemViewer.price}
+                    </span>
+                  )}
+                </div>
+                {imgs.length > 1 && (
+                  <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '2px' }}>
+                    Photo {safeIdx + 1} of {imgs.length}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setFullScreenItemZoom(z => Math.max(1, Math.round((z - 0.5) * 10) / 10));
+                  }}
+                  style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title="Zoom Out"
+                >
+                  <ZoomOut style={{ width: '16px', height: '16px' }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setFullScreenItemZoom(1);
+                  }}
+                  style={{ height: '34px', padding: '0 10px', borderRadius: '10px', backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                  title="Reset Zoom"
+                >
+                  {Math.round(fullScreenItemZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setFullScreenItemZoom(z => Math.min(3, Math.round((z + 0.5) * 10) / 10));
+                  }}
+                  style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title="Zoom In"
+                >
+                  <ZoomIn style={{ width: '16px', height: '16px' }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setFullScreenItemViewer(null);
+                  }}
+                  style={{ width: '34px', height: '34px', borderRadius: '10px', backgroundColor: '#ef4444', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title="Close Full Screen"
+                >
+                  <X style={{ width: '18px', height: '18px' }} />
+                </button>
+              </div>
+            </div>
+
+            {/* Center Full-Screen Image */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'auto', margin: '12px 0' }}
+            >
+              {currentSrc && (
+                <img
+                  src={currentSrc}
+                  alt={fullScreenItemViewer.title}
+                  onClick={() => {
+                    playClickSound();
+                    setFullScreenItemZoom(z => (z > 1 ? 1 : 1.75));
+                  }}
+                  style={{
+                    maxWidth: '100%',
+                    maxHeight: '100%',
+                    objectFit: 'contain',
+                    borderRadius: '12px',
+                    transform: `scale(${fullScreenItemZoom})`,
+                    transition: 'transform 0.2s ease',
+                    cursor: fullScreenItemZoom > 1 ? 'zoom-out' : 'zoom-in',
+                    boxShadow: '0 20px 50px rgba(0,0,0,0.5)'
+                  }}
+                />
+              )}
+
+              {imgs.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setFullScreenItemZoom(1);
+                      setFullScreenItemViewer(prev => prev ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length } : null);
+                    }}
+                    style={{ position: 'fixed', left: '16px', top: '50%', transform: 'translateY(-50%)', width: '42px', height: '42px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 5 }}
+                    aria-label="Previous photo"
+                  >
+                    <ChevronLeft style={{ width: '22px', height: '22px' }} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setFullScreenItemZoom(1);
+                      setFullScreenItemViewer(prev => prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : null);
+                    }}
+                    style={{ position: 'fixed', right: '16px', top: '50%', transform: 'translateY(-50%)', width: '42px', height: '42px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 5 }}
+                    aria-label="Next photo"
+                  >
+                    <ChevronRight style={{ width: '22px', height: '22px' }} />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Bottom Thumbnails */}
+            {imgs.length > 1 && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}
+              >
+                {imgs.map((thumb, idx) => (
+                  <img
+                    key={idx}
+                    src={thumb}
+                    alt={`Full screen thumbnail ${idx + 1}`}
+                    onClick={() => {
+                      playClickSound();
+                      setFullScreenItemZoom(1);
+                      setFullScreenItemViewer(prev => prev ? { ...prev, index: idx } : null);
+                    }}
+                    style={{
+                      width: '56px',
+                      height: '44px',
+                      objectFit: 'cover',
+                      borderRadius: '8px',
+                      border: idx === safeIdx ? '2.5px solid #10b981' : '1.5px solid rgba(255,255,255,0.3)',
+                      opacity: idx === safeIdx ? 1 : 0.6,
+                      cursor: 'pointer'
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* FEATURE INFORMATION EXPLANATION MODAL */}
+      {activeFeatureInfo && (() => {
+        const info = FEATURE_INFO_MAP[activeFeatureInfo];
+        return (
+          <div
+            onClick={() => {
+              playClickSound();
+              setActiveFeatureInfo(null);
+            }}
+            style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', backdropFilter: 'blur(6px)', zIndex: 3200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '420px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.32)', animation: 'bounceIn 0.3s ease-out', boxSizing: 'border-box', position: 'relative' }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setActiveFeatureInfo(null);
+                }}
+                style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: '4px' }}
+                title="Close"
+              >
+                <X style={{ width: '20px', height: '20px' }} />
+              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
+                <div style={{ width: '44px', height: '44px', borderRadius: '14px', backgroundColor: info.bgTint, color: info.accentColor, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Info style={{ width: '22px', height: '22px' }} />
+                </div>
+                <div>
+                  <span style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: info.accentColor }}>
+                    {info.badge}
+                  </span>
+                  <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a', margin: '1px 0 0 0' }}>
+                    {info.title}
+                  </h3>
+                </div>
+              </div>
+
+              <p style={{ fontSize: '13px', color: '#334155', lineHeight: 1.55, margin: '0 0 14px 0' }}>
+                {info.description}
+              </p>
+
+              <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '12px 14px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '18px' }}>
+                {info.highlights.map((bullet, idx) => (
+                  <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
+                    <CheckCircle2 style={{ width: '15px', height: '15px', color: info.accentColor, flexShrink: 0, marginTop: '2px' }} />
+                    <span>{bullet}</span>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setActiveFeatureInfo(null);
+                }}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Got It
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* FIXED SMALL WHITE BOTTOM NAVIGATION BAR WITH BLACK ICONS (GiGs strictly in the middle) */}
       <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, height: '56px', backgroundColor: '#ffffff', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-around', zIndex: 1000, boxShadow: '0 -4px 20px rgba(0,0,0,0.08)' }}>

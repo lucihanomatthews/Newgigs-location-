@@ -17,7 +17,12 @@
         "referredBy": { "type": "string", "maxLength": 128 },
         "countryCode": { "type": "string", "maxLength": 8 },
         "countryName": { "type": "string", "maxLength": 64 },
-        "currencyCode": { "type": "string", "maxLength": 8 }
+        "currencyCode": { "type": "string", "maxLength": 8 },
+        "notificationsEnabled": { "type": "boolean" },
+        "notifyServicesEnabled": { "type": "boolean" },
+        "notifyItemsEnabled": { "type": "boolean" },
+        "notificationSoundEnabled": { "type": "boolean" },
+        "nearbyMilesRadius": { "type": "number" }
       },
       "required": ["email", "name", "surname", "location", "isVerified"]
     },
@@ -42,7 +47,8 @@
         "lastRating": { "type": "number" },
         "lastReview": { "type": "string", "maxLength": 512 },
         "providerLogo": { "type": "string", "maxLength": 500000 },
-        "userId": { "type": "string", "maxLength": 128 }
+        "userId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["trade", "name", "description", "location", "contact", "lat", "lng", "userId"]
     },
