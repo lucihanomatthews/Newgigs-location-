@@ -37,5 +37,100 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.clientId == request.auth.uid;
       allow update, delete: if isSignedIn();
     }
+
+    function isValidReferral(data) {
+      return data.keys().hasAll(['referrerId', 'referredUserId', 'referredEmail', 'selfieUrl', 'idDocuments', 'status', 'createdAt'])
+        && data.keys().hasOnly(['referrerId', 'referrerName', 'referredUserId', 'referredName', 'referredEmail', 'referredLocation', 'referredContact', 'selfieUrl', 'idDocuments', 'status', 'rejectionReason', 'frozenReason', 'reviewedAt', 'createdAt'])
+        && isValidId(data.referrerId)
+        && isValidId(data.referredUserId)
+        && data.referrerId != data.referredUserId
+        && (!('referrerName' in data) || (data.referrerName is string && data.referrerName.size() <= 128))
+        && (!('referredName' in data) || (data.referredName is string && data.referredName.size() <= 128))
+        && data.referredEmail is string && data.referredEmail.size() <= 128
+        && (!('referredLocation' in data) || (data.referredLocation is string && data.referredLocation.size() <= 256))
+        && (!('referredContact' in data) || (data.referredContact is string && data.referredContact.size() <= 64))
+        && data.selfieUrl is string && data.selfieUrl.size() > 0 && data.selfieUrl.size() <= 350000
+        && data.idDocuments is list && data.idDocuments.size() > 0 && data.idDocuments.size() <= 3
+        && data.idDocuments[0] is map
+        && data.idDocuments[0].keys().hasAll(['name', 'fileType', 'dataUrl'])
+        && data.idDocuments[0].keys().hasOnly(['name', 'fileType', 'dataUrl'])
+        && data.idDocuments[0].name is string && data.idDocuments[0].name.size() <= 128
+        && data.idDocuments[0].fileType is string && data.idDocuments[0].fileType.size() <= 64
+        && data.idDocuments[0].dataUrl is string && data.idDocuments[0].dataUrl.size() > 0 && data.idDocuments[0].dataUrl.size() <= 450000
+        && data.status in ['pending', 'approved', 'rejected', 'frozen']
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500))
+        && (!('frozenReason' in data) || (data.frozenReason is string && data.frozenReason.size() <= 500))
+        && (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidMarketImagesAndCoords(data) {
+      return (!('images' in data) || (
+          data.images is list
+          && data.images.size() <= 4
+          && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 220000))
+        ))
+        && (!('lat' in data) || data.lat is number)
+        && (!('lng' in data) || data.lng is number);
+    }
+
+    match /marketListings/{listingId} {
+      allow get, list: if true;
+      allow create: if isSignedIn()
+        && isValidId(listingId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.type in ['referral', 'market']
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 128
+        && request.resource.data.category is string && request.resource.data.category.size() <= 64
+        && request.resource.data.description is string && request.resource.data.description.size() > 0 && request.resource.data.description.size() <= 500
+        && request.resource.data.location is string && request.resource.data.location.size() <= 256
+        && request.resource.data.contact is string && request.resource.data.contact.size() <= 64
+        && isValidMarketImagesAndCoords(request.resource.data);
+      allow update: if isSignedIn()
+        && isValidId(listingId)
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && isValidMarketImagesAndCoords(request.resource.data);
+      allow delete: if isSignedIn()
+        && isValidId(listingId)
+        && resource.data.userId == request.auth.uid;
+    }
+
+    match /referrals/{referralId} {
+      allow get: if isSignedIn()
+        && isValidId(referralId)
+        && (referralId == request.auth.uid || (resource != null && resource.data.referrerId == request.auth.uid));
+      allow list: if isSignedIn()
+        && (resource.data.referrerId == request.auth.uid || resource.data.referredUserId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(referralId)
+        && referralId == request.auth.uid
+        && request.resource.data.referredUserId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && isValidReferral(request.resource.data);
+      allow update: if isSignedIn()
+        && isValidId(referralId)
+        && isValidReferral(request.resource.data)
+        && request.resource.data.referrerId == resource.data.referrerId
+        && request.resource.data.referredUserId == resource.data.referredUserId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          (
+            resource.data.referrerId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'rejectionReason', 'frozenReason', 'reviewedAt'])
+            && request.resource.data.status in ['approved', 'rejected', 'frozen']
+            && (request.resource.data.status != 'rejected' || (request.resource.data.rejectionReason is string && request.resource.data.rejectionReason.size() > 0))
+          )
+          ||
+          (
+            resource.data.referredUserId == request.auth.uid
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referredName', 'referredLocation', 'referredContact', 'selfieUrl', 'idDocuments'])
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(referralId)
+        && (resource.data.referrerId == request.auth.uid || resource.data.referredUserId == request.auth.uid);
+    }
   }
 }

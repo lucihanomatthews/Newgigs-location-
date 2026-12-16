@@ -13,7 +13,11 @@
         "selfieUrl": { "type": "string", "maxLength": 500000 },
         "idDocumentUploaded": { "type": "boolean" },
         "isVerified": { "type": "boolean" },
-        "isLocked": { "type": "boolean" }
+        "isLocked": { "type": "boolean" },
+        "referredBy": { "type": "string", "maxLength": 128 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "countryName": { "type": "string", "maxLength": 64 },
+        "currencyCode": { "type": "string", "maxLength": 8 }
       },
       "required": ["email", "name", "surname", "location", "isVerified"]
     },
@@ -72,6 +76,65 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["serviceId", "serviceName", "clientId", "status"]
+    },
+    "marketListing": {
+      "title": "Market & Referral Listing",
+      "description": "Community referral or marketplace item listing",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 500 },
+        "priceOrReward": { "type": "string", "maxLength": 64 },
+        "currencyCode": { "type": "string", "maxLength": 8 },
+        "currencySymbol": { "type": "string", "maxLength": 16 },
+        "location": { "type": "string", "maxLength": 256 },
+        "contact": { "type": "string", "maxLength": 64 },
+        "providerName": { "type": "string", "maxLength": 128 },
+        "providerLogo": { "type": "string", "maxLength": 500000 },
+        "images": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 220000 }
+        },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["type", "title", "category", "description", "location", "contact", "userId"]
+    },
+    "referralJoin": {
+      "title": "Referral Join Request",
+      "description": "User who joined via a referrer invite link with attached face selfie and ID documents for full-screen approval, rejection, or freezing",
+      "type": "object",
+      "properties": {
+        "referrerId": { "type": "string", "maxLength": 128 },
+        "referrerName": { "type": "string", "maxLength": 128 },
+        "referredUserId": { "type": "string", "maxLength": 128 },
+        "referredName": { "type": "string", "maxLength": 128 },
+        "referredEmail": { "type": "string", "maxLength": 128 },
+        "referredLocation": { "type": "string", "maxLength": 256 },
+        "referredContact": { "type": "string", "maxLength": 64 },
+        "selfieUrl": { "type": "string", "maxLength": 350000 },
+        "idDocuments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "maxLength": 128 },
+              "fileType": { "type": "string", "maxLength": 64 },
+              "dataUrl": { "type": "string", "maxLength": 450000 }
+            }
+          }
+        },
+        "status": { "type": "string", "maxLength": 32 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "frozenReason": { "type": "string", "maxLength": 500 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["referrerId", "referredUserId", "referredEmail", "selfieUrl", "idDocuments", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -86,6 +149,14 @@
     "/hireRequests/{hireRequestId}": {
       "schema": { "$ref": "#/entities/hireRequest" },
       "description": "Real-time hire requests and navigation state"
+    },
+    "/marketListings/{listingId}": {
+      "schema": { "$ref": "#/entities/marketListing" },
+      "description": "Referrals and marketplace listings collection"
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/referralJoin" },
+      "description": "Users who joined via referral link with selfie and ID document attachments"
     }
   }
 }

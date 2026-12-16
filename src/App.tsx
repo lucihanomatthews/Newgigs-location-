@@ -6,16 +6,63 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2 } from 'lucide-react';
+import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins } from 'lucide-react';
 
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
-import { getFirestore, doc, setDoc, getDoc, getDocs, query, where, collection, addDoc, onSnapshot, getDocFromServer, updateDoc, deleteDoc } from 'firebase/firestore';
+import { getFirestore, doc, setDoc, getDoc, getDocs, query, where, collection, addDoc, onSnapshot, getDocFromServer, updateDoc, deleteDoc, limit } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData?.map(provider => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
 
 interface ServiceItem {
   id: string;
@@ -37,6 +84,280 @@ interface ServiceItem {
   providerLogo?: string;
   userId?: string;
 }
+
+interface MarketListing {
+  id: string;
+  type: 'referral' | 'market';
+  title: string;
+  category: string;
+  description: string;
+  priceOrReward?: string;
+  currencyCode?: string;
+  currencySymbol?: string;
+  location: string;
+  contact: string;
+  images?: string[];
+  lat?: number;
+  lng?: number;
+  providerName?: string;
+  providerLogo?: string;
+  userId?: string;
+  createdAt?: string;
+}
+
+interface CurrencyConfig {
+  countryCode: string;
+  countryName: string;
+  code: string;
+  symbol: string;
+  name: string;
+  exampleAmount: string;
+}
+
+const COUNTRY_CURRENCY_MAP: Record<string, CurrencyConfig> = {
+  ZA: { countryCode: 'ZA', countryName: 'South Africa', code: 'ZAR', symbol: 'R', name: 'South African Rand', exampleAmount: '850' },
+  GB: { countryCode: 'GB', countryName: 'United Kingdom', code: 'GBP', symbol: '£', name: 'British Pound', exampleAmount: '95' },
+  US: { countryCode: 'US', countryName: 'United States', code: 'USD', symbol: '$', name: 'US Dollar', exampleAmount: '120' },
+  CA: { countryCode: 'CA', countryName: 'Canada', code: 'CAD', symbol: 'C$', name: 'Canadian Dollar', exampleAmount: '150' },
+  AU: { countryCode: 'AU', countryName: 'Australia', code: 'AUD', symbol: 'A$', name: 'Australian Dollar', exampleAmount: '180' },
+  NZ: { countryCode: 'NZ', countryName: 'New Zealand', code: 'NZD', symbol: 'NZ$', name: 'New Zealand Dollar', exampleAmount: '190' },
+  NG: { countryCode: 'NG', countryName: 'Nigeria', code: 'NGN', symbol: '₦', name: 'Nigerian Naira', exampleAmount: '25000' },
+  KE: { countryCode: 'KE', countryName: 'Kenya', code: 'KES', symbol: 'KSh', name: 'Kenyan Shilling', exampleAmount: '3500' },
+  GH: { countryCode: 'GH', countryName: 'Ghana', code: 'GHS', symbol: '₵', name: 'Ghanaian Cedi', exampleAmount: '450' },
+  BW: { countryCode: 'BW', countryName: 'Botswana', code: 'BWP', symbol: 'P', name: 'Botswana Pula', exampleAmount: '600' },
+  NA: { countryCode: 'NA', countryName: 'Namibia', code: 'NAD', symbol: 'N$', name: 'Namibian Dollar', exampleAmount: '850' },
+  ZW: { countryCode: 'ZW', countryName: 'Zimbabwe', code: 'USD', symbol: '$', name: 'US Dollar', exampleAmount: '120' },
+  ZM: { countryCode: 'ZM', countryName: 'Zambia', code: 'ZMW', symbol: 'ZK', name: 'Zambian Kwacha', exampleAmount: '950' },
+  TZ: { countryCode: 'TZ', countryName: 'Tanzania', code: 'TZS', symbol: 'TSh', name: 'Tanzanian Shilling', exampleAmount: '65000' },
+  UG: { countryCode: 'UG', countryName: 'Uganda', code: 'UGX', symbol: 'USh', name: 'Ugandan Shilling', exampleAmount: '95000' },
+  RW: { countryCode: 'RW', countryName: 'Rwanda', code: 'RWF', symbol: 'FRw', name: 'Rwandan Franc', exampleAmount: '35000' },
+  ET: { countryCode: 'ET', countryName: 'Ethiopia', code: 'ETB', symbol: 'Br', name: 'Ethiopian Birr', exampleAmount: '2800' },
+  EG: { countryCode: 'EG', countryName: 'Egypt', code: 'EGP', symbol: 'E£', name: 'Egyptian Pound', exampleAmount: '1500' },
+  MA: { countryCode: 'MA', countryName: 'Morocco', code: 'MAD', symbol: 'MAD', name: 'Moroccan Dirham', exampleAmount: '450' },
+  DZ: { countryCode: 'DZ', countryName: 'Algeria', code: 'DZD', symbol: 'DA', name: 'Algerian Dinar', exampleAmount: '4500' },
+  TN: { countryCode: 'TN', countryName: 'Tunisia', code: 'TND', symbol: 'DT', name: 'Tunisian Dinar', exampleAmount: '120' },
+  IN: { countryCode: 'IN', countryName: 'India', code: 'INR', symbol: '₹', name: 'Indian Rupee', exampleAmount: '2500' },
+  PK: { countryCode: 'PK', countryName: 'Pakistan', code: 'PKR', symbol: 'Rs', name: 'Pakistani Rupee', exampleAmount: '8500' },
+  BD: { countryCode: 'BD', countryName: 'Bangladesh', code: 'BDT', symbol: '৳', name: 'Bangladeshi Taka', exampleAmount: '3500' },
+  LK: { countryCode: 'LK', countryName: 'Sri Lanka', code: 'LKR', symbol: 'Rs', name: 'Sri Lankan Rupee', exampleAmount: '9500' },
+  PH: { countryCode: 'PH', countryName: 'Philippines', code: 'PHP', symbol: '₱', name: 'Philippine Peso', exampleAmount: '2500' },
+  ID: { countryCode: 'ID', countryName: 'Indonesia', code: 'IDR', symbol: 'Rp', name: 'Indonesian Rupiah', exampleAmount: '450000' },
+  MY: { countryCode: 'MY', countryName: 'Malaysia', code: 'MYR', symbol: 'RM', name: 'Malaysian Ringgit', exampleAmount: '220' },
+  SG: { countryCode: 'SG', countryName: 'Singapore', code: 'SGD', symbol: 'S$', name: 'Singapore Dollar', exampleAmount: '150' },
+  TH: { countryCode: 'TH', countryName: 'Thailand', code: 'THB', symbol: '฿', name: 'Thai Baht', exampleAmount: '1200' },
+  VN: { countryCode: 'VN', countryName: 'Vietnam', code: 'VND', symbol: '₫', name: 'Vietnamese Dong', exampleAmount: '750000' },
+  JP: { countryCode: 'JP', countryName: 'Japan', code: 'JPY', symbol: '¥', name: 'Japanese Yen', exampleAmount: '15000' },
+  CN: { countryCode: 'CN', countryName: 'China', code: 'CNY', symbol: '¥', name: 'Chinese Yuan', exampleAmount: '450' },
+  KR: { countryCode: 'KR', countryName: 'South Korea', code: 'KRW', symbol: '₩', name: 'South Korean Won', exampleAmount: '85000' },
+  HK: { countryCode: 'HK', countryName: 'Hong Kong', code: 'HKD', symbol: 'HK$', name: 'Hong Kong Dollar', exampleAmount: '480' },
+  TW: { countryCode: 'TW', countryName: 'Taiwan', code: 'TWD', symbol: 'NT$', name: 'New Taiwan Dollar', exampleAmount: '1800' },
+  AE: { countryCode: 'AE', countryName: 'United Arab Emirates', code: 'AED', symbol: 'AED', name: 'UAE Dirham', exampleAmount: '400' },
+  SA: { countryCode: 'SA', countryName: 'Saudi Arabia', code: 'SAR', symbol: 'SAR', name: 'Saudi Riyal', exampleAmount: '420' },
+  QA: { countryCode: 'QA', countryName: 'Qatar', code: 'QAR', symbol: 'QAR', name: 'Qatari Riyal', exampleAmount: '400' },
+  KW: { countryCode: 'KW', countryName: 'Kuwait', code: 'KWD', symbol: 'KD', name: 'Kuwaiti Dinar', exampleAmount: '35' },
+  IL: { countryCode: 'IL', countryName: 'Israel', code: 'ILS', symbol: '₪', name: 'Israeli Shekel', exampleAmount: '380' },
+  TR: { countryCode: 'TR', countryName: 'Turkey', code: 'TRY', symbol: '₺', name: 'Turkish Lira', exampleAmount: '1800' },
+  BR: { countryCode: 'BR', countryName: 'Brazil', code: 'BRL', symbol: 'R$', name: 'Brazilian Real', exampleAmount: '350' },
+  MX: { countryCode: 'MX', countryName: 'Mexico', code: 'MXN', symbol: 'MX$', name: 'Mexican Peso', exampleAmount: '1500' },
+  AR: { countryCode: 'AR', countryName: 'Argentina', code: 'ARS', symbol: 'AR$', name: 'Argentine Peso', exampleAmount: '45000' },
+  CO: { countryCode: 'CO', countryName: 'Colombia', code: 'COP', symbol: 'COL$', name: 'Colombian Peso', exampleAmount: '180000' },
+  CL: { countryCode: 'CL', countryName: 'Chile', code: 'CLP', symbol: 'CLP$', name: 'Chilean Peso', exampleAmount: '45000' },
+  PE: { countryCode: 'PE', countryName: 'Peru', code: 'PEN', symbol: 'S/', name: 'Peruvian Sol', exampleAmount: '250' },
+  CH: { countryCode: 'CH', countryName: 'Switzerland', code: 'CHF', symbol: 'CHF', name: 'Swiss Franc', exampleAmount: '110' },
+  NO: { countryCode: 'NO', countryName: 'Norway', code: 'NOK', symbol: 'kr', name: 'Norwegian Krone', exampleAmount: '950' },
+  SE: { countryCode: 'SE', countryName: 'Sweden', code: 'SEK', symbol: 'kr', name: 'Swedish Krona', exampleAmount: '950' },
+  DK: { countryCode: 'DK', countryName: 'Denmark', code: 'DKK', symbol: 'kr', name: 'Danish Krone', exampleAmount: '750' },
+  PL: { countryCode: 'PL', countryName: 'Poland', code: 'PLN', symbol: 'zł', name: 'Polish Zloty', exampleAmount: '380' },
+  CZ: { countryCode: 'CZ', countryName: 'Czechia', code: 'CZK', symbol: 'Kč', name: 'Czech Koruna', exampleAmount: '2200' },
+  HU: { countryCode: 'HU', countryName: 'Hungary', code: 'HUF', symbol: 'Ft', name: 'Hungarian Forint', exampleAmount: '32000' },
+  RO: { countryCode: 'RO', countryName: 'Romania', code: 'RON', symbol: 'lei', name: 'Romanian Leu', exampleAmount: '450' },
+  UA: { countryCode: 'UA', countryName: 'Ukraine', code: 'UAH', symbol: '₴', name: 'Ukrainian Hryvnia', exampleAmount: '2500' },
+  RU: { countryCode: 'RU', countryName: 'Russia', code: 'RUB', symbol: '₽', name: 'Russian Ruble', exampleAmount: '4500' },
+  DE: { countryCode: 'DE', countryName: 'Germany', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  FR: { countryCode: 'FR', countryName: 'France', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  ES: { countryCode: 'ES', countryName: 'Spain', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  IT: { countryCode: 'IT', countryName: 'Italy', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  NL: { countryCode: 'NL', countryName: 'Netherlands', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  BE: { countryCode: 'BE', countryName: 'Belgium', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  AT: { countryCode: 'AT', countryName: 'Austria', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  PT: { countryCode: 'PT', countryName: 'Portugal', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  IE: { countryCode: 'IE', countryName: 'Ireland', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  FI: { countryCode: 'FI', countryName: 'Finland', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  GR: { countryCode: 'GR', countryName: 'Greece', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  HR: { countryCode: 'HR', countryName: 'Croatia', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  SK: { countryCode: 'SK', countryName: 'Slovakia', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' },
+  SI: { countryCode: 'SI', countryName: 'Slovenia', code: 'EUR', symbol: '€', name: 'Euro', exampleAmount: '110' }
+};
+
+const TIMEZONE_TO_COUNTRY: Record<string, string> = {
+  'Africa/Johannesburg': 'ZA',
+  'Europe/London': 'GB',
+  'Africa/Lagos': 'NG',
+  'Africa/Nairobi': 'KE',
+  'Africa/Accra': 'GH',
+  'Africa/Gaborone': 'BW',
+  'Africa/Windhoek': 'NA',
+  'Africa/Harare': 'ZW',
+  'Africa/Lusaka': 'ZM',
+  'Africa/Dar_es_Salaam': 'TZ',
+  'Africa/Kampala': 'UG',
+  'Africa/Kigali': 'RW',
+  'Africa/Addis_Ababa': 'ET',
+  'Africa/Cairo': 'EG',
+  'Africa/Casablanca': 'MA',
+  'America/New_York': 'US',
+  'America/Chicago': 'US',
+  'America/Denver': 'US',
+  'America/Los_Angeles': 'US',
+  'America/Phoenix': 'US',
+  'America/Toronto': 'CA',
+  'America/Vancouver': 'CA',
+  'Australia/Sydney': 'AU',
+  'Australia/Melbourne': 'AU',
+  'Australia/Perth': 'AU',
+  'Pacific/Auckland': 'NZ',
+  'Asia/Kolkata': 'IN',
+  'Asia/Calcutta': 'IN',
+  'Asia/Karachi': 'PK',
+  'Asia/Dhaka': 'BD',
+  'Asia/Manila': 'PH',
+  'Asia/Jakarta': 'ID',
+  'Asia/Kuala_Lumpur': 'MY',
+  'Asia/Singapore': 'SG',
+  'Asia/Bangkok': 'TH',
+  'Asia/Ho_Chi_Minh': 'VN',
+  'Asia/Tokyo': 'JP',
+  'Asia/Shanghai': 'CN',
+  'Asia/Seoul': 'KR',
+  'Asia/Hong_Kong': 'HK',
+  'Asia/Taipei': 'TW',
+  'Asia/Dubai': 'AE',
+  'Asia/Riyadh': 'SA',
+  'Asia/Qatar': 'QA',
+  'Asia/Jerusalem': 'IL',
+  'Europe/Istanbul': 'TR',
+  'America/Sao_Paulo': 'BR',
+  'America/Mexico_City': 'MX',
+  'America/Argentina/Buenos_Aires': 'AR',
+  'America/Bogota': 'CO',
+  'America/Santiago': 'CL',
+  'America/Lima': 'PE',
+  'Europe/Zurich': 'CH',
+  'Europe/Oslo': 'NO',
+  'Europe/Stockholm': 'SE',
+  'Europe/Copenhagen': 'DK',
+  'Europe/Warsaw': 'PL',
+  'Europe/Prague': 'CZ',
+  'Europe/Budapest': 'HU',
+  'Europe/Bucharest': 'RO',
+  'Europe/Kyiv': 'UA',
+  'Europe/Moscow': 'RU',
+  'Europe/Berlin': 'DE',
+  'Europe/Paris': 'FR',
+  'Europe/Madrid': 'ES',
+  'Europe/Rome': 'IT',
+  'Europe/Amsterdam': 'NL',
+  'Europe/Brussels': 'BE',
+  'Europe/Vienna': 'AT',
+  'Europe/Lisbon': 'PT',
+  'Europe/Dublin': 'IE',
+  'Europe/Helsinki': 'FI',
+  'Europe/Athens': 'GR'
+};
+
+function getCurrencyForCountryCode(countryCode?: string | null, fallbackCountryName?: string): CurrencyConfig {
+  const codeUpper = (countryCode || '').trim().toUpperCase();
+  if (codeUpper && COUNTRY_CURRENCY_MAP[codeUpper]) {
+    const base = COUNTRY_CURRENCY_MAP[codeUpper];
+    return fallbackCountryName ? { ...base, countryName: fallbackCountryName } : base;
+  }
+  const usDefault = COUNTRY_CURRENCY_MAP.US;
+  if (fallbackCountryName) {
+    return { ...usDefault, countryCode: codeUpper || 'US', countryName: fallbackCountryName };
+  }
+  return usDefault;
+}
+
+function detectInitialCountryCode(): string {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem('osm_user_country_code');
+    if (saved && COUNTRY_CURRENCY_MAP[saved.toUpperCase()]) {
+      return saved.toUpperCase();
+    }
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz && TIMEZONE_TO_COUNTRY[tz]) {
+        return TIMEZONE_TO_COUNTRY[tz];
+      }
+    } catch {}
+    try {
+      const langs = navigator.languages && navigator.languages.length > 0 ? navigator.languages : [navigator.language];
+      for (const lang of langs) {
+        if (!lang) continue;
+        const parts = lang.split(/[-_]/);
+        if (parts.length >= 2) {
+          const region = parts[parts.length - 1].toUpperCase();
+          if (COUNTRY_CURRENCY_MAP[region]) {
+            return region;
+          }
+        }
+      }
+    } catch {}
+  }
+  return 'US';
+}
+
+function extractCountryCodeFromLocationText(locationText?: string): string | null {
+  if (!locationText || !locationText.trim()) return null;
+  const lower = locationText.toLowerCase();
+  const entries = Object.values(COUNTRY_CURRENCY_MAP);
+  for (const entry of entries) {
+    if (lower.includes(entry.countryName.toLowerCase())) {
+      return entry.countryCode;
+    }
+  }
+  if (/\b(uk|england|scotland|wales|london|manchester|birmingham)\b/i.test(locationText)) return 'GB';
+  if (/\b(usa|united states|california|texas|new york|florida)\b/i.test(locationText)) return 'US';
+  if (/\b(south africa|johannesburg|cape town|durban|pretoria|gauteng|western cape|kwazulu)\b/i.test(locationText)) return 'ZA';
+  if (/\b(nigeria|lagos|abuja)\b/i.test(locationText)) return 'NG';
+  if (/\b(kenya|nairobi|mombasa)\b/i.test(locationText)) return 'KE';
+  if (/\b(ghana|accra|kumasi)\b/i.test(locationText)) return 'GH';
+  if (/\b(uae|dubai|abu dhabi)\b/i.test(locationText)) return 'AE';
+  return null;
+}
+
+function formatPriceWithCurrencySymbol(rawValue: string | undefined, currency: CurrencyConfig, itemCurrencyCode?: string): string {
+  const trimmed = (rawValue || '').trim();
+  if (!trimmed) return '';
+  const sep = currency.symbol.length > 1 && !currency.symbol.endsWith('$') ? ' ' : '';
+  if (/^[\d\s,.]+$/.test(trimmed)) {
+    return `${currency.symbol}${sep}${trimmed}`;
+  }
+  if (!itemCurrencyCode && /^\$\s*[\d,.]+/.test(trimmed)) {
+    return trimmed.replace(/^\$\s*/, `${currency.symbol}${sep}`);
+  }
+  return trimmed;
+}
+
+function normalizeSellingPriceForSave(rawValue: string, currency: CurrencyConfig): string {
+  const trimmed = rawValue.trim();
+  if (!trimmed) return '';
+  const sep = currency.symbol.length > 1 && !currency.symbol.endsWith('$') ? ' ' : '';
+  if (/^[\d\s,.]+$/.test(trimmed)) {
+    return `${currency.symbol}${sep}${trimmed}`;
+  }
+  return trimmed;
+}
+
+const MARKET_ITEM_CATEGORIES = [
+  'Tools & Equipment',
+  'Building Materials',
+  'Vehicles & Trailers',
+  'Home & Garden',
+  'Electronics & Appliances',
+  'Safety Gear & Supplies',
+  'Other Market Item'
+];
 
 interface HireRequest {
   id: string;
@@ -81,6 +402,91 @@ const SERVICE_CANCEL_SUGGESTIONS = [
   'Severe weather / Safety concerns'
 ];
 
+interface ReferralIdDocument {
+  name: string;
+  fileType: string;
+  dataUrl: string;
+}
+
+interface ReferralJoin {
+  id: string;
+  referrerId: string;
+  referrerName?: string;
+  referredUserId: string;
+  referredName?: string;
+  referredEmail: string;
+  referredLocation?: string;
+  referredContact?: string;
+  selfieUrl: string;
+  idDocuments: ReferralIdDocument[];
+  status: 'pending' | 'approved' | 'rejected' | 'frozen';
+  rejectionReason?: string;
+  frozenReason?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+const REFERRAL_REJECT_SUGGESTIONS = [
+  'Face selfie is blurry or unclear',
+  'Face selfie does not match ID document photo',
+  'ID document is blurry or unreadable',
+  'ID document is expired or invalid',
+  'Incomplete or cropped ID document',
+  'Duplicate or unauthorized account'
+];
+
+const REFERRAL_FREEZE_SUGGESTIONS = [
+  'Temporary security review requested',
+  'Suspicious activity detected on account',
+  'Pending re-verification of ID documents',
+  'Policy violation under investigation'
+];
+
+function extractReferrerId(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return '';
+  try {
+    if (trimmed.includes('://') || trimmed.includes('?ref=')) {
+      const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://example.com/${trimmed.replace(/^\?/, '?')}`);
+      const refParam = parsed.searchParams.get('ref')?.trim() || '';
+      return /^[a-zA-Z0-9_-]{1,128}$/.test(refParam) ? refParam : '';
+    }
+  } catch {
+    // Fallback to raw ID check below
+  }
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(trimmed) ? trimmed : '';
+}
+
+function compressImageDataUrl(dataUrl: string, maxDim = 900, quality = 0.76): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } else {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 interface UserProfile {
   email: string;
   name: string;
@@ -91,6 +497,10 @@ interface UserProfile {
   idDocumentUploaded: boolean;
   isVerified: boolean;
   isLocked: boolean;
+  referredBy?: string;
+  countryCode?: string;
+  countryName?: string;
+  currencyCode?: string;
 }
 
 const WORK_TRADES = [
@@ -146,11 +556,13 @@ export default function App() {
   const accuracyCircleRef = useRef<L.Circle | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const serviceMarkersRef = useRef<{ [key: string]: L.Marker }>({});
+  const marketMarkersRef = useRef<{ [key: string]: L.Marker }>({});
+  const pendingMapFocusRef = useRef<[number, number] | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [activeTab, setActiveTab] = useState<'seekers' | 'gigs' | 'profile'>('gigs');
+  const [activeTab, setActiveTab] = useState<'seekers' | 'referrals' | 'gigs' | 'market' | 'profile'>('gigs');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   
@@ -158,6 +570,32 @@ export default function App() {
   const [isSearchingSeekers, setIsSearchingSeekers] = useState(false);
   
   const [services, setServices] = useState<ServiceItem[]>([]);
+
+  // Referrals & Market State
+  const [marketListings, setMarketListings] = useState<MarketListing[]>([]);
+  const [referralsQuery, setReferralsQuery] = useState('');
+  const [isSearchingReferrals, setIsSearchingReferrals] = useState(false);
+  const [marketQuery, setMarketQuery] = useState('');
+  const [isSearchingMarket, setIsSearchingMarket] = useState(false);
+  const [marketModalOpen, setMarketModalOpen] = useState(false);
+  const [editingMarketListing, setEditingMarketListing] = useState<MarketListing | null>(null);
+  const [marketListingToDelete, setMarketListingToDelete] = useState<MarketListing | null>(null);
+  const [isDeletingMarketListing, setIsDeletingMarketListing] = useState(false);
+  const [selectedMarketListing, setSelectedMarketListing] = useState<MarketListing | null>(null);
+  const [marketTitle, setMarketTitle] = useState('');
+  const [marketCategory, setMarketCategory] = useState('Tools & Equipment');
+  const [marketPriceOrReward, setMarketPriceOrReward] = useState('');
+  const [marketDescription, setMarketDescription] = useState('');
+  const [marketLocation, setMarketLocation] = useState('');
+  const [marketContact, setMarketContact] = useState('');
+  const [marketImages, setMarketImages] = useState<string[]>([]);
+  const [marketLat, setMarketLat] = useState<number | null>(null);
+  const [marketLng, setMarketLng] = useState<number | null>(null);
+  const [marketLocationSuggestions, setMarketLocationSuggestions] = useState<any[]>([]);
+  const [isAutoDetectingMarketLoc, setIsAutoDetectingMarketLoc] = useState(false);
+  const [isSavingMarket, setIsSavingMarket] = useState(false);
+  const [marketCongratModalOpen, setMarketCongratModalOpen] = useState(false);
+  const [marketCongratData, setMarketCongratData] = useState<MarketListing | null>(null);
 
   // User Session & Verification Profile State
   const [userProfile, setUserProfile] = useState<UserProfile>({
@@ -179,10 +617,120 @@ export default function App() {
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState(false);
   const [tempSelfie, setTempSelfie] = useState<string | null>(null);
   const [idFileName, setIdFileName] = useState('');
+  const [uploadedIdDocs, setUploadedIdDocs] = useState<ReferralIdDocument[]>([]);
   const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin');
+
+  // Referral invite link & joined referral review state
+  const [invitedByUid, setInvitedByUid] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const urlRef = new URLSearchParams(window.location.search).get('ref');
+      const extracted = extractReferrerId(urlRef || '');
+      if (extracted) {
+        localStorage.setItem('osm_pending_referrer_uid', extracted);
+        return extracted;
+      }
+      return localStorage.getItem('osm_pending_referrer_uid') || '';
+    }
+    return '';
+  });
+  const [manualReferralInput, setManualReferralInput] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const urlRef = new URLSearchParams(window.location.search).get('ref');
+      const extracted = extractReferrerId(urlRef || '');
+      return extracted || localStorage.getItem('osm_pending_referrer_uid') || '';
+    }
+    return '';
+  });
+  const [joinedReferrals, setJoinedReferrals] = useState<ReferralJoin[]>([]);
+  const [myReferralRecord, setMyReferralRecord] = useState<ReferralJoin | null>(null);
+  const [referralStatusFilter, setReferralStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'frozen'>('all');
+  const [copiedInviteLink, setCopiedInviteLink] = useState(false);
+  const [selectedReferralReview, setSelectedReferralReview] = useState<ReferralJoin | null>(null);
+  const [focusedAttachment, setFocusedAttachment] = useState<{ label: string; fileType: string; dataUrl: string } | null>(null);
+  const [attachmentZoom, setAttachmentZoom] = useState(1);
+  const [rejectReasonMode, setRejectReasonMode] = useState(false);
+  const [referralRejectReason, setReferralRejectReason] = useState('');
+  const [freezeReasonMode, setFreezeReasonMode] = useState(false);
+  const [referralFreezeReason, setReferralFreezeReason] = useState('');
+  const [isSubmittingReferralDecision, setIsSubmittingReferralDecision] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [userCountryCode, setUserCountryCode] = useState<string>(() => detectInitialCountryCode());
+  const [detectedCountryName, setDetectedCountryName] = useState<string>(() => localStorage.getItem('osm_user_country_name') || '');
+  const [isDetectingCountry, setIsDetectingCountry] = useState(false);
+  const hasReverseGeocodedGpsRef = useRef(false);
+  const activeCurrency = getCurrencyForCountryCode(userCountryCode, detectedCountryName);
+
+  const applyDetectedCountry = async (countryCodeRaw: string, countryNameRaw?: string, isManualSelection = false) => {
+    const codeUpper = (countryCodeRaw || '').trim().toUpperCase();
+    if (!codeUpper) return;
+    const mapped = getCurrencyForCountryCode(codeUpper, countryNameRaw);
+    setUserCountryCode(mapped.countryCode);
+    setDetectedCountryName(mapped.countryName);
+    try {
+      localStorage.setItem('osm_user_country_code', mapped.countryCode);
+      localStorage.setItem('osm_user_country_name', mapped.countryName);
+      if (isManualSelection) {
+        localStorage.setItem('osm_currency_manual', 'true');
+      }
+    } catch {}
+    setUserProfile(prev => ({
+      ...prev,
+      countryCode: mapped.countryCode,
+      countryName: mapped.countryName,
+      currencyCode: mapped.code
+    }));
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'users', auth.currentUser.uid), {
+          countryCode: mapped.countryCode,
+          countryName: mapped.countryName,
+          currencyCode: mapped.code
+        }, { merge: true });
+      } catch (err) {
+        console.warn('Could not sync country currency to profile:', err);
+      }
+    }
+  };
+
+  const handleAutoDetectCountryCurrency = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser.');
+      return;
+    }
+    setIsDetectingCountry(true);
+    try {
+      localStorage.removeItem('osm_currency_manual');
+    } catch {}
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude, longitude } = pos.coords;
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
+          const data = await res.json();
+          const cCode = data?.address?.country_code;
+          const cName = data?.address?.country;
+          if (cCode) {
+            await applyDetectedCountry(cCode, cName, false);
+          } else {
+            alert('Could not determine your country from GPS coordinates.');
+          }
+        } catch {
+          alert('Failed to detect country currency. Please select manually.');
+        } finally {
+          setIsDetectingCountry(false);
+        }
+      },
+      () => {
+        alert('Unable to access your GPS location. You can select your country manually below.');
+        setIsDetectingCountry(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     const saved = localStorage.getItem('osm_locator_sound_enabled');
     return saved !== null ? saved === 'true' : true;
@@ -524,7 +1072,7 @@ export default function App() {
     userProfileRef.current = userProfile;
   }, [userProfile]);
 
-  const activeTabRef = useRef<'seekers' | 'gigs' | 'profile'>(activeTab);
+  const activeTabRef = useRef<'seekers' | 'referrals' | 'gigs' | 'market' | 'profile'>(activeTab);
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
@@ -556,6 +1104,71 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Sync referrals & market listings from Firestore real-time collection
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, 'marketListings'), (snapshot) => {
+      const list: MarketListing[] = [];
+      snapshot.forEach(docSnap => {
+        list.push({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<MarketListing, 'id'>)
+        });
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setMarketListings(list);
+    }, (err) => {
+      console.warn('Market listings sync error:', err);
+    });
+    return () => unsub();
+  }, []);
+
+  // Sync referrals who joined ONLY through the current user's invite link
+  useEffect(() => {
+    if (!currentUid) {
+      setJoinedReferrals([]);
+      setMyReferralRecord(null);
+      return;
+    }
+
+    const referralsQueryRef = query(
+      collection(db, 'referrals'),
+      where('referrerId', '==', currentUid),
+      limit(50)
+    );
+    const unsubReferrals = onSnapshot(referralsQueryRef, (snapshot) => {
+      const list: ReferralJoin[] = [];
+      snapshot.forEach(docSnap => {
+        list.push({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<ReferralJoin, 'id'>)
+        });
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setJoinedReferrals(list);
+    }, (err) => {
+      console.warn('Referrals sync error:', err);
+    });
+
+    const myReferralDocRef = doc(db, 'referrals', currentUid);
+    const unsubMyReferral = onSnapshot(myReferralDocRef, (docSnap) => {
+      if (docSnap.exists()) {
+        setMyReferralRecord({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<ReferralJoin, 'id'>)
+        });
+      } else {
+        setMyReferralRecord(null);
+      }
+    }, (err) => {
+      console.warn('My referral status sync error:', err);
+    });
+
+    return () => {
+      unsubReferrals();
+      unsubMyReferral();
+    };
+  }, [currentUid]);
+
   // Firebase Auth State Listener & Profile Synchronization
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
@@ -563,11 +1176,29 @@ export default function App() {
       if (firebaseUser) {
         const userDocRef = doc(db, 'users', firebaseUser.uid);
         const userDoc = await getDoc(userDocRef);
+        const activeRefUid = extractReferrerId(invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
+        const validReferrer = activeRefUid && activeRefUid !== firebaseUser.uid ? activeRefUid : undefined;
+
         if (userDoc.exists()) {
           const data = userDoc.data() as UserProfile;
-          setUserProfile(data);
-          setProfileForm(data);
-          if (data.isVerified) {
+          const mergedData = (!data.isVerified && !data.referredBy && validReferrer)
+            ? { ...data, referredBy: validReferrer }
+            : data;
+          setUserProfile(mergedData);
+          setProfileForm(mergedData);
+          if (mergedData.countryCode) {
+            const mapped = getCurrencyForCountryCode(mergedData.countryCode, mergedData.countryName);
+            setUserCountryCode(mapped.countryCode);
+            setDetectedCountryName(mapped.countryName);
+          } else if (mergedData.location && localStorage.getItem('osm_currency_manual') !== 'true') {
+            const guessedCode = extractCountryCodeFromLocationText(mergedData.location);
+            if (guessedCode) {
+              const mapped = getCurrencyForCountryCode(guessedCode);
+              setUserCountryCode(mapped.countryCode);
+              setDetectedCountryName(mapped.countryName);
+            }
+          }
+          if (mergedData.isVerified) {
             setAuthStep('verified_profile');
           }
         } else {
@@ -580,7 +1211,8 @@ export default function App() {
             selfieUrl: firebaseUser.photoURL || null,
             idDocumentUploaded: false,
             isVerified: false,
-            isLocked: false
+            isLocked: false,
+            ...(validReferrer ? { referredBy: validReferrer } : {})
           };
           setUserProfile(initialProfile);
           setProfileForm(initialProfile);
@@ -709,6 +1341,7 @@ export default function App() {
 
   const startCamera = async () => {
     try {
+      setCameraError(false);
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -716,6 +1349,7 @@ export default function App() {
       }
     } catch (err) {
       console.warn('Camera error:', err);
+      setCameraError(true);
     }
   };
 
@@ -750,13 +1384,17 @@ export default function App() {
         }
       }
 
+      const activeRefUid = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
+      const validReferrer = activeRefUid && activeRefUid !== user.uid ? activeRefUid : undefined;
+
       // If new or not yet verified, prepare profile and direct to selfie verification
       setUserProfile(prev => ({
         ...prev,
         email: user.email || '',
         name: user.displayName?.split(' ')[0] || prev.name || 'Google',
         surname: user.displayName?.split(' ').slice(1).join(' ') || prev.surname || 'User',
-        selfieUrl: user.photoURL || prev.selfieUrl
+        selfieUrl: user.photoURL || prev.selfieUrl,
+        ...(validReferrer ? { referredBy: validReferrer } : {})
       }));
       setAuthStep('verify_selfie');
     } catch (err: any) {
@@ -774,6 +1412,9 @@ export default function App() {
     if (authMode === 'register') {
       try {
         const userCredential = await createUserWithEmailAndPassword(auth, emailInput, passwordInput);
+        const activeRefUid = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
+        const validReferrer = activeRefUid && activeRefUid !== userCredential.user.uid ? activeRefUid : undefined;
+
         const newProfile: UserProfile = {
           email: userCredential.user.email || emailInput,
           name: '',
@@ -783,10 +1424,12 @@ export default function App() {
           selfieUrl: null,
           idDocumentUploaded: false,
           isVerified: false,
-          isLocked: false
+          isLocked: false,
+          ...(validReferrer ? { referredBy: validReferrer } : {})
         };
         setUserProfile(newProfile);
         setProfileForm(newProfile);
+        await setDoc(doc(db, 'users', userCredential.user.uid), newProfile, { merge: true });
         setAuthStep('verify_selfie');
       } catch (err: any) {
         if (err.code === 'auth/email-already-in-use') {
@@ -831,18 +1474,48 @@ export default function App() {
     if (videoRef.current && canvasRef.current) {
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      canvas.width = video.videoWidth || 320;
-      canvas.height = video.videoHeight || 240;
+      const rawW = video.videoWidth || 480;
+      const rawH = video.videoHeight || 360;
+      const maxDim = 480;
+      let targetW = rawW;
+      let targetH = rawH;
+      if (targetW > maxDim || targetH > maxDim) {
+        if (targetW >= targetH) {
+          targetH = Math.round((targetH * maxDim) / targetW);
+          targetW = maxDim;
+        } else {
+          targetW = Math.round((targetW * maxDim) / targetH);
+          targetH = maxDim;
+        }
+      }
+      canvas.width = targetW;
+      canvas.height = targetH;
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/png');
+        ctx.drawImage(video, 0, 0, targetW, targetH);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
         setTempSelfie(dataUrl);
         const tracks = (video.srcObject as MediaStream)?.getTracks();
         tracks?.forEach(t => t.stop());
         setCameraActive(false);
       }
     }
+  };
+
+  const handleSelfieFallbackFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result === 'string') {
+        const compressed = await compressImageDataUrl(reader.result, 480, 0.78);
+        setTempSelfie(compressed);
+        const tracks = (videoRef.current?.srcObject as MediaStream)?.getTracks();
+        tracks?.forEach(t => t.stop());
+        setCameraActive(false);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSelfieSubmit = async () => {
@@ -856,8 +1529,52 @@ export default function App() {
   };
 
   const handleIdUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setIdFileName(e.target.files[0].name);
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const newDocs: ReferralIdDocument[] = [...uploadedIdDocs];
+    for (let i = 0; i < files.length && newDocs.length < 3; i++) {
+      const file = files[i];
+      if (file.type.startsWith('image/')) {
+        const rawDataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.readAsDataURL(file);
+        });
+        if (rawDataUrl) {
+          let compressed = await compressImageDataUrl(rawDataUrl, 1024, 0.74);
+          if (compressed.length > 440000) {
+            compressed = await compressImageDataUrl(rawDataUrl, 720, 0.62);
+          }
+          newDocs.push({
+            name: file.name.slice(0, 128),
+            fileType: 'image/jpeg',
+            dataUrl: compressed
+          });
+        }
+      } else if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        if (file.size > 320 * 1024) {
+          alert(`PDF "${file.name}" is larger than 320KB. Please upload a smaller PDF or a photo (JPG/PNG) of your ID document.`);
+          continue;
+        }
+        const pdfDataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.readAsDataURL(file);
+        });
+        if (pdfDataUrl && pdfDataUrl.length <= 450000) {
+          newDocs.push({
+            name: file.name.slice(0, 128),
+            fileType: 'application/pdf',
+            dataUrl: pdfDataUrl
+          });
+        }
+      }
+    }
+
+    if (newDocs.length > 0) {
+      setUploadedIdDocs(newDocs);
+      setIdFileName(newDocs.map(d => d.name).join(', '));
       const updated = { ...userProfile, idDocumentUploaded: true };
       setUserProfile(updated);
       if (auth.currentUser) {
@@ -866,15 +1583,72 @@ export default function App() {
     }
   };
 
+  const handleRemoveIdDoc = (idx: number) => {
+    const next = uploadedIdDocs.filter((_, i) => i !== idx);
+    setUploadedIdDocs(next);
+    setIdFileName(next.map(d => d.name).join(', '));
+    setUserProfile(prev => ({ ...prev, idDocumentUploaded: next.length > 0 }));
+  };
+
   const handleFinalVerificationSubmit = async () => {
-    const updated = { ...userProfile, isVerified: true };
+    const effectiveReferrerId = extractReferrerId(
+      userProfile.referredBy || manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || ''
+    );
+    const validReferrerId = auth.currentUser && effectiveReferrerId && effectiveReferrerId !== auth.currentUser.uid
+      ? effectiveReferrerId
+      : '';
+
+    const updated: UserProfile = {
+      ...userProfile,
+      isVerified: true,
+      idDocumentUploaded: uploadedIdDocs.length > 0,
+      ...(validReferrerId ? { referredBy: validReferrerId } : {})
+    };
     setUserProfile(updated);
+
     if (auth.currentUser) {
-      await setDoc(doc(db, 'users', auth.currentUser.uid), updated, { merge: true });
+      try {
+        await setDoc(doc(db, 'users', auth.currentUser.uid), updated, { merge: true });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${auth.currentUser.uid}`);
+      }
+
+      // Attach referral face selfie & ID documents so the referrer can view full-screen and approve/reject
+      if (validReferrerId && uploadedIdDocs.length > 0) {
+        let attachedSelfie = tempSelfie || updated.selfieUrl || '';
+        if (attachedSelfie.length > 340000) {
+          attachedSelfie = await compressImageDataUrl(attachedSelfie, 420, 0.7);
+        }
+        const safeSelfie = attachedSelfie || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        const referralPayload: Omit<ReferralJoin, 'id'> = {
+          referrerId: validReferrerId,
+          referredUserId: auth.currentUser.uid,
+          referredName: `${updated.name} ${updated.surname}`.trim() || (updated.email ? updated.email.split('@')[0] : 'New Referral'),
+          referredEmail: (updated.email || auth.currentUser.email || 'unknown@user').slice(0, 128),
+          referredLocation: (updated.location || '').slice(0, 256),
+          referredContact: (updated.contact || '').slice(0, 64),
+          selfieUrl: safeSelfie,
+          idDocuments: uploadedIdDocs.slice(0, 3),
+          status: 'pending',
+          rejectionReason: '',
+          createdAt: new Date().toISOString()
+        };
+        try {
+          await setDoc(doc(db, 'referrals', auth.currentUser.uid), referralPayload);
+          localStorage.removeItem('osm_pending_referrer_uid');
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `referrals/${auth.currentUser.uid}`);
+        }
+      }
     }
+
     setAuthStep('verified_profile');
     setProfileForm(updated);
-    setSuccessMessage('Verification complete! Congratulations on setting up your verified profile.');
+    setSuccessMessage(
+      validReferrerId
+        ? 'Verification complete! Your face selfie and ID documents have been submitted to your referrer for approval.'
+        : 'Verification complete! Congratulations on setting up your verified profile.'
+    );
     setSuccessModalOpen(true);
   };
 
@@ -890,10 +1664,14 @@ export default function App() {
         : defaultCenter;
 
       if (!mapInstanceRef.current) {
+        const focusCenter = pendingMapFocusRef.current && isFinite(pendingMapFocusRef.current[0]) && isFinite(pendingMapFocusRef.current[1])
+          ? pendingMapFocusRef.current
+          : initialCenter;
         const map = L.map(mapContainerRef.current, {
           zoomControl: false,
           attributionControl: false,
-        }).setView(initialCenter, defaultZoom);
+        }).setView(focusCenter, pendingMapFocusRef.current ? 16 : defaultZoom);
+        pendingMapFocusRef.current = null;
 
         const tileUrl = isSatellite
           ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
@@ -908,7 +1686,13 @@ export default function App() {
         mapInstanceRef.current = map;
       } else {
         mapInstanceRef.current.invalidateSize();
-        if (userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
+        const focusTarget = pendingMapFocusRef.current;
+        if (focusTarget && isFinite(focusTarget[0]) && isFinite(focusTarget[1])) {
+          pendingMapFocusRef.current = null;
+          try {
+            mapInstanceRef.current.setView(focusTarget, 16);
+          } catch {}
+        } else if (userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
           try {
             mapInstanceRef.current.setView(userLatLng, 16);
           } catch {}
@@ -916,10 +1700,19 @@ export default function App() {
       }
 
       updateServiceMarkersOnMap();
+      updateMarketMarkersOnMap();
     }, 100);
 
     return () => clearTimeout(timer);
   }, [activeTab, services]);
+
+  useEffect(() => {
+    if (activeTab !== 'gigs') return;
+    const timer = setTimeout(() => {
+      updateMarketMarkersOnMap();
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [activeTab, marketListings, userCountryCode]);
 
   // Update service markers on the map co-ordinates as profile picture logos
   const updateServiceMarkersOnMap = () => {
@@ -965,6 +1758,53 @@ export default function App() {
         setSelectedServiceProfile(service);
       });
       serviceMarkersRef.current[service.id] = marker;
+    });
+  };
+
+  // Update Market items for sale markers on the map at their chosen co-ordinates
+  const updateMarketMarkersOnMap = () => {
+    if (!mapInstanceRef.current) return;
+    const map = mapInstanceRef.current;
+
+    Object.values(marketMarkersRef.current).forEach(m => m.remove());
+    marketMarkersRef.current = {};
+
+    marketListings.forEach(item => {
+      if (item.type !== 'market') return;
+      const mLat = Number(item.lat);
+      const mLng = Number(item.lng);
+      if (!isFinite(mLat) || !isFinite(mLng)) return;
+
+      const thumbSrc = item.images && item.images.length > 0 ? item.images[0] : '';
+      const thumbHtml = thumbSrc
+        ? `<img src="${thumbSrc}" style="width: 42px; height: 42px; border-radius: 10px; object-fit: cover; display: block;" />`
+        : `<div style="width: 42px; height: 42px; border-radius: 10px; background: linear-gradient(135deg, #059669, #047857); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 800;">🛍️</div>`;
+
+      const marketIcon = L.divIcon({
+        className: 'custom-market-item-marker',
+        html: `
+          <div style="position: relative; width: 48px; height: 56px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+            <div style="width: 48px; height: 48px; border-radius: 13px; padding: 2px; background: #ffffff; border: 2.5px solid #059669; box-shadow: 0 6px 16px rgba(5, 150, 105, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden;">
+              ${thumbHtml}
+            </div>
+            <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #059669; margin-top: -1px;"></div>
+          </div>
+        `,
+        iconSize: [48, 56],
+        iconAnchor: [24, 56],
+      });
+
+      const marker = L.marker([mLat, mLng], { icon: marketIcon }).addTo(map);
+      const formattedTooltipPrice = formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode);
+      marker.bindTooltip(`${item.title}${formattedTooltipPrice ? ` • ${formattedTooltipPrice}` : ''}`, {
+        direction: 'top',
+        offset: [0, -54],
+      });
+      marker.on('click', () => {
+        playClickSound();
+        setSelectedMarketListing(item);
+      });
+      marketMarkersRef.current[item.id] = marker;
     });
   };
 
@@ -1090,6 +1930,19 @@ export default function App() {
         const lng = pos.coords.longitude;
         if (isFinite(lat) && isFinite(lng)) {
           updateMapMarker(lat, lng, pos.coords.accuracy, true);
+          if (!hasReverseGeocodedGpsRef.current && localStorage.getItem('osm_currency_manual') !== 'true') {
+            hasReverseGeocodedGpsRef.current = true;
+            fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`)
+              .then(res => res.json())
+              .then(data => {
+                const cCode = data?.address?.country_code;
+                const cName = data?.address?.country;
+                if (cCode) {
+                  applyDetectedCountry(cCode, cName, false);
+                }
+              })
+              .catch(() => {});
+          }
         }
       },
       (err) => {
@@ -1177,6 +2030,10 @@ export default function App() {
       alert('Please complete sign-in and face selfie verification first.');
       return;
     }
+    if (myReferralRecord?.status === 'frozen') {
+      alert(`Your referral account is currently frozen${myReferralRecord.frozenReason ? `: ${myReferralRecord.frozenReason}` : '. Please contact your referrer.'}`);
+      return;
+    }
     setEditingService(null);
     setTrade('Construction');
     setProviderName(userProfile.name && userProfile.surname ? `${userProfile.name} ${userProfile.surname}` : '');
@@ -1222,7 +2079,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(val)}`);
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(val)}`);
       const data = await res.json();
       if (data && data.length > 0) {
         setProfileLocationSuggestions(data.slice(0, 5));
@@ -1244,10 +2101,17 @@ export default function App() {
       async (pos) => {
         const { latitude, longitude } = pos.coords;
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`);
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
           const data = await res.json();
+          if (data?.address?.country_code && localStorage.getItem('osm_currency_manual') !== 'true') {
+            applyDetectedCountry(data.address.country_code, data.address.country, false);
+          }
           if (data && data.display_name) {
-            setProfileForm(prev => ({ ...prev, location: data.display_name }));
+            setProfileForm(prev => ({
+              ...prev,
+              location: data.display_name,
+              ...(data?.address?.country_code ? { countryCode: String(data.address.country_code).toUpperCase(), countryName: data.address.country || '' } : {})
+            }));
           } else {
             setProfileForm(prev => ({ ...prev, location: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}` }));
           }
@@ -1274,10 +2138,33 @@ export default function App() {
       return;
     }
 
-    const lockedProfile = { ...profileForm, isLocked: true };
+    const guessedCode = profileForm.countryCode || extractCountryCodeFromLocationText(profileForm.location);
+    const resolvedCurrency = guessedCode ? getCurrencyForCountryCode(guessedCode, profileForm.countryName) : activeCurrency;
+    const lockedProfile: UserProfile = {
+      ...profileForm,
+      countryCode: resolvedCurrency.countryCode,
+      countryName: resolvedCurrency.countryName,
+      currencyCode: resolvedCurrency.code,
+      isLocked: true
+    };
     setUserProfile(lockedProfile);
+    if (guessedCode && localStorage.getItem('osm_currency_manual') !== 'true') {
+      applyDetectedCountry(resolvedCurrency.countryCode, resolvedCurrency.countryName, false);
+    }
     if (auth.currentUser) {
       await setDoc(doc(db, 'users', auth.currentUser.uid), lockedProfile, { merge: true });
+      // Also keep any existing referral submission updated with full name, location, and contact
+      if (myReferralRecord) {
+        try {
+          await updateDoc(doc(db, 'referrals', auth.currentUser.uid), {
+            referredName: `${lockedProfile.name} ${lockedProfile.surname}`.trim().slice(0, 128),
+            referredLocation: lockedProfile.location.trim().slice(0, 256),
+            referredContact: lockedProfile.contact.trim().slice(0, 64)
+          });
+        } catch (err) {
+          console.warn('Could not sync profile details to referral doc:', err);
+        }
+      }
     }
     setSuccessMessage('Your profile has been successfully saved and locked!');
     setSuccessModalOpen(true);
@@ -1438,6 +2325,11 @@ export default function App() {
         isVerified: false,
         isLocked: false
       });
+      setTempSelfie(null);
+      setIdFileName('');
+      setUploadedIdDocs([]);
+      setSelectedReferralReview(null);
+      setFocusedAttachment(null);
       setAuthStep('signin');
       setSuccessMessage('Successfully signed out. Your services are now offline.');
       setSuccessModalOpen(true);
@@ -1737,19 +2629,509 @@ export default function App() {
   };
 
   const filteredServices = services
+    .filter(s => s.isOnline !== false)
     .filter(s =>
       s.name.toLowerCase().includes(seekersQuery.toLowerCase()) ||
       s.trade.toLowerCase().includes(seekersQuery.toLowerCase()) ||
       s.location.toLowerCase().includes(seekersQuery.toLowerCase()) ||
       (s.description || '').toLowerCase().includes(seekersQuery.toLowerCase())
-    )
-    .sort((a, b) => {
-      const aOnline = a.isOnline !== false ? 1 : 0;
-      const bOnline = b.isOnline !== false ? 1 : 0;
-      return bOnline - aOnline;
-    });
+    );
 
   const myServices = services.filter(s => s.userId && s.userId === (currentUid || auth.currentUser?.uid));
+
+  const handleReferralsSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!referralsQuery.trim()) return;
+    setIsSearchingReferrals(true);
+    setTimeout(() => {
+      setIsSearchingReferrals(false);
+    }, 400);
+  };
+
+  const handleMarketSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!marketQuery.trim()) return;
+    setIsSearchingMarket(true);
+    setTimeout(() => {
+      setIsSearchingMarket(false);
+    }, 400);
+  };
+
+  const handleOpenCreateMarketListing = () => {
+    if (!userProfile.isVerified) {
+      setActiveTab('profile');
+      alert('Please complete sign-in and face selfie verification first.');
+      return;
+    }
+    if (myReferralRecord?.status === 'frozen') {
+      alert(`Your referral account is currently frozen${myReferralRecord.frozenReason ? `: ${myReferralRecord.frozenReason}` : '. Please contact your referrer.'}`);
+      return;
+    }
+    setEditingMarketListing(null);
+    setMarketTitle('');
+    setMarketCategory('Tools & Equipment');
+    setMarketPriceOrReward('');
+    setMarketDescription('');
+    setMarketLocation(userProfile.location || '');
+    setMarketContact(userProfile.contact || '');
+    setMarketImages([]);
+    setMarketLat(userLatLng && isFinite(userLatLng[0]) ? userLatLng[0] : null);
+    setMarketLng(userLatLng && isFinite(userLatLng[1]) ? userLatLng[1] : null);
+    setMarketLocationSuggestions([]);
+    setMarketModalOpen(true);
+  };
+
+  const handleOpenEditMarketListing = (listing: MarketListing) => {
+    setEditingMarketListing(listing);
+    setMarketTitle(listing.title);
+    setMarketCategory(MARKET_ITEM_CATEGORIES.includes(listing.category) ? listing.category : MARKET_ITEM_CATEGORIES[0]);
+    setMarketPriceOrReward(listing.priceOrReward || '');
+    setMarketDescription(listing.description);
+    setMarketLocation(listing.location);
+    setMarketContact(listing.contact);
+    setMarketImages(listing.images || []);
+    setMarketLat(listing.lat !== undefined && isFinite(Number(listing.lat)) ? Number(listing.lat) : null);
+    setMarketLng(listing.lng !== undefined && isFinite(Number(listing.lng)) ? Number(listing.lng) : null);
+    setMarketLocationSuggestions([]);
+    setMarketModalOpen(true);
+  };
+
+  const handleMarketImagesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const remaining = 4 - marketImages.length;
+    if (remaining <= 0) {
+      alert('You can upload up to 4 images per item listing.');
+      return;
+    }
+
+    const updatedImages = [...marketImages];
+    for (let i = 0; i < files.length && updatedImages.length < 4; i++) {
+      const file = files[i];
+      if (!file.type.startsWith('image/')) continue;
+      const rawDataUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.readAsDataURL(file);
+      });
+      if (rawDataUrl) {
+        let compressed = await compressImageDataUrl(rawDataUrl, 760, 0.7);
+        if (compressed.length > 205000) {
+          compressed = await compressImageDataUrl(rawDataUrl, 540, 0.56);
+        }
+        if (compressed.length <= 215000) {
+          updatedImages.push(compressed);
+        } else {
+          alert(`Image "${file.name}" is still too large after compression. Please pick a smaller photo.`);
+        }
+      }
+    }
+    setMarketImages(updatedImages.slice(0, 4));
+    e.target.value = '';
+  };
+
+  const handleRemoveMarketImage = (idx: number) => {
+    setMarketImages(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleMarketLocationInputChange = async (val: string) => {
+    setMarketLocation(val);
+    setMarketLat(null);
+    setMarketLng(null);
+    if (val.length < 3) {
+      setMarketLocationSuggestions([]);
+      return;
+    }
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(val)}`);
+      const data = await res.json();
+      if (data && data.length > 0) {
+        setMarketLocationSuggestions(data.slice(0, 5));
+      }
+    } catch (err) {
+      console.error('Market location suggestion error:', err);
+    }
+  };
+
+  const handleAutoDetectMarketLocation = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser.');
+      return;
+    }
+    setIsAutoDetectingMarketLoc(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude, longitude } = pos.coords;
+        if (isFinite(latitude) && isFinite(longitude)) {
+          setMarketLat(latitude);
+          setMarketLng(longitude);
+        }
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
+          const data = await res.json();
+          if (data?.address?.country_code && localStorage.getItem('osm_currency_manual') !== 'true') {
+            applyDetectedCountry(data.address.country_code, data.address.country, false);
+          }
+          if (data && data.display_name) {
+            setMarketLocation(data.display_name);
+          } else {
+            setMarketLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
+          }
+          setMarketLocationSuggestions([]);
+        } catch {
+          setMarketLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
+        } finally {
+          setIsAutoDetectingMarketLoc(false);
+        }
+      },
+      () => {
+        alert('Unable to retrieve your current location.');
+        setIsAutoDetectingMarketLoc(false);
+      },
+      { enableHighAccuracy: true }
+    );
+  };
+
+  const handleViewListingOnMap = async (item: MarketListing) => {
+    let targetLat = Number(item.lat);
+    let targetLng = Number(item.lng);
+
+    if (!isFinite(targetLat) || !isFinite(targetLng)) {
+      if (item.location) {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(item.location)}`);
+          const data = await res.json();
+          if (data && data.length > 0) {
+            const pLat = parseFloat(data[0].lat);
+            const pLng = parseFloat(data[0].lon);
+            if (isFinite(pLat) && isFinite(pLng)) {
+              targetLat = pLat;
+              targetLng = pLng;
+            }
+          }
+        } catch {
+          // Fallback handled below
+        }
+      }
+    }
+
+    if (!isFinite(targetLat) || !isFinite(targetLng)) {
+      const fallback = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]) ? userLatLng : defaultCenter;
+      targetLat = fallback[0];
+      targetLng = fallback[1];
+    }
+
+    setSelectedMarketListing(null);
+    setMarketCongratModalOpen(false);
+    setMarketCongratData(null);
+    pendingMapFocusRef.current = [targetLat, targetLng];
+    setActiveTab('gigs');
+
+    setTimeout(() => {
+      if (mapInstanceRef.current && isFinite(targetLat) && isFinite(targetLng)) {
+        try {
+          mapInstanceRef.current.invalidateSize();
+          const size = mapInstanceRef.current.getSize();
+          if (size && size.x > 50 && size.y > 50) {
+            mapInstanceRef.current.flyTo([targetLat, targetLng], 16, { animate: true, duration: 1.1 });
+          } else {
+            mapInstanceRef.current.setView([targetLat, targetLng], 16);
+          }
+        } catch {
+          try {
+            mapInstanceRef.current.setView([targetLat, targetLng], 16);
+          } catch {}
+        }
+      }
+      const existingMarker = marketMarkersRef.current[item.id];
+      if (existingMarker) {
+        try {
+          existingMarker.openTooltip();
+        } catch {}
+      }
+    }, 260);
+  };
+
+  const handleMarketListingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!marketTitle.trim() || !marketDescription.trim() || !marketLocation.trim() || !marketContact.trim()) {
+      alert('Please fill in all required listing fields.');
+      return;
+    }
+    if (!auth.currentUser) {
+      alert('Please sign in first.');
+      return;
+    }
+
+    setIsSavingMarket(true);
+    try {
+      let resolvedLat = marketLat !== null && isFinite(marketLat)
+        ? marketLat
+        : (editingMarketListing?.lat !== undefined && isFinite(Number(editingMarketListing.lat)) ? Number(editingMarketListing.lat) : NaN);
+      let resolvedLng = marketLng !== null && isFinite(marketLng)
+        ? marketLng
+        : (editingMarketListing?.lng !== undefined && isFinite(Number(editingMarketListing.lng)) ? Number(editingMarketListing.lng) : NaN);
+
+      const locationChanged = !editingMarketListing || marketLocation.trim() !== editingMarketListing.location;
+      if (!isFinite(resolvedLat) || !isFinite(resolvedLng) || (locationChanged && marketLat === null)) {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(marketLocation.trim())}`);
+          const data = await res.json();
+          if (data && data.length > 0) {
+            const parsedLat = parseFloat(data[0].lat);
+            const parsedLng = parseFloat(data[0].lon);
+            if (isFinite(parsedLat) && isFinite(parsedLng)) {
+              resolvedLat = parsedLat;
+              resolvedLng = parsedLng;
+            }
+          }
+        } catch (geoErr) {
+          console.warn('Market geocoding fallback:', geoErr);
+        }
+      }
+
+      if (!isFinite(resolvedLat) || !isFinite(resolvedLng)) {
+        const fallback = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]) ? userLatLng : defaultCenter;
+        resolvedLat = fallback[0];
+        resolvedLng = fallback[1];
+      }
+
+      const formattedPriceForSave = normalizeSellingPriceForSave(marketPriceOrReward, activeCurrency);
+
+      if (editingMarketListing) {
+        await updateDoc(doc(db, 'marketListings', editingMarketListing.id), {
+          type: 'market',
+          title: marketTitle.trim(),
+          category: marketCategory,
+          description: marketDescription.trim(),
+          priceOrReward: formattedPriceForSave,
+          currencyCode: activeCurrency.code,
+          currencySymbol: activeCurrency.symbol,
+          location: marketLocation.trim(),
+          contact: marketContact.trim(),
+          images: marketImages.slice(0, 4),
+          lat: resolvedLat,
+          lng: resolvedLng
+        });
+        setMarketModalOpen(false);
+        setEditingMarketListing(null);
+        setSuccessMessage('Your market item has been updated!');
+        setSuccessModalOpen(true);
+      } else {
+        const newListingPayload: Omit<MarketListing, 'id'> = {
+          type: 'market',
+          title: marketTitle.trim(),
+          category: marketCategory,
+          description: marketDescription.trim(),
+          priceOrReward: formattedPriceForSave,
+          currencyCode: activeCurrency.code,
+          currencySymbol: activeCurrency.symbol,
+          location: marketLocation.trim(),
+          contact: marketContact.trim(),
+          images: marketImages.slice(0, 4),
+          lat: resolvedLat,
+          lng: resolvedLng,
+          providerName: `${userProfile.name} ${userProfile.surname}`.trim() || userProfile.email || 'Member',
+          providerLogo: userProfile.selfieUrl || '',
+          userId: auth.currentUser.uid,
+          createdAt: new Date().toISOString()
+        };
+        const createdRef = await addDoc(collection(db, 'marketListings'), newListingPayload);
+        setMarketModalOpen(false);
+        setEditingMarketListing(null);
+        setMarketCongratData({
+          id: createdRef.id,
+          ...newListingPayload
+        });
+        setMarketCongratModalOpen(true);
+      }
+    } catch (err) {
+      console.warn('Save listing error:', err);
+      alert('Could not save listing. Please check your inputs and image sizes, then try again.');
+    } finally {
+      setIsSavingMarket(false);
+    }
+  };
+
+  const handleConfirmDeleteMarketListing = async () => {
+    if (!marketListingToDelete) return;
+    setIsDeletingMarketListing(true);
+    try {
+      await deleteDoc(doc(db, 'marketListings', marketListingToDelete.id));
+      if (selectedMarketListing?.id === marketListingToDelete.id) {
+        setSelectedMarketListing(null);
+      }
+      setMarketListingToDelete(null);
+      setSuccessMessage('Listing deleted successfully.');
+      setSuccessModalOpen(true);
+    } catch (err) {
+      console.warn('Delete listing error:', err);
+      alert('Unable to delete this listing.');
+    } finally {
+      setIsDeletingMarketListing(false);
+    }
+  };
+
+  const userReferralInviteUrl = currentUid && typeof window !== 'undefined'
+    ? `${window.location.origin}${window.location.pathname}?ref=${currentUid}`
+    : '';
+
+  const handleCopyInviteLink = async () => {
+    if (!userReferralInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(userReferralInviteUrl);
+      setCopiedInviteLink(true);
+      setTimeout(() => setCopiedInviteLink(false), 2500);
+    } catch {
+      const temp = document.createElement('input');
+      temp.value = userReferralInviteUrl;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      setCopiedInviteLink(true);
+      setTimeout(() => setCopiedInviteLink(false), 2500);
+    }
+  };
+
+  const handleNativeShareInviteLink = async () => {
+    if (!userReferralInviteUrl) return;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Join my network',
+          text: 'Sign up and verify your profile using my exact referral link:',
+          url: userReferralInviteUrl
+        });
+        return;
+      } catch {
+        // User cancelled or share unsupported, fallback to copy
+      }
+    }
+    handleCopyInviteLink();
+  };
+
+  const handleApproveReferral = async (referral: ReferralJoin) => {
+    if (!auth.currentUser || referral.referrerId !== auth.currentUser.uid) return;
+    setIsSubmittingReferralDecision(true);
+    try {
+      const reviewedAt = new Date().toISOString();
+      await updateDoc(doc(db, 'referrals', referral.id), {
+        status: 'approved',
+        rejectionReason: '',
+        frozenReason: '',
+        reviewedAt
+      });
+      setSelectedReferralReview(null);
+      setRejectReasonMode(false);
+      setFreezeReasonMode(false);
+      setReferralRejectReason('');
+      setReferralFreezeReason('');
+      setFocusedAttachment(null);
+      setSuccessMessage(`Referral ${referral.referredName || referral.referredEmail} has been approved!`);
+      setSuccessModalOpen(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `referrals/${referral.id}`);
+    } finally {
+      setIsSubmittingReferralDecision(false);
+    }
+  };
+
+  const handleRejectReferralSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedReferralReview || !auth.currentUser) return;
+    const trimmedReason = referralRejectReason.trim();
+    if (!trimmedReason) {
+      alert('Please enter or select a reason for rejection.');
+      return;
+    }
+    setIsSubmittingReferralDecision(true);
+    try {
+      const reviewedAt = new Date().toISOString();
+      await updateDoc(doc(db, 'referrals', selectedReferralReview.id), {
+        status: 'rejected',
+        rejectionReason: trimmedReason.slice(0, 500),
+        frozenReason: '',
+        reviewedAt
+      });
+      const targetName = selectedReferralReview.referredName || selectedReferralReview.referredEmail;
+      setSelectedReferralReview(null);
+      setRejectReasonMode(false);
+      setFreezeReasonMode(false);
+      setReferralRejectReason('');
+      setReferralFreezeReason('');
+      setFocusedAttachment(null);
+      setSuccessMessage(`Referral ${targetName} rejected. Reason recorded.`);
+      setSuccessModalOpen(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `referrals/${selectedReferralReview.id}`);
+    } finally {
+      setIsSubmittingReferralDecision(false);
+    }
+  };
+
+  const handleToggleFreezeReferral = async (referral: ReferralJoin, customFreezeReason?: string) => {
+    if (!auth.currentUser || referral.referrerId !== auth.currentUser.uid) return;
+    const isCurrentlyFrozen = referral.status === 'frozen';
+    setIsSubmittingReferralDecision(true);
+    try {
+      const reviewedAt = new Date().toISOString();
+      if (isCurrentlyFrozen) {
+        await updateDoc(doc(db, 'referrals', referral.id), {
+          status: 'approved',
+          frozenReason: '',
+          reviewedAt
+        });
+        setSuccessMessage(`Referral account ${referral.referredName || referral.referredEmail} has been unfrozen.`);
+      } else {
+        await updateDoc(doc(db, 'referrals', referral.id), {
+          status: 'frozen',
+          frozenReason: (customFreezeReason || 'Account frozen by referrer').trim().slice(0, 500),
+          reviewedAt
+        });
+        setSuccessMessage(`Referral account ${referral.referredName || referral.referredEmail} has been frozen.`);
+      }
+      setFreezeReasonMode(false);
+      setReferralFreezeReason('');
+      setSelectedReferralReview(null);
+      setFocusedAttachment(null);
+      setSuccessModalOpen(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `referrals/${referral.id}`);
+    } finally {
+      setIsSubmittingReferralDecision(false);
+    }
+  };
+
+  const filteredJoinedReferrals = joinedReferrals.filter(ref => {
+    if (referralStatusFilter !== 'all' && ref.status !== referralStatusFilter) return false;
+    const q = referralsQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (ref.referredName || '').toLowerCase().includes(q) ||
+      (ref.referredEmail || '').toLowerCase().includes(q) ||
+      (ref.referredLocation || '').toLowerCase().includes(q) ||
+      (ref.referredContact || '').toLowerCase().includes(q) ||
+      ref.status.toLowerCase().includes(q) ||
+      (ref.rejectionReason || '').toLowerCase().includes(q) ||
+      (ref.frozenReason || '').toLowerCase().includes(q)
+    );
+  });
+
+  const filteredMarketItems = marketListings.filter(item => {
+    if (item.type !== 'market') return false;
+    const q = marketQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.category.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q) ||
+      (item.priceOrReward || '').toLowerCase().includes(q) ||
+      item.location.toLowerCase().includes(q) ||
+      (item.providerName || '').toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden', fontFamily: 'sans-serif', backgroundColor: '#ffffff', color: '#000000' }}>
@@ -2005,157 +3387,101 @@ export default function App() {
               </div>
             </div>
 
-            {/* SCROLLABLE CARDS LIST CONTAINER */}
-            <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
-              <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
+            {/* SCROLLABLE COMPACT CONTACT LIST VIEW */}
+            <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '12px 14px', boxSizing: 'border-box' }}>
+              <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
                 {filteredServices.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
-                    <p style={{ fontWeight: 600, margin: '0 0 4px 0' }}>No services found</p>
-                    <p style={{ fontSize: '12px', margin: 0 }}>Try searching for another work trade or create a new one using the Add Service button.</p>
+                  <div style={{ textAlign: 'center', padding: '36px 24px', backgroundColor: 'rgba(255,255,255,0.88)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
+                    <p style={{ fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>No online services found</p>
+                    <p style={{ fontSize: '12px', margin: 0 }}>Only online services appear here. Try another search or add a new service.</p>
                   </div>
                 ) : (
                   filteredServices.map((service) => {
-                    const isServiceOnline = service.isOnline !== false;
                     const isOwner = Boolean(service.userId && service.userId === (currentUid || auth.currentUser?.uid));
                     return (
-                      <div key={service.id} style={{ backgroundColor: isServiceOnline ? 'rgba(255, 255, 255, 0.95)' : 'rgba(248, 250, 252, 0.9)', backdropFilter: 'blur(12px)', borderRadius: '16px', padding: '16px 20px', border: isServiceOnline ? '1px solid rgba(255, 255, 255, 0.9)' : '1px solid #e2e8f0', boxShadow: '0 8px 20px rgba(0,0,0,0.06)', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%', opacity: isServiceOnline ? 1 : 0.88 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
-                            {/* Face selfie profile picture logo attached to service */}
-                            {service.providerLogo ? (
-                              <img src={service.providerLogo} alt="Logo" style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: isServiceOnline ? '2px solid #2563eb' : '2px solid #94a3b8', flexShrink: 0, filter: isServiceOnline ? 'none' : 'grayscale(50%)' }} />
-                            ) : (
-                              <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundColor: isServiceOnline ? '#2563eb' : '#64748b', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '14px', boxShadow: '0 4px 10px rgba(37, 99, 235, 0.25)', flexShrink: 0 }}>
-                                {service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{service.name}</h4>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '3px' }}>
-                                <span style={{ display: 'inline-block', backgroundColor: '#dbeafe', color: '#1d4ed8', fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '9999px' }}>
-                                  {service.trade}
-                                </span>
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: isServiceOnline ? '#dcfce7' : '#f1f5f9', color: isServiceOnline ? '#15803d' : '#64748b', fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '9999px', border: isServiceOnline ? '1px solid #bbf7d0' : '1px solid #cbd5e1' }}>
-                                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: isServiceOnline ? '#16a34a' : '#94a3b8' }} />
-                                  {isServiceOnline ? 'Online' : 'Offline'}
-                                </span>
-                              </div>
+                      <div
+                        key={service.id}
+                        onClick={() => {
+                          playClickSound();
+                          setSelectedServiceProfile(service);
+                        }}
+                        style={{
+                          backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                          backdropFilter: 'blur(10px)',
+                          borderRadius: '12px',
+                          padding: '9px 12px',
+                          border: '1px solid rgba(226, 232, 240, 0.95)',
+                          boxShadow: '0 2px 8px rgba(15, 23, 42, 0.05)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          boxSizing: 'border-box',
+                          width: '100%',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {/* Left Avatar with Green Online Dot */}
+                        <div style={{ position: 'relative', flexShrink: 0 }}>
+                          {service.providerLogo ? (
+                            <img src={service.providerLogo} alt={service.name} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', display: 'block' }} />
+                          ) : (
+                            <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '13px' }}>
+                              {service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
                             </div>
-                          </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0, marginLeft: '8px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: '#fef3c7', color: '#b45309', padding: '3px 9px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700 }}>
-                              <Star style={{ width: '13px', height: '13px', fill: '#f59e0b', color: '#f59e0b' }} />
-                              <span>{service.rating}</span>
-                              {service.ratingCount ? (
-                                <span style={{ fontSize: '10px', fontWeight: 600, color: '#92400e' }}>({service.ratingCount})</span>
-                              ) : null}
-                            </div>
-                            {(service.completedGigs || 0) > 0 && (
-                              <span style={{ fontSize: '10px', fontWeight: 600, color: '#059669' }}>
-                                ✓ {service.completedGigs} GiG{service.completedGigs === 1 ? '' : 's'}
-                              </span>
-                            )}
-                          </div>
+                          )}
+                          <span style={{ position: 'absolute', bottom: 0, right: 0, width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#16a34a', border: '2px solid #ffffff' }} />
                         </div>
 
-                        {service.description && (
-                          <p style={{ fontSize: '13px', color: '#334155', margin: 0, lineHeight: 1.45, backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                            {service.description}
-                          </p>
-                        )}
-
-                        {service.lastRating && (
-                          <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '10px', padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                              {[1, 2, 3, 4, 5].map(starNum => (
-                                <Star
-                                  key={starNum}
-                                  style={{
-                                    width: '12px',
-                                    height: '12px',
-                                    fill: starNum <= (service.lastRating || 0) ? '#f59e0b' : 'transparent',
-                                    color: starNum <= (service.lastRating || 0) ? '#f59e0b' : '#cbd5e1'
-                                  }}
-                                />
-                              ))}
-                              {service.lastReview && (
-                                <span style={{ marginLeft: '6px', color: '#78350f', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '220px' }}>
-                                  "{service.lastReview}"
-                                </span>
-                              )}
-                            </div>
-                            <span style={{ color: '#b45309', fontWeight: 700, flexShrink: 0 }}>Latest Rating</span>
-                          </div>
-                        )}
-
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#475569', borderTop: '1px solid #f1f5f9', paddingTop: '10px', flexWrap: 'wrap', gap: '6px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <MapPin style={{ width: '14px', height: '14px', color: '#2563eb', flexShrink: 0 }} />
-                            <span>{service.location}</span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: '#059669' }}>
-                            <Phone style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                            <span>{service.contact}</span>
-                          </div>
-                        </div>
-
-                        {/* Owner On/Off Switch + Edit / Delete */}
-                        {isOwner && (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: isServiceOnline ? '#f0fdf4' : '#f1f5f9', border: isServiceOnline ? '1px solid #bbf7d0' : '1px solid #cbd5e1', borderRadius: '10px', padding: '8px 12px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '12px', fontWeight: 700, color: isServiceOnline ? '#166534' : '#475569', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <Power style={{ width: '14px', height: '14px' }} />
-                              {isServiceOnline ? 'Your Service is Online' : 'Your Service is Offline'}
+                        {/* Middle Compact Contact Info */}
+                        <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                            <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {service.name}
+                            </h4>
+                            <span style={{ display: 'inline-block', backgroundColor: '#dbeafe', color: '#1d4ed8', fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '9999px', flexShrink: 0 }}>
+                              {service.trade}
                             </span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  handleOpenEditService(service);
-                                }}
-                                style={{ backgroundColor: '#ffffff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '4px 8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                title="Edit Service"
-                              >
-                                <Edit3 style={{ width: '12px', height: '12px' }} /> Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setServiceToDelete(service);
-                                }}
-                                style={{ backgroundColor: '#ffffff', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '8px', padding: '4px 8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                title="Delete Service"
-                              >
-                                <Trash2 style={{ width: '12px', height: '12px' }} /> Delete
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  handleToggleServiceOnline(service);
-                                }}
-                                aria-label={isServiceOnline ? 'Turn service off' : 'Turn service on'}
-                                style={{ width: '44px', height: '24px', borderRadius: '9999px', backgroundColor: isServiceOnline ? '#16a34a' : '#94a3b8', border: 'none', padding: '2px', cursor: 'pointer', position: 'relative', transition: 'background-color 0.2s' }}
-                              >
-                                <div style={{ width: '20px', height: '20px', borderRadius: '50%', backgroundColor: '#ffffff', transform: isServiceOnline ? 'translateX(20px)' : 'translateX(0)', transition: 'transform 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
-                              </button>
-                            </div>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', fontSize: '11px', fontWeight: 700, color: '#b45309', flexShrink: 0 }}>
+                              <Star style={{ width: '11px', height: '11px', fill: '#f59e0b', color: '#f59e0b' }} />
+                              {service.rating}
+                            </span>
                           </div>
-                        )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: '#64748b', minWidth: 0 }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {service.contact} • {service.location}
+                            </span>
+                          </div>
+                        </div>
 
-                        {/* Hire & View Profile Buttons */}
-                        <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
+                        {/* Right Compact Action Controls */}
+                        <div
+                          style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                handleToggleServiceOnline(service);
+                              }}
+                              title="Go Offline"
+                              aria-label="Turn service offline"
+                              style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: '#f0fdf4', color: '#16a34a', border: '1px solid #bbf7d0', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                            >
+                              <Power style={{ width: '13px', height: '13px' }} />
+                            </button>
+                          )}
                           <button
                             type="button"
-                            disabled={!isServiceOnline}
                             onClick={() => {
                               playClickSound();
                               handleHireService(service);
                             }}
-                            style={{ flex: 1, backgroundColor: isServiceOnline ? '#0f172a' : '#cbd5e1', color: isServiceOnline ? '#ffffff' : '#64748b', border: 'none', borderRadius: '10px', padding: '8px', fontSize: '13px', fontWeight: 700, cursor: isServiceOnline ? 'pointer' : 'not-allowed', boxShadow: isServiceOnline ? '0 4px 10px rgba(15, 23, 42, 0.2)' : 'none' }}
+                            style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
                           >
-                            {isServiceOnline ? 'Hire Service' : 'Service Offline'}
+                            Hire
                           </button>
                           <button
                             type="button"
@@ -2163,10 +3489,10 @@ export default function App() {
                               playClickSound();
                               setSelectedServiceProfile(service);
                             }}
-                            style={{ backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '8px 12px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                            title="View Service Profile"
+                            style={{ width: '28px', height: '28px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                            title="View Full Service Profile"
                           >
-                            <Eye style={{ width: '16px', height: '16px' }} /> Profile
+                            <Eye style={{ width: '14px', height: '14px' }} />
                           </button>
                         </div>
                       </div>
@@ -2176,6 +3502,641 @@ export default function App() {
               </div>
             </div>
 
+          </div>
+        )}
+
+        {/* Referrals Tab - Only Shows Referrals Who Joined Through User's Link */}
+        {activeTab === 'referrals' && (
+          <div style={{ width: '100%', height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', backgroundColor: '#f1f5f9', boxSizing: 'border-box', overflow: 'hidden' }}>
+            {/* Background Wallpaper & Blurred Icons */}
+            <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)', zIndex: 0, pointerEvents: 'none' }} />
+            <div style={{ position: 'absolute', top: '12%', left: '12%', filter: 'blur(8px)', opacity: 0.25, transform: 'rotate(-15deg)', zIndex: 1, pointerEvents: 'none' }}>
+              <Share2 style={{ width: '96px', height: '96px', color: '#0f172a' }} />
+            </div>
+            <div style={{ position: 'absolute', top: '52%', left: '74%', filter: 'blur(10px)', opacity: 0.25, transform: 'rotate(20deg)', zIndex: 1, pointerEvents: 'none' }}>
+              <ShieldCheck style={{ width: '104px', height: '104px', color: '#0f172a' }} />
+            </div>
+            <div style={{ position: 'absolute', bottom: '12%', left: '18%', filter: 'blur(9px)', opacity: 0.25, transform: 'rotate(-25deg)', zIndex: 1, pointerEvents: 'none' }}>
+              <Award style={{ width: '96px', height: '96px', color: '#0f172a' }} />
+            </div>
+
+            {/* FIXED TOP HEADER WITH IDENTICAL SEARCH BAR AS SEEKERS */}
+            <div style={{ position: 'relative', zIndex: 10, width: '100%', padding: '16px 16px 12px 16px', backgroundColor: 'rgba(241, 245, 249, 0.88)', backdropFilter: 'blur(12px)', borderBottom: '1px solid rgba(226, 232, 240, 0.8)', boxSizing: 'border-box', flexShrink: 0 }}>
+              <div style={{ maxWidth: '600px', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px', boxSizing: 'border-box' }}>
+                <form onSubmit={handleReferralsSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 4px 15px rgba(0, 0, 0, 0.08)', border: '1px solid #cbd5e1', boxSizing: 'border-box', width: '100%' }}>
+                  <input
+                    type="text"
+                    value={referralsQuery}
+                    onChange={(e) => setReferralsQuery(e.target.value)}
+                    placeholder="Search referrals who joined via your link..."
+                    style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', color: '#000000', minWidth: 0 }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSearchingReferrals}
+                    onClick={() => playClickSound()}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                    title="Search Referrals"
+                  >
+                    {isSearchingReferrals ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : <Search style={{ width: '18px', height: '18px' }} />}
+                  </button>
+                </form>
+
+                {/* Personal Invite Link Bar + Social Media Share Icons */}
+                {currentUid ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', backgroundColor: '#ffffff', border: '1px solid #ddd6fe', borderRadius: '14px', padding: '10px 12px', boxShadow: '0 2px 8px rgba(124, 58, 237, 0.08)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                        <Link2 style={{ width: '15px', height: '15px', color: '#7c3aed', flexShrink: 0 }} />
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '10px', fontWeight: 700, color: '#6d28d9', textTransform: 'uppercase' }}>Your Referral Invite Link</div>
+                          <div style={{ fontSize: '12px', color: '#334155', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userReferralInviteUrl}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleCopyInviteLink();
+                        }}
+                        style={{ backgroundColor: copiedInviteLink ? '#059669' : '#7c3aed', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                      >
+                        {copiedInviteLink ? <><Check style={{ width: '13px', height: '13px' }} /> Copied</> : <><Copy style={{ width: '13px', height: '13px' }} /> Copy Link</>}
+                      </button>
+                    </div>
+
+                    {/* Social Media Share Icons Directly Under Referral Link */}
+                    {(() => {
+                      const encodedUrl = encodeURIComponent(userReferralInviteUrl);
+                      const shareText = encodeURIComponent('Join my trusted network and verify your account via my referral link:');
+                      const socialLinks = [
+                        {
+                          name: 'WhatsApp',
+                          href: `https://wa.me/?text=${shareText}%20${encodedUrl}`,
+                          bg: '#25D366',
+                          color: '#ffffff',
+                          svg: (
+                            <svg viewBox="0 0 24 24" style={{ width: '16px', height: '16px', fill: 'currentColor' }}>
+                              <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.79 14.08c-.24.68-1.42 1.3-1.97 1.38-.52.08-1.18.11-1.9-.12-.44-.14-1-.33-1.72-.64-3.03-1.31-5.01-4.38-5.16-4.58-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.28-.3.61-.38.81-.38.2 0 .4 0 .58.01.19.01.44-.07.69.53.26.62.88 2.14.95 2.29.08.15.13.33.03.53-.1.2-.15.33-.3.5-.15.18-.32.4-.45.54-.15.15-.31.31-.13.62.18.3.79 1.3 1.7 2.11 1.17 1.04 2.16 1.36 2.47 1.51.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.4-.25.68-.15.28.1 1.77.83 2.07.98.3.15.5.23.58.35.08.13.08.73-.16 1.41z" />
+                            </svg>
+                          )
+                        },
+                        {
+                          name: 'Facebook',
+                          href: `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`,
+                          bg: '#1877F2',
+                          color: '#ffffff',
+                          svg: (
+                            <svg viewBox="0 0 24 24" style={{ width: '16px', height: '16px', fill: 'currentColor' }}>
+                              <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.13 8.44 9.88v-6.99H7.9V12h2.54V9.8c0-2.51 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.77l-.44 2.89h-2.33v6.99C18.34 21.13 22 16.99 22 12z" />
+                            </svg>
+                          )
+                        },
+                        {
+                          name: 'X',
+                          href: `https://twitter.com/intent/tweet?text=${shareText}&url=${encodedUrl}`,
+                          bg: '#0f172a',
+                          color: '#ffffff',
+                          svg: (
+                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: 'currentColor' }}>
+                              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                            </svg>
+                          )
+                        },
+                        {
+                          name: 'LinkedIn',
+                          href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodedUrl}`,
+                          bg: '#0A66C2',
+                          color: '#ffffff',
+                          svg: (
+                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: 'currentColor' }}>
+                              <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+                            </svg>
+                          )
+                        },
+                        {
+                          name: 'Telegram',
+                          href: `https://t.me/share/url?url=${encodedUrl}&text=${shareText}`,
+                          bg: '#26A5E4',
+                          color: '#ffffff',
+                          svg: (
+                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: 'currentColor' }}>
+                              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.12.03-1.99 1.27-5.62 3.72-.53.36-1.01.54-1.44.53-.47-.01-1.38-.27-2.06-.49-.83-.27-1.49-.42-1.43-.88.03-.24.37-.48 1.02-.73 4.01-1.75 6.68-2.9 8.03-3.46 3.82-1.59 4.61-1.87 5.13-1.88.11 0 .37.03.54.17.14.12.18.28.2.45-.01.07-.01.14-.02.2z" />
+                            </svg>
+                          )
+                        },
+                        {
+                          name: 'Email',
+                          href: `mailto:?subject=${encodeURIComponent('Join my network')}&body=${shareText}%20${encodedUrl}`,
+                          bg: '#64748b',
+                          color: '#ffffff',
+                          svg: <Mail style={{ width: '15px', height: '15px' }} />
+                        }
+                      ];
+                      return (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', paddingTop: '6px', borderTop: '1px solid #f1f5f9', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>Share link to build network:</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            {socialLinks.map((social) => (
+                              <a
+                                key={social.name}
+                                href={social.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => playClickSound()}
+                                title={`Share on ${social.name}`}
+                                aria-label={`Share referral link on ${social.name}`}
+                                style={{
+                                  width: '32px',
+                                  height: '32px',
+                                  borderRadius: '50%',
+                                  backgroundColor: social.bg,
+                                  color: social.color,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  textDecoration: 'none',
+                                  boxShadow: '0 2px 6px rgba(15,23,42,0.16)',
+                                  transition: 'transform 0.15s'
+                                }}
+                              >
+                                {social.svg}
+                              </a>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                handleNativeShareInviteLink();
+                              }}
+                              title="More share options"
+                              aria-label="Share referral link"
+                              style={{
+                                width: '32px',
+                                height: '32px',
+                                borderRadius: '50%',
+                                backgroundColor: '#ede9fe',
+                                color: '#6d28d9',
+                                border: '1px solid #ddd6fe',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Share2 style={{ width: '15px', height: '15px' }} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '8px 12px' }}>
+                    <span style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>Sign in to generate your referral link and review referrals.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setActiveTab('profile');
+                      }}
+                      style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                    >
+                      Sign In
+                    </button>
+                  </div>
+                )}
+
+                {/* Section Header & Status Filter */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                    Joined Via Your Link ({filteredJoinedReferrals.length})
+                  </h3>
+                  <div style={{ display: 'flex', backgroundColor: '#e2e8f0', borderRadius: '8px', padding: '2px', gap: '2px', flexWrap: 'wrap' }}>
+                    {(['all', 'pending', 'approved', 'rejected', 'frozen'] as const).map((statusKey) => (
+                      <button
+                        key={statusKey}
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setReferralStatusFilter(statusKey);
+                        }}
+                        style={{
+                          border: 'none',
+                          borderRadius: '6px',
+                          padding: '4px 8px',
+                          fontSize: '11px',
+                          fontWeight: referralStatusFilter === statusKey ? 700 : 600,
+                          backgroundColor: referralStatusFilter === statusKey ? '#ffffff' : 'transparent',
+                          color: referralStatusFilter === statusKey ? '#0f172a' : '#475569',
+                          cursor: 'pointer',
+                          textTransform: 'capitalize'
+                        }}
+                      >
+                        {statusKey}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* SCROLLABLE REFERRALS WHO JOINED THROUGH USER LINK */}
+            <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
+              <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
+                {!currentUid ? (
+                  <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
+                    <Lock style={{ width: '36px', height: '36px', color: '#94a3b8', margin: '0 auto 10px auto' }} />
+                    <p style={{ fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>Sign In Required</p>
+                    <p style={{ fontSize: '12px', margin: '0 0 14px 0' }}>Sign in to see your personal referral link and approve, reject, or freeze referrals who join through it.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setActiveTab('profile');
+                      }}
+                      style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '8px 16px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Go to Profile
+                    </button>
+                  </div>
+                ) : filteredJoinedReferrals.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
+                    <Users style={{ width: '36px', height: '36px', color: '#7c3aed', margin: '0 auto 10px auto' }} />
+                    <p style={{ fontWeight: 700, margin: '0 0 6px 0', color: '#0f172a' }}>
+                      {joinedReferrals.length === 0 ? 'No referrals have joined your link yet' : 'No referrals match your filter'}
+                    </p>
+                    <p style={{ fontSize: '12px', margin: 0, lineHeight: 1.5 }}>
+                      Share your referral invite link above using any social media icon. When someone signs up through your link and verifies their face selfie &amp; ID documents, they will appear here for your full-screen review and approval.
+                    </p>
+                  </div>
+                ) : (
+                  filteredJoinedReferrals.map((referral) => {
+                    const statusBadge =
+                      referral.status === 'approved'
+                        ? { bg: '#d1fae5', color: '#047857', label: 'Approved' }
+                        : referral.status === 'rejected'
+                          ? { bg: '#fee2e2', color: '#dc2626', label: 'Rejected' }
+                          : referral.status === 'frozen'
+                            ? { bg: '#e0f2fe', color: '#0284c7', label: 'Frozen' }
+                            : { bg: '#fef3c7', color: '#b45309', label: 'Pending Review' };
+                    return (
+                      <div key={referral.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '16px', padding: '16px 20px', border: referral.status === 'frozen' ? '1.5px solid #7dd3fc' : '1px solid rgba(255, 255, 255, 0.9)', boxShadow: '0 8px 20px rgba(0,0,0,0.06)', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                            <img
+                              src={referral.selfieUrl}
+                              alt={referral.referredName || 'Referral Selfie'}
+                              onClick={() => {
+                                playClickSound();
+                                setSelectedReferralReview(referral);
+                                setRejectReasonMode(false);
+                                setFreezeReasonMode(false);
+                                setReferralRejectReason(referral.rejectionReason || '');
+                                setReferralFreezeReason(referral.frozenReason || '');
+                                setFocusedAttachment(null);
+                              }}
+                              style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: `2.5px solid ${statusBadge.color}`, cursor: 'pointer', flexShrink: 0, opacity: referral.status === 'frozen' ? 0.72 : 1 }}
+                            />
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {referral.referredName || referral.referredEmail}
+                              </h4>
+                              <div style={{ fontSize: '12px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {referral.referredEmail}
+                              </div>
+                            </div>
+                          </div>
+                          <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '9999px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            {referral.status === 'frozen' && <Snowflake style={{ width: '12px', height: '12px' }} />}
+                            {statusBadge.label}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#475569', flexWrap: 'wrap', gap: '8px', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <MapPin style={{ width: '14px', height: '14px', color: '#7c3aed', flexShrink: 0 }} />
+                            <span>{referral.referredLocation || 'Location pending profile save'}</span>
+                          </div>
+                          {referral.referredContact && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: '#059669' }}>
+                              <Phone style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                              <span>{referral.referredContact}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Attached Face Selfie & ID Documents Thumbnail Preview */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <div
+                            onClick={() => {
+                              playClickSound();
+                              setSelectedReferralReview(referral);
+                              setRejectReasonMode(false);
+                              setFreezeReasonMode(false);
+                              setReferralRejectReason(referral.rejectionReason || '');
+                              setReferralFreezeReason(referral.frozenReason || '');
+                              setFocusedAttachment(null);
+                            }}
+                            style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#ede9fe', color: '#6d28d9', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            <Camera style={{ width: '13px', height: '13px' }} /> Face Selfie Attached
+                          </div>
+                          {referral.idDocuments.map((docItem, idx) => (
+                            <div
+                              key={idx}
+                              onClick={() => {
+                                playClickSound();
+                                setSelectedReferralReview(referral);
+                                setRejectReasonMode(false);
+                                setFreezeReasonMode(false);
+                                setReferralRejectReason(referral.rejectionReason || '');
+                                setReferralFreezeReason(referral.frozenReason || '');
+                                setFocusedAttachment(null);
+                              }}
+                              style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#eff6ff', color: '#1d4ed8', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              <FileText style={{ width: '13px', height: '13px' }} /> {docItem.name || `ID Document ${idx + 1}`}
+                            </div>
+                          ))}
+                        </div>
+
+                        {referral.status === 'rejected' && referral.rejectionReason && (
+                          <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#991b1b' }}>
+                            <strong>Rejection Reason:</strong> {referral.rejectionReason}
+                          </div>
+                        )}
+
+                        {referral.status === 'frozen' && (
+                          <div style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#0369a1', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <Snowflake style={{ width: '15px', height: '15px', flexShrink: 0 }} />
+                            <div>
+                              <strong>Account Frozen</strong>{referral.frozenReason ? `: ${referral.frozenReason}` : ''}
+                            </div>
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setSelectedReferralReview(referral);
+                              setRejectReasonMode(false);
+                              setFreezeReasonMode(false);
+                              setReferralRejectReason(referral.rejectionReason || '');
+                              setReferralFreezeReason(referral.frozenReason || '');
+                              setFocusedAttachment(null);
+                            }}
+                            style={{ flex: 2, backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '180px' }}
+                          >
+                            <Maximize2 style={{ width: '15px', height: '15px' }} />
+                            {referral.status === 'pending' ? 'View Selfie & ID Full Screen to Decide' : 'View Full Screen & Attachments'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSubmittingReferralDecision}
+                            onClick={() => {
+                              playClickSound();
+                              handleToggleFreezeReferral(referral);
+                            }}
+                            style={{
+                              flex: 1,
+                              backgroundColor: referral.status === 'frozen' ? '#ecfeff' : '#e0f2fe',
+                              color: '#0369a1',
+                              border: '1px solid #7dd3fc',
+                              borderRadius: '10px',
+                              padding: '10px 12px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '5px',
+                              minWidth: '115px'
+                            }}
+                          >
+                            <Snowflake style={{ width: '14px', height: '14px' }} />
+                            {referral.status === 'frozen' ? 'Unfreeze' : 'Freeze'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Market Tab - Items for Sale with up to 4 Device Images & View on Map */}
+        {activeTab === 'market' && (
+          <div style={{ width: '100%', height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', backgroundColor: '#f1f5f9', boxSizing: 'border-box', overflow: 'hidden' }}>
+            {/* Background Wallpaper & Blurred Icons */}
+            <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)', zIndex: 0, pointerEvents: 'none' }} />
+            <div style={{ position: 'absolute', top: '12%', left: '12%', filter: 'blur(8px)', opacity: 0.25, transform: 'rotate(-15deg)', zIndex: 1, pointerEvents: 'none' }}>
+              <Store style={{ width: '96px', height: '96px', color: '#0f172a' }} />
+            </div>
+            <div style={{ position: 'absolute', top: '52%', left: '74%', filter: 'blur(10px)', opacity: 0.25, transform: 'rotate(20deg)', zIndex: 1, pointerEvents: 'none' }}>
+              <Tag style={{ width: '104px', height: '104px', color: '#0f172a' }} />
+            </div>
+            <div style={{ position: 'absolute', bottom: '12%', left: '18%', filter: 'blur(9px)', opacity: 0.25, transform: 'rotate(-25deg)', zIndex: 1, pointerEvents: 'none' }}>
+              <Wrench style={{ width: '96px', height: '96px', color: '#0f172a' }} />
+            </div>
+
+            {/* FIXED TOP HEADER WITH IDENTICAL SEARCH BAR AS SEEKERS */}
+            <div style={{ position: 'relative', zIndex: 10, width: '100%', padding: '16px 16px 12px 16px', backgroundColor: 'rgba(241, 245, 249, 0.85)', backdropFilter: 'blur(12px)', borderBottom: '1px solid rgba(226, 232, 240, 0.8)', boxSizing: 'border-box', flexShrink: 0 }}>
+              <div style={{ maxWidth: '600px', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
+                <form onSubmit={handleMarketSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 4px 15px rgba(0, 0, 0, 0.08)', border: '1px solid #cbd5e1', boxSizing: 'border-box', width: '100%' }}>
+                  <input
+                    type="text"
+                    value={marketQuery}
+                    onChange={(e) => setMarketQuery(e.target.value)}
+                    placeholder="Search tools, materials, items for sale, or location..."
+                    style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', color: '#000000', minWidth: 0 }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSearchingMarket}
+                    onClick={() => playClickSound()}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                    title="Search Market"
+                  >
+                    {isSearchingMarket ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : <Search style={{ width: '18px', height: '18px' }} />}
+                  </button>
+                </form>
+
+                {/* Section Header & Sell Item Button */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <h3 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Items for Sale ({filteredMarketItems.length})</h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setSettingsModalOpen(true);
+                      }}
+                      title="Change Country / Currency in Settings"
+                      style={{ backgroundColor: '#ffffff', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '9999px', padding: '3px 9px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      <Coins style={{ width: '12px', height: '12px' }} />
+                      {activeCurrency.code} ({activeCurrency.symbol}) • {activeCurrency.countryName}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleOpenCreateMarketListing();
+                    }}
+                    style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)', flexShrink: 0 }}
+                  >
+                    <PlusCircle style={{ width: '14px', height: '14px' }} /> Post Item for Sale
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* SCROLLABLE MARKET CARDS LIST */}
+            <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
+              <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
+                {filteredMarketItems.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.88)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
+                    <ShoppingBag style={{ width: '36px', height: '36px', color: '#059669', margin: '0 auto 10px auto' }} />
+                    <p style={{ fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>No items for sale found</p>
+                    <p style={{ fontSize: '12px', margin: 0 }}>List items for sale with up to 4 photos and pin their location to the map.</p>
+                  </div>
+                ) : (
+                  filteredMarketItems.map((item) => {
+                    const isOwner = Boolean(item.userId && item.userId === (currentUid || auth.currentUser?.uid));
+                    const itemImages = item.images || [];
+                    return (
+                      <div key={item.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '16px', padding: '16px 20px', border: '1px solid rgba(255, 255, 255, 0.9)', boxShadow: '0 8px 20px rgba(0,0,0,0.06)', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%' }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                            {item.providerLogo ? (
+                              <img src={item.providerLogo} alt="Seller" style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #059669', flexShrink: 0 }} />
+                            ) : (
+                              <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '14px', flexShrink: 0 }}>
+                                <ShoppingBag style={{ width: '18px', height: '18px' }} />
+                              </div>
+                            )}
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</h4>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
+                                <span style={{ display: 'inline-block', backgroundColor: '#d1fae5', color: '#047857', fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '9999px' }}>
+                                  {item.category}
+                                </span>
+                                <span style={{ display: 'inline-block', backgroundColor: '#fef3c7', color: '#b45309', fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '9999px' }}>
+                                  FOR SALE
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          {item.priceOrReward && (
+                            <div style={{ backgroundColor: '#dcfce7', color: '#15803d', padding: '4px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 800, flexShrink: 0 }}>
+                              {formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Item Images Gallery (up to 4 uploaded photos) */}
+                        {itemImages.length > 0 && (
+                          <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: itemImages.length === 1 ? '1fr' : 'repeat(2, 1fr)',
+                            gap: '8px'
+                          }}>
+                            {itemImages.slice(0, 4).map((imgSrc, imgIdx) => (
+                              <img
+                                key={imgIdx}
+                                src={imgSrc}
+                                alt={`${item.title} photo ${imgIdx + 1}`}
+                                onClick={() => {
+                                  playClickSound();
+                                  setSelectedMarketListing(item);
+                                }}
+                                style={{
+                                  width: '100%',
+                                  height: itemImages.length === 1 ? '185px' : '118px',
+                                  objectFit: 'cover',
+                                  borderRadius: '10px',
+                                  border: '1px solid #e2e8f0',
+                                  cursor: 'pointer'
+                                }}
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        <p style={{ fontSize: '13px', color: '#334155', margin: 0, lineHeight: 1.45, backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                          {item.description}
+                        </p>
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#475569', borderTop: '1px solid #f1f5f9', paddingTop: '10px', flexWrap: 'wrap', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <MapPin style={{ width: '14px', height: '14px', color: '#059669', flexShrink: 0 }} />
+                            <span>{item.location}</span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: '#059669' }}>
+                            <Phone style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                            <span>{item.contact}</span>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', paddingTop: '4px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setSelectedMarketListing(item);
+                            }}
+                            style={{ flex: 1, backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '110px' }}
+                          >
+                            <Eye style={{ width: '15px', height: '15px' }} /> View Item
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              handleViewListingOnMap(item);
+                            }}
+                            style={{ flex: 1, backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '10px', padding: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '125px' }}
+                          >
+                            <MapPin style={{ width: '15px', height: '15px' }} /> View on Map
+                          </button>
+                          {isOwner && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  handleOpenEditMarketListing(item);
+                                }}
+                                style={{ backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '8px 10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <Edit3 style={{ width: '14px', height: '14px' }} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setMarketListingToDelete(item);
+                                }}
+                                style={{ backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', padding: '8px 10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <Trash2 style={{ width: '14px', height: '14px' }} /> Delete
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -2233,11 +4194,22 @@ export default function App() {
                   <h2 style={{ fontSize: '22px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>
                     {authMode === 'signin' ? 'Account Sign-In' : 'Create an Account'}
                   </h2>
-                  <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 18px 0', lineHeight: 1.5 }}>
+                  <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 14px 0', lineHeight: 1.5 }}>
                     {authMode === 'signin'
                       ? 'Sign in to access your verified profile and work trade services.'
                       : 'Register a new account. Verified members will be directed to Sign In.'}
                   </p>
+
+                  {extractReferrerId(manualReferralInput || invitedByUid) && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#ede9fe', color: '#5b21b6', borderRadius: '12px', padding: '8px 12px', marginBottom: '14px', fontSize: '12px', fontWeight: 700, textAlign: 'left' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Link2 style={{ width: '14px', height: '14px', flexShrink: 0 }} /> Joining through Referral Link
+                      </span>
+                      <span style={{ fontSize: '10px', backgroundColor: '#ffffff', padding: '2px 7px', borderRadius: '9999px', color: '#6d28d9' }}>
+                        {extractReferrerId(manualReferralInput || invitedByUid).slice(0, 10)}...
+                      </span>
+                    </div>
+                  )}
 
                   {/* Mode Selector: Sign In vs Register */}
                   <div style={{ display: 'flex', backgroundColor: '#f1f5f9', borderRadius: '12px', padding: '4px', marginBottom: '18px' }}>
@@ -2306,6 +4278,29 @@ export default function App() {
                   </div>
 
                   <form onSubmit={handleEmailAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px', textAlign: 'left' }}>
+                    {authMode === 'register' && (
+                      <div>
+                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Referral Invite Link or Code (Optional)</label>
+                        <input
+                          type="text"
+                          value={manualReferralInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setManualReferralInput(val);
+                            const parsed = extractReferrerId(val);
+                            if (parsed) {
+                              setInvitedByUid(parsed);
+                              localStorage.setItem('osm_pending_referrer_uid', parsed);
+                            } else if (!val.trim()) {
+                              setInvitedByUid('');
+                              localStorage.removeItem('osm_pending_referrer_uid');
+                            }
+                          }}
+                          placeholder="Paste referral link (?ref=...) or code"
+                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '12px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    )}
                     <div>
                       <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Email Address</label>
                       <input
@@ -2353,32 +4348,55 @@ export default function App() {
                   </div>
                   <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>Identity Verification</h3>
                   <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 20px 0' }}>
-                    Please capture a live face selfie to use as your profile picture logo.
+                    Please capture a live face selfie to attach to your verified profile.
                   </p>
 
                   <div style={{ position: 'relative', width: '100%', maxWidth: '280px', height: '210px', margin: '0 auto 16px auto', borderRadius: '16px', overflow: 'hidden', backgroundColor: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 20px rgba(0,0,0,0.2)' }}>
                     {tempSelfie ? (
                       <img src={tempSelfie} alt="Selfie preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : cameraError ? (
+                      <div style={{ padding: '16px', color: '#cbd5e1', fontSize: '12px', textAlign: 'center' }}>
+                        <Camera style={{ width: '28px', height: '28px', margin: '0 auto 8px auto', color: '#94a3b8' }} />
+                        <div>Camera unavailable. Use the upload button below to attach your face selfie.</div>
+                      </div>
                     ) : (
                       <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
                     )}
                     <canvas ref={canvasRef} style={{ display: 'none' }} />
                   </div>
 
-                  <div style={{ display: 'flex', gap: '10px' }}>
+                  <div style={{ display: 'flex', gap: '10px', flexDirection: 'column' }}>
                     {!tempSelfie ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          captureSelfie();
-                        }}
-                        style={{ flex: 1, padding: '12px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)' }}
-                      >
-                        Capture Selfie
-                      </button>
-                    ) : (
                       <>
+                        {!cameraError && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              captureSelfie();
+                            }}
+                            style={{ width: '100%', padding: '12px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)' }}
+                          >
+                            Capture Selfie
+                          </button>
+                        )}
+                        <input
+                          type="file"
+                          id="selfie-fallback-upload"
+                          accept="image/*"
+                          capture="user"
+                          onChange={handleSelfieFallbackFile}
+                          style={{ display: 'none' }}
+                        />
+                        <label
+                          htmlFor="selfie-fallback-upload"
+                          style={{ width: '100%', padding: '10px', backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', boxSizing: 'border-box', textAlign: 'center' }}
+                        >
+                          {cameraError ? 'Take / Upload Face Selfie' : 'Or Upload Selfie Photo'}
+                        </label>
+                      </>
+                    ) : (
+                      <div style={{ display: 'flex', gap: '10px' }}>
                         <button
                           type="button"
                           onClick={() => {
@@ -2398,9 +4416,9 @@ export default function App() {
                           }}
                           style={{ flex: 1, padding: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)' }}
                         >
-                          Confirm & Next
+                          Confirm &amp; Next
                         </button>
-                      </>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -2412,27 +4430,56 @@ export default function App() {
                   <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px auto' }}>
                     <Upload style={{ width: '28px', height: '28px' }} />
                   </div>
-                  <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>Upload ID Document</h3>
-                  <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 20px 0' }}>
-                    Please upload a government-issued ID (Passport, Driver's License, or National ID).
+                  <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>Attach ID Documents</h3>
+                  <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 16px 0' }}>
+                    Upload clear images or PDF of your government-issued ID (up to 3 files, e.g. Front &amp; Back).
                   </p>
 
-                  <div style={{ border: '2px dashed #cbd5e1', borderRadius: '16px', padding: '24px', backgroundColor: '#f8fafc', marginBottom: '20px', textAlign: 'center' }}>
+                  <div style={{ border: '2px dashed #cbd5e1', borderRadius: '16px', padding: '20px', backgroundColor: '#f8fafc', marginBottom: '14px', textAlign: 'center' }}>
                     <input
                       type="file"
                       id="id-upload"
+                      multiple
                       onChange={handleIdUpload}
                       accept="image/*,.pdf"
                       style={{ display: 'none' }}
                     />
                     <label htmlFor="id-upload" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                      <Upload style={{ width: '28px', height: '28px', color: '#2563eb' }} />
+                      <Upload style={{ width: '26px', height: '26px', color: '#2563eb' }} />
                       <span style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b' }}>
-                        {idFileName ? idFileName : 'Click to select ID document file'}
+                        {uploadedIdDocs.length > 0 ? 'Add another ID document (up to 3)' : 'Click to select ID document(s)'}
                       </span>
                       <span style={{ fontSize: '11px', color: '#64748b' }}>Supports PNG, JPG, PDF</span>
                     </label>
                   </div>
+
+                  {uploadedIdDocs.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px', textAlign: 'left' }}>
+                      {uploadedIdDocs.map((docItem, idx) => (
+                        <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '8px 10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                            {docItem.fileType.startsWith('image/') ? (
+                              <img src={docItem.dataUrl} alt={docItem.name} style={{ width: '36px', height: '36px', borderRadius: '6px', objectFit: 'cover', border: '1px solid #cbd5e1', flexShrink: 0 }} />
+                            ) : (
+                              <FileText style={{ width: '24px', height: '24px', color: '#2563eb', flexShrink: 0 }} />
+                            )}
+                            <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{docItem.name}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              handleRemoveIdDoc(idx);
+                            }}
+                            style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '4px', flexShrink: 0 }}
+                            title="Remove document"
+                          >
+                            <X style={{ width: '16px', height: '16px' }} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -2440,8 +4487,8 @@ export default function App() {
                       playClickSound();
                       handleFinalVerificationSubmit();
                     }}
-                    disabled={!idFileName}
-                    style={{ width: '100%', padding: '12px', backgroundColor: idFileName ? '#2563eb' : '#94a3b8', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: idFileName ? 'pointer' : 'not-allowed', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)' }}
+                    disabled={uploadedIdDocs.length === 0}
+                    style={{ width: '100%', padding: '12px', backgroundColor: uploadedIdDocs.length > 0 ? '#2563eb' : '#94a3b8', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: uploadedIdDocs.length > 0 ? 'pointer' : 'not-allowed', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)' }}
                   >
                     Submit Verification
                   </button>
@@ -2452,7 +4499,7 @@ export default function App() {
               {authStep === 'verified_profile' && (
                 <>
                   {/* Profile Picture Logo at Top Center */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '24px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '20px' }}>
                     {userProfile.selfieUrl ? (
                       <img src={userProfile.selfieUrl} alt="Face Selfie Logo" style={{ width: '84px', height: '84px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb', boxShadow: '0 8px 25px rgba(37, 99, 235, 0.4)', marginBottom: '12px' }} />
                     ) : (
@@ -2466,7 +4513,42 @@ export default function App() {
                     <p style={{ fontSize: '13px', color: '#64748b', margin: '4px 0 0 0' }}>{userProfile.email}</p>
                     {userProfile.isLocked && (
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(5, 150, 105, 0.1)', color: '#059669', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '9999px', marginTop: '8px' }}>
-                        <ShieldCheck style={{ width: '12px', height: '12px' }} /> Profile Verified & Locked
+                        <ShieldCheck style={{ width: '12px', height: '12px' }} /> Profile Verified &amp; Locked
+                      </div>
+                    )}
+                    {myReferralRecord && (
+                      <div style={{
+                        marginTop: '10px',
+                        width: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        textAlign: 'center',
+                        backgroundColor: myReferralRecord.status === 'approved'
+                          ? '#d1fae5'
+                          : myReferralRecord.status === 'rejected'
+                            ? '#fee2e2'
+                            : myReferralRecord.status === 'frozen'
+                              ? '#e0f2fe'
+                              : '#fef3c7',
+                        color: myReferralRecord.status === 'approved'
+                          ? '#047857'
+                          : myReferralRecord.status === 'rejected'
+                            ? '#dc2626'
+                            : myReferralRecord.status === 'frozen'
+                              ? '#0369a1'
+                              : '#b45309'
+                      }}>
+                        Referral Status: <span style={{ textTransform: 'uppercase' }}>{myReferralRecord.status}</span>
+                        {myReferralRecord.status === 'rejected' && myReferralRecord.rejectionReason && (
+                          <div style={{ marginTop: '4px', fontSize: '11px', fontWeight: 500 }}>Reason: {myReferralRecord.rejectionReason}</div>
+                        )}
+                        {myReferralRecord.status === 'frozen' && (
+                          <div style={{ marginTop: '4px', fontSize: '11px', fontWeight: 500 }}>
+                            {myReferralRecord.frozenReason ? `Account Frozen: ${myReferralRecord.frozenReason}` : 'Your referral account has been frozen by your referrer.'}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2489,6 +4571,10 @@ export default function App() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                           <span style={{ color: '#64748b' }}>Email Address:</span>
                           <span style={{ fontWeight: 600, color: '#0f172a' }}>{userProfile.email}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                          <span style={{ color: '#64748b' }}>Country &amp; Currency:</span>
+                          <span style={{ fontWeight: 700, color: '#059669' }}>{activeCurrency.countryName} ({activeCurrency.code} • {activeCurrency.symbol})</span>
                         </div>
                       </div>
 
@@ -2574,7 +4660,16 @@ export default function App() {
                                 key={idx}
                                 onClick={() => {
                                   playClickSound();
-                                  setProfileForm(prev => ({ ...prev, location: s.display_name }));
+                                  const sCode = s?.address?.country_code ? String(s.address.country_code).toUpperCase() : undefined;
+                                  const sCountry = s?.address?.country || undefined;
+                                  if (sCode && localStorage.getItem('osm_currency_manual') !== 'true') {
+                                    applyDetectedCountry(sCode, sCountry, false);
+                                  }
+                                  setProfileForm(prev => ({
+                                    ...prev,
+                                    location: s.display_name,
+                                    ...(sCode ? { countryCode: sCode, countryName: sCountry || '' } : {})
+                                  }));
                                   setProfileLocationSuggestions([]);
                                 }}
                                 style={{ padding: '8px 12px', fontSize: '12px', color: '#1e293b', cursor: 'pointer', borderBottom: idx < profileLocationSuggestions.length - 1 ? '1px solid #f1f5f9' : 'none' }}
@@ -2657,7 +4752,7 @@ export default function App() {
                                 )}
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: isOnline ? '#15803d' : '#64748b', marginTop: '4px' }}>
                                   <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: isOnline ? '#16a34a' : '#94a3b8' }} />
-                                  {isOnline ? 'Online (Visible on Map & Seekers)' : 'Offline (Hidden from Map)'}
+                                  {isOnline ? 'Online (Visible on Map & Seekers)' : 'Offline (Hidden from Map & Seekers)'}
                                 </span>
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
@@ -3139,6 +5234,56 @@ export default function App() {
               </div>
             </div>
 
+            {/* Country & Currency Setting */}
+            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Coins style={{ width: '20px', height: '20px' }} />
+                  </div>
+                  <div>
+                    <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Country &amp; Currency</h4>
+                    <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
+                      Active: <strong>{activeCurrency.code} ({activeCurrency.symbol})</strong> — {activeCurrency.name}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDetectingCountry}
+                  onClick={() => {
+                    playClickSound();
+                    handleAutoDetectCountryCurrency();
+                  }}
+                  style={{ backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                >
+                  {isDetectingCountry ? <Loader2 style={{ width: '12px', height: '12px', animation: 'spin 1s linear infinite' }} /> : <Compass style={{ width: '12px', height: '12px' }} />}
+                  Auto-Detect
+                </button>
+              </div>
+              <select
+                value={activeCurrency.countryCode}
+                onChange={(e) => {
+                  playClickSound();
+                  const chosen = COUNTRY_CURRENCY_MAP[e.target.value];
+                  if (chosen) {
+                    applyDetectedCountry(chosen.countryCode, chosen.countryName, true);
+                  }
+                }}
+                aria-label="Select country currency"
+                style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 600, backgroundColor: '#ffffff', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+              >
+                {Object.values(COUNTRY_CURRENCY_MAP)
+                  .slice()
+                  .sort((a, b) => a.countryName.localeCompare(b.countryName))
+                  .map((c) => (
+                    <option key={c.countryCode} value={c.countryCode}>
+                      {c.countryName} — {c.code} ({c.symbol})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
             {/* Account & Verification Status */}
             <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
               <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: '0 0 10px 0' }}>Account & Verification</h4>
@@ -3576,7 +5721,841 @@ export default function App() {
         </div>
       )}
 
-      {/* FIXED SMALL WHITE BOTTOM NAVIGATION BAR WITH BLACK ICONS */}
+      {/* MARKET ITEM FULL BOARD MODAL */}
+      {selectedMarketListing && (() => {
+        const boardItem = marketListings.find(m => m.id === selectedMarketListing.id) || selectedMarketListing;
+        const isOwner = Boolean(boardItem.userId && boardItem.userId === (currentUid || auth.currentUser?.uid));
+        const boardImages = boardItem.images || [];
+        return (
+          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(6px)', zIndex: 2550, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '470px', padding: '28px 24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)', position: 'relative', textAlign: 'center', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSelectedMarketListing(null);
+                }}
+                style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#64748b' }}
+              >
+                <X style={{ width: '20px', height: '20px' }} />
+              </button>
+
+              {boardItem.providerLogo ? (
+                <img src={boardItem.providerLogo} alt="Poster" style={{ width: '72px', height: '72px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #059669', margin: '0 auto 12px auto' }} />
+              ) : (
+                <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px auto' }}>
+                  <ShoppingBag style={{ width: '32px', height: '32px' }} />
+                </div>
+              )}
+
+              <h3 style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>{boardItem.title}</h3>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
+                <span style={{ backgroundColor: '#d1fae5', color: '#047857', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '9999px', textTransform: 'uppercase' }}>
+                  Item for Sale
+                </span>
+                <span style={{ backgroundColor: '#f1f5f9', color: '#334155', fontSize: '12px', fontWeight: 600, padding: '3px 10px', borderRadius: '9999px' }}>
+                  {boardItem.category}
+                </span>
+                {boardItem.priceOrReward && (
+                  <span style={{ backgroundColor: '#fef3c7', color: '#b45309', fontSize: '12px', fontWeight: 800, padding: '3px 10px', borderRadius: '9999px' }}>
+                    {formatPriceWithCurrencySymbol(boardItem.priceOrReward, activeCurrency, boardItem.currencyCode)}
+                  </span>
+                )}
+              </div>
+
+              {boardImages.length > 0 && (
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: boardImages.length === 1 ? '1fr' : 'repeat(2, 1fr)',
+                  gap: '8px',
+                  marginBottom: '14px'
+                }}>
+                  {boardImages.slice(0, 4).map((imgSrc, idx) => (
+                    <img
+                      key={idx}
+                      src={imgSrc}
+                      alt={`${boardItem.title} image ${idx + 1}`}
+                      style={{
+                        width: '100%',
+                        height: boardImages.length === 1 ? '200px' : '120px',
+                        objectFit: 'cover',
+                        borderRadius: '12px',
+                        border: '1px solid #e2e8f0'
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '12px 14px', border: '1px solid #e2e8f0', textAlign: 'left', marginBottom: '12px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', marginBottom: '4px', textTransform: 'uppercase' }}>Details</div>
+                <p style={{ fontSize: '13px', color: '#1e293b', margin: 0, lineHeight: 1.5 }}>{boardItem.description}</p>
+              </div>
+
+              <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '14px', border: '1px solid #e2e8f0', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px', fontSize: '13px' }}>
+                {boardItem.providerName && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                    <span style={{ color: '#64748b' }}>Seller:</span>
+                    <span style={{ fontWeight: 600, color: '#0f172a' }}>{boardItem.providerName}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                  <span style={{ color: '#64748b' }}>Location:</span>
+                  <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{boardItem.location}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                  <span style={{ color: '#64748b' }}>Contact:</span>
+                  <span style={{ fontWeight: 700, color: '#059669' }}>{boardItem.contact}</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  handleViewListingOnMap(boardItem);
+                }}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)' }}
+              >
+                <MapPin style={{ width: '16px', height: '16px' }} /> View Listing on Map
+              </button>
+
+              {isOwner && (
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleOpenEditMarketListing(boardItem);
+                    }}
+                    style={{ flex: 1, padding: '10px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                  >
+                    <Edit3 style={{ width: '14px', height: '14px' }} /> Edit Listing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setMarketListingToDelete(boardItem);
+                    }}
+                    style={{ flex: 1, padding: '10px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                  >
+                    <Trash2 style={{ width: '14px', height: '14px' }} /> Delete
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSelectedMarketListing(null);
+                }}
+                style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MARKET ITEM LISTING CONGRATULATIONS POP-UP ANIMATION MODAL */}
+      {marketCongratModalOpen && marketCongratData && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(8px)', zIndex: 3180, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '400px', padding: '30px 24px', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)', animation: 'bounceIn 0.55s cubic-bezier(0.175, 0.885, 0.32, 1.275)', boxSizing: 'border-box' }}>
+            <div style={{ width: '74px', height: '74px', borderRadius: '50%', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto', boxShadow: '0 8px 24px rgba(5, 150, 105, 0.3)', animation: 'starPop 0.55s ease-out both' }}>
+              <ShoppingBag style={{ width: '36px', height: '36px' }} />
+            </div>
+
+            {marketCongratData.images && marketCongratData.images.length > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', marginBottom: '14px' }}>
+                {marketCongratData.images.slice(0, 4).map((imgSrc, idx) => (
+                  <img
+                    key={idx}
+                    src={imgSrc}
+                    alt={`Uploaded item ${idx + 1}`}
+                    style={{ width: '54px', height: '54px', borderRadius: '10px', objectFit: 'cover', border: '2px solid #10b981', animation: `starPop 0.4s ease-out ${idx * 0.08}s both` }}
+                  />
+                ))}
+              </div>
+            )}
+
+            <h3 style={{ fontSize: '21px', fontWeight: 800, color: '#0f172a', margin: '0 0 8px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+              Congratulations! <Sparkles style={{ width: '22px', height: '22px', color: '#f59e0b' }} />
+            </h3>
+            <p style={{ fontSize: '14px', color: '#475569', margin: '0 0 18px 0', lineHeight: 1.5 }}>
+              Your item <strong>{marketCongratData.title}</strong> is now live for sale in Market and pinned on the map at <strong>{marketCongratData.location}</strong>!
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  handleViewListingOnMap(marketCongratData);
+                }}
+                style={{ width: '100%', padding: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 14px rgba(5, 150, 105, 0.35)' }}
+              >
+                <MapPin style={{ width: '17px', height: '17px' }} /> View Listing on Map
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setMarketCongratModalOpen(false);
+                  setMarketCongratData(null);
+                }}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Stay in Market
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE / EDIT MARKET ITEM FOR SALE MODAL */}
+      {marketModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(6px)', zIndex: 2650, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '480px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', position: 'relative', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px' }}>
+              <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShoppingBag style={{ width: '20px', height: '20px', color: '#059669' }} /> {editingMarketListing ? 'Edit Item Listing' : 'Post Item for Sale'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setMarketModalOpen(false);
+                  setEditingMarketListing(null);
+                }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#64748b' }}
+              >
+                <X style={{ width: '20px', height: '20px' }} />
+              </button>
+            </div>
+
+            <form onSubmit={handleMarketListingSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Item Title</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={128}
+                  value={marketTitle}
+                  onChange={(e) => setMarketTitle(e.target.value)}
+                  placeholder="e.g. Heavy Duty Cordless Drill Set"
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Category</label>
+                <select
+                  value={marketCategory}
+                  onChange={(e) => setMarketCategory(e.target.value)}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                >
+                  {MARKET_ITEM_CATEGORIES.map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
+                    Selling Price ({activeCurrency.code} • {activeCurrency.symbol})
+                  </label>
+                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#059669' }}>
+                    {activeCurrency.countryName}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', borderRadius: '12px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', overflow: 'hidden' }}>
+                  <span style={{ padding: '10px 12px', backgroundColor: '#ecfdf5', color: '#047857', fontWeight: 800, fontSize: '14px', borderRight: '1px solid #cbd5e1', flexShrink: 0 }}>
+                    {activeCurrency.symbol}
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={marketPriceOrReward}
+                    onChange={(e) => setMarketPriceOrReward(e.target.value)}
+                    placeholder={`e.g. ${activeCurrency.symbol}${activeCurrency.symbol.length > 1 && !activeCurrency.symbol.endsWith('$') ? ' ' : ''}${activeCurrency.exampleAmount} or Negotiable`}
+                    style={{ width: '100%', padding: '10px 14px', border: 'none', fontSize: '14px', backgroundColor: 'transparent', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              {/* Upload Up to 4 Images from Device */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Item Photos (Up to 4 images)</label>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: marketImages.length >= 4 ? '#059669' : '#64748b' }}>
+                    {marketImages.length} / 4
+                  </span>
+                </div>
+                <div style={{ border: '2px dashed #cbd5e1', borderRadius: '12px', padding: '12px', backgroundColor: '#f8fafc', textAlign: 'center' }}>
+                  <input
+                    type="file"
+                    id="market-images-upload"
+                    multiple
+                    accept="image/*"
+                    onChange={handleMarketImagesUpload}
+                    disabled={marketImages.length >= 4}
+                    style={{ display: 'none' }}
+                  />
+                  <label
+                    htmlFor="market-images-upload"
+                    style={{
+                      cursor: marketImages.length >= 4 ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      color: marketImages.length >= 4 ? '#94a3b8' : '#059669'
+                    }}
+                  >
+                    <ImageIcon style={{ width: '18px', height: '18px' }} />
+                    {marketImages.length >= 4 ? 'Maximum 4 images uploaded' : 'Choose photos from device'}
+                  </label>
+                </div>
+
+                {marketImages.length > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginTop: '10px' }}>
+                    {marketImages.map((imgSrc, idx) => (
+                      <div key={idx} style={{ position: 'relative', height: '72px', borderRadius: '10px', overflow: 'hidden', border: '1px solid #cbd5e1' }}>
+                        <img src={imgSrc} alt={`Preview ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleRemoveMarketImage(idx);
+                          }}
+                          style={{ position: 'absolute', top: '3px', right: '3px', width: '20px', height: '20px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                          title="Remove photo"
+                        >
+                          <X style={{ width: '12px', height: '12px' }} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Description</label>
+                <textarea
+                  required
+                  maxLength={500}
+                  rows={3}
+                  value={marketDescription}
+                  onChange={(e) => setMarketDescription(e.target.value)}
+                  placeholder="Describe item condition, specifications, and pickup details..."
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit' }}
+                />
+              </div>
+
+              {/* Chosen Location with Search Suggestions + GPS Auto-Detect */}
+              <div style={{ position: 'relative' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Chosen Map Location</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleAutoDetectMarketLocation();
+                    }}
+                    disabled={isAutoDetectingMarketLoc}
+                    style={{ background: 'none', border: 'none', color: '#059669', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
+                  >
+                    <Compass style={{ width: '13px', height: '13px' }} />
+                    {isAutoDetectingMarketLoc ? 'Detecting...' : 'Use Current GPS'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  maxLength={256}
+                  value={marketLocation}
+                  onChange={(e) => handleMarketLocationInputChange(e.target.value)}
+                  placeholder="Type city, street, or choose a suggestion..."
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                />
+                {marketLocationSuggestions.length > 0 && (
+                  <div style={{ position: 'absolute', left: 0, right: 0, top: '100%', marginTop: '4px', backgroundColor: '#ffffff', borderRadius: '12px', border: '1px solid #cbd5e1', boxShadow: '0 10px 25px rgba(0,0,0,0.12)', zIndex: 20, maxHeight: '160px', overflowY: 'auto' }}>
+                    {marketLocationSuggestions.map((sugg: any, sIdx: number) => (
+                      <button
+                        key={sIdx}
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setMarketLocation(sugg.display_name);
+                          const pLat = parseFloat(sugg.lat);
+                          const pLng = parseFloat(sugg.lon);
+                          if (isFinite(pLat) && isFinite(pLng)) {
+                            setMarketLat(pLat);
+                            setMarketLng(pLng);
+                          }
+                          setMarketLocationSuggestions([]);
+                        }}
+                        style={{ width: '100%', textAlign: 'left', padding: '9px 12px', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontSize: '12px', color: '#0f172a', cursor: 'pointer' }}
+                      >
+                        {sugg.display_name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Contact Information</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={64}
+                  value={marketContact}
+                  onChange={(e) => setMarketContact(e.target.value)}
+                  placeholder="Phone, WhatsApp, or email"
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSavingMarket}
+                style={{ width: '100%', padding: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '15px', fontWeight: 700, cursor: 'pointer', marginTop: '6px', boxShadow: '0 4px 14px rgba(5, 150, 105, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+              >
+                {isSavingMarket ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : (editingMarketListing ? 'Save Changes' : 'Post Item for Sale')}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* FULL-SCREEN REFERRAL SELFIE & ID DOCUMENTS REVIEW MODAL */}
+      {selectedReferralReview && (() => {
+        const liveReferral = joinedReferrals.find(r => r.id === selectedReferralReview.id) || selectedReferralReview;
+        const statusLabel = liveReferral.status === 'approved'
+          ? 'Approved'
+          : liveReferral.status === 'rejected'
+            ? 'Rejected'
+            : liveReferral.status === 'frozen'
+              ? 'Frozen'
+              : 'Pending Review';
+        const statusColor = liveReferral.status === 'approved'
+          ? '#10b981'
+          : liveReferral.status === 'rejected'
+            ? '#ef4444'
+            : liveReferral.status === 'frozen'
+              ? '#0284c7'
+              : '#f59e0b';
+        return (
+          <div style={{ position: 'fixed', inset: 0, backgroundColor: '#020617', zIndex: 3000, display: 'flex', flexDirection: 'column', color: '#ffffff' }}>
+            {/* Top Full-Screen Inspection Header */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 18px', backgroundColor: '#0f172a', borderBottom: '1px solid #1e293b', flexShrink: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                <img src={liveReferral.selfieUrl} alt="Selfie" style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: `2px solid ${statusColor}`, flexShrink: 0 }} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#ffffff', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {liveReferral.referredName || liveReferral.referredEmail}
+                    </h3>
+                    <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', backgroundColor: statusColor, color: '#ffffff', textTransform: 'uppercase' }}>
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {liveReferral.referredEmail} {liveReferral.referredContact ? `• ${liveReferral.referredContact}` : ''} {liveReferral.referredLocation ? `• ${liveReferral.referredLocation}` : ''}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  if (focusedAttachment) {
+                    setFocusedAttachment(null);
+                    setAttachmentZoom(1);
+                  } else {
+                    setSelectedReferralReview(null);
+                    setRejectReasonMode(false);
+                    setFreezeReasonMode(false);
+                  }
+                }}
+                style={{ backgroundColor: '#1e293b', color: '#ffffff', border: '1px solid #334155', borderRadius: '10px', padding: '8px 12px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}
+              >
+                <X style={{ width: '16px', height: '16px' }} /> {focusedAttachment ? 'Back to All' : 'Close'}
+              </button>
+            </div>
+
+            {/* Main Full-Screen Gallery / Single Zoomed View */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {focusedAttachment ? (
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', minHeight: '100%' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', backgroundColor: '#0f172a', padding: '8px 14px', borderRadius: '9999px', border: '1px solid #334155' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: '#e2e8f0' }}>{focusedAttachment.label}</span>
+                    {focusedAttachment.fileType.startsWith('image/') && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setAttachmentZoom(z => Math.max(1, +(z - 0.5).toFixed(1)));
+                          }}
+                          style={{ background: '#1e293b', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                        >
+                          <ZoomOut style={{ width: '14px', height: '14px' }} />
+                        </button>
+                        <span style={{ fontSize: '11px', color: '#94a3b8' }}>{Math.round(attachmentZoom * 100)}%</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setAttachmentZoom(z => Math.min(3, +(z + 0.5).toFixed(1)));
+                          }}
+                          style={{ background: '#1e293b', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                        >
+                          <ZoomIn style={{ width: '14px', height: '14px' }} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <div style={{ width: '100%', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'auto', backgroundColor: '#0f172a', borderRadius: '16px', padding: '12px', boxSizing: 'border-box' }}>
+                    {focusedAttachment.fileType.startsWith('image/') ? (
+                      <img
+                        src={focusedAttachment.dataUrl}
+                        alt={focusedAttachment.label}
+                        style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', transform: `scale(${attachmentZoom})`, transition: 'transform 0.2s', borderRadius: '12px' }}
+                      />
+                    ) : (
+                      <iframe
+                        src={focusedAttachment.dataUrl}
+                        title={focusedAttachment.label}
+                        style={{ width: '100%', height: '72vh', border: 'none', borderRadius: '12px', backgroundColor: '#ffffff' }}
+                      />
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ maxWidth: '960px', width: '100%', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '16px' }}>
+                  {/* Attached Face Selfie Card */}
+                  <div style={{ backgroundColor: '#0f172a', borderRadius: '18px', border: '1px solid #334155', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Camera style={{ width: '16px', height: '16px', color: '#a78bfa' }} /> Attached Face Selfie
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setAttachmentZoom(1);
+                          setFocusedAttachment({
+                            label: 'Face Selfie',
+                            fileType: 'image/jpeg',
+                            dataUrl: liveReferral.selfieUrl
+                          });
+                        }}
+                        style={{ backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #475569', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                      >
+                        <Maximize2 style={{ width: '12px', height: '12px' }} /> Zoom
+                      </button>
+                    </div>
+                    <img
+                      src={liveReferral.selfieUrl}
+                      alt="Referral Face Selfie"
+                      onClick={() => {
+                        playClickSound();
+                        setAttachmentZoom(1);
+                        setFocusedAttachment({
+                          label: 'Face Selfie',
+                          fileType: 'image/jpeg',
+                          dataUrl: liveReferral.selfieUrl
+                        });
+                      }}
+                      style={{ width: '100%', height: '320px', objectFit: 'contain', backgroundColor: '#020617', borderRadius: '12px', cursor: 'pointer' }}
+                    />
+                  </div>
+
+                  {/* Attached ID Document Cards */}
+                  {liveReferral.idDocuments.map((docItem, idx) => (
+                    <div key={idx} style={{ backgroundColor: '#0f172a', borderRadius: '18px', border: '1px solid #334155', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 700, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <FileText style={{ width: '16px', height: '16px', color: '#60a5fa', flexShrink: 0 }} /> ID Document {idx + 1}: {docItem.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setAttachmentZoom(1);
+                            setFocusedAttachment({
+                              label: `ID Document ${idx + 1}: ${docItem.name}`,
+                              fileType: docItem.fileType || 'image/jpeg',
+                              dataUrl: docItem.dataUrl
+                            });
+                          }}
+                          style={{ backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #475569', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                        >
+                          <Maximize2 style={{ width: '12px', height: '12px' }} /> Expand
+                        </button>
+                      </div>
+                      {docItem.fileType.startsWith('image/') ? (
+                        <img
+                          src={docItem.dataUrl}
+                          alt={docItem.name}
+                          onClick={() => {
+                            playClickSound();
+                            setAttachmentZoom(1);
+                            setFocusedAttachment({
+                              label: `ID Document ${idx + 1}: ${docItem.name}`,
+                              fileType: docItem.fileType,
+                              dataUrl: docItem.dataUrl
+                            });
+                          }}
+                          style={{ width: '100%', height: '320px', objectFit: 'contain', backgroundColor: '#020617', borderRadius: '12px', cursor: 'pointer' }}
+                        />
+                      ) : (
+                        <iframe
+                          src={docItem.dataUrl}
+                          title={docItem.name}
+                          style={{ width: '100%', height: '320px', border: 'none', borderRadius: '12px', backgroundColor: '#ffffff' }}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {liveReferral.status === 'rejected' && liveReferral.rejectionReason && !rejectReasonMode && !freezeReasonMode && (
+                <div style={{ maxWidth: '960px', width: '100%', margin: '0 auto', backgroundColor: 'rgba(127, 29, 29, 0.5)', border: '1px solid #ef4444', borderRadius: '14px', padding: '12px 16px', fontSize: '13px', color: '#fecaca' }}>
+                  <strong>Previous Rejection Reason:</strong> {liveReferral.rejectionReason}
+                </div>
+              )}
+              {liveReferral.status === 'frozen' && !rejectReasonMode && !freezeReasonMode && (
+                <div style={{ maxWidth: '960px', width: '100%', margin: '0 auto', backgroundColor: 'rgba(12, 74, 110, 0.55)', border: '1px solid #38bdf8', borderRadius: '14px', padding: '12px 16px', fontSize: '13px', color: '#bae6fd' }}>
+                  <strong>Account Frozen:</strong> {liveReferral.frozenReason || 'Account frozen by referrer.'}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Sticky Decision Bar */}
+            <div style={{ backgroundColor: '#0f172a', borderTop: '1px solid #1e293b', padding: '14px 18px', flexShrink: 0 }}>
+              <div style={{ maxWidth: '760px', margin: '0 auto' }}>
+                {rejectReasonMode ? (
+                  <form onSubmit={handleRejectReferralSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#fca5a5' }}>
+                      Give a reason for rejecting {liveReferral.referredName || liveReferral.referredEmail}:
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {REFERRAL_REJECT_SUGGESTIONS.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setReferralRejectReason(s);
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            border: referralRejectReason === s ? '1px solid #ef4444' : '1px solid #334155',
+                            backgroundColor: referralRejectReason === s ? '#7f1d1d' : '#1e293b',
+                            color: '#f1f5f9',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      required
+                      maxLength={500}
+                      rows={2}
+                      value={referralRejectReason}
+                      onChange={(e) => setReferralRejectReason(e.target.value)}
+                      placeholder="Explain why this referral is being rejected..."
+                      style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #475569', backgroundColor: '#020617', color: '#ffffff', fontSize: '13px', outline: 'none', boxSizing: 'border-box', fontFamily: 'inherit' }}
+                    />
+                    <div style={{ display: 'flex', gap: '10px' }}>
+                      <button
+                        type="button"
+                        disabled={isSubmittingReferralDecision}
+                        onClick={() => {
+                          playClickSound();
+                          setRejectReasonMode(false);
+                        }}
+                        style={{ flex: 1, padding: '11px', backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSubmittingReferralDecision || !referralRejectReason.trim()}
+                        style={{ flex: 2, padding: '11px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: isSubmittingReferralDecision ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                      >
+                        {isSubmittingReferralDecision ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} /> : <><XCircle style={{ width: '16px', height: '16px' }} /> Confirm Rejection</>}
+                      </button>
+                    </div>
+                  </form>
+                ) : freezeReasonMode ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleToggleFreezeReferral(liveReferral, referralFreezeReason);
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+                  >
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#7dd3fc' }}>
+                      Freeze referral account for {liveReferral.referredName || liveReferral.referredEmail}:
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {REFERRAL_FREEZE_SUGGESTIONS.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setReferralFreezeReason(s);
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            border: referralFreezeReason === s ? '1px solid #38bdf8' : '1px solid #334155',
+                            backgroundColor: referralFreezeReason === s ? '#0c4a6e' : '#1e293b',
+                            color: '#f1f5f9',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      maxLength={500}
+                      rows={2}
+                      value={referralFreezeReason}
+                      onChange={(e) => setReferralFreezeReason(e.target.value)}
+                      placeholder="Optional note explaining why this account is frozen..."
+                      style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #475569', backgroundColor: '#020617', color: '#ffffff', fontSize: '13px', outline: 'none', boxSizing: 'border-box', fontFamily: 'inherit' }}
+                    />
+                    <div style={{ display: 'flex', gap: '10px' }}>
+                      <button
+                        type="button"
+                        disabled={isSubmittingReferralDecision}
+                        onClick={() => {
+                          playClickSound();
+                          setFreezeReasonMode(false);
+                        }}
+                        style={{ flex: 1, padding: '11px', backgroundColor: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSubmittingReferralDecision}
+                        style={{ flex: 2, padding: '11px', backgroundColor: '#0284c7', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: isSubmittingReferralDecision ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                      >
+                        {isSubmittingReferralDecision ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} /> : <><Snowflake style={{ width: '16px', height: '16px' }} /> Confirm Freeze Account</>}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      disabled={isSubmittingReferralDecision}
+                      onClick={() => {
+                        playClickSound();
+                        setRejectReasonMode(true);
+                        setFreezeReasonMode(false);
+                      }}
+                      style={{ flex: 1, padding: '12px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '110px' }}
+                    >
+                      <XCircle style={{ width: '16px', height: '16px' }} /> Reject
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmittingReferralDecision}
+                      onClick={() => {
+                        playClickSound();
+                        if (liveReferral.status === 'frozen') {
+                          handleToggleFreezeReferral(liveReferral);
+                        } else {
+                          setFreezeReasonMode(true);
+                          setRejectReasonMode(false);
+                        }
+                      }}
+                      style={{ flex: 1, padding: '12px', backgroundColor: '#0284c7', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: isSubmittingReferralDecision ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '120px' }}
+                    >
+                      <Snowflake style={{ width: '16px', height: '16px' }} /> {liveReferral.status === 'frozen' ? 'Unfreeze' : 'Freeze Account'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmittingReferralDecision}
+                      onClick={() => {
+                        playClickSound();
+                        handleApproveReferral(liveReferral);
+                      }}
+                      style={{ flex: 1.2, padding: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: isSubmittingReferralDecision ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '140px' }}
+                    >
+                      {isSubmittingReferralDecision ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} /> : <><CheckCircle2 style={{ width: '16px', height: '16px' }} /> Approve Referral</>}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* DELETE REFERRAL / MARKET LISTING CONFIRMATION MODAL */}
+      {marketListingToDelete && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)', zIndex: 2850, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '380px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)', textAlign: 'center', boxSizing: 'border-box' }}>
+            <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#fee2e2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto' }}>
+              <Trash2 style={{ width: '28px', height: '28px' }} />
+            </div>
+            <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>Delete Listing?</h3>
+            <p style={{ fontSize: '13px', color: '#475569', margin: '0 0 20px 0', lineHeight: 1.5 }}>
+              Remove <strong>{marketListingToDelete.title}</strong> from Market?
+            </p>
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button
+                type="button"
+                disabled={isDeletingMarketListing}
+                onClick={() => {
+                  playClickSound();
+                  setMarketListingToDelete(null);
+                }}
+                style={{ flex: 1, padding: '11px', backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingMarketListing}
+                onClick={() => {
+                  playClickSound();
+                  handleConfirmDeleteMarketListing();
+                }}
+                style={{ flex: 1, padding: '11px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+              >
+                {isDeletingMarketListing ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} /> : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FIXED SMALL WHITE BOTTOM NAVIGATION BAR WITH BLACK ICONS (GiGs strictly in the middle) */}
       <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, height: '56px', backgroundColor: '#ffffff', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-around', zIndex: 1000, boxShadow: '0 -4px 20px rgba(0,0,0,0.08)' }}>
         {/* Seekers Tab */}
         <button
@@ -3585,23 +6564,49 @@ export default function App() {
             playClickSound();
             setActiveTab('seekers');
           }}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'seekers' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 16px' }}
+          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'seekers' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
         >
           <Users style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: 600, color: '#000000', letterSpacing: '0.01em' }}>Seekers</span>
+          <span style={{ fontSize: '10px', fontWeight: activeTab === 'seekers' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Seekers</span>
         </button>
 
-        {/* GiGs Tab (Map Icon) */}
+        {/* Referrals Tab */}
+        <button
+          type="button"
+          onClick={() => {
+            playClickSound();
+            setActiveTab('referrals');
+          }}
+          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'referrals' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
+        >
+          <Share2 style={{ width: '18px', height: '18px', color: '#000000' }} />
+          <span style={{ fontSize: '10px', fontWeight: activeTab === 'referrals' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Referrals</span>
+        </button>
+
+        {/* GiGs Tab (Map Icon - strictly in the middle) */}
         <button
           type="button"
           onClick={() => {
             playClickSound();
             setActiveTab('gigs');
           }}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'gigs' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 16px' }}
+          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'gigs' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
         >
           <Map style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: 600, color: '#000000', letterSpacing: '0.01em' }}>GiGs</span>
+          <span style={{ fontSize: '10px', fontWeight: activeTab === 'gigs' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>GiGs</span>
+        </button>
+
+        {/* Market Tab */}
+        <button
+          type="button"
+          onClick={() => {
+            playClickSound();
+            setActiveTab('market');
+          }}
+          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'market' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
+        >
+          <Store style={{ width: '18px', height: '18px', color: '#000000' }} />
+          <span style={{ fontSize: '10px', fontWeight: activeTab === 'market' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Market</span>
         </button>
 
         {/* Profile Tab */}
@@ -3611,10 +6616,10 @@ export default function App() {
             playClickSound();
             setActiveTab('profile');
           }}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'profile' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 16px' }}
+          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'profile' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
         >
           <UserIcon style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: 600, color: '#000000', letterSpacing: '0.01em' }}>Profile</span>
+          <span style={{ fontSize: '10px', fontWeight: activeTab === 'profile' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Profile</span>
         </button>
       </nav>
     </div>
