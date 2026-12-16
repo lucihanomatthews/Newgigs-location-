@@ -223,7 +223,7 @@ export default function App() {
 
       {/* Collapsible Search Bar Popup with Small Icon Inside */}
       {searchOpen && (
-        <div style={{ position: 'absolute', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: 1000, width: '90%', maxWidth: '480px' }}>
+        <div style={{ position: 'absolute', top: '24px', left: '50%', transform: 'translateX(-50%)', zIndex: 1000, width: '90%', maxWidth: '480px' }}>
           <form onSubmit={handleSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
             <input
               type="text"
@@ -264,8 +264,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom Right Floating Bubbles for Search, Satellite, Location, and Zoom */}
-      <div style={{ position: 'absolute', bottom: '24px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      {/* Floating Bubbles positioned higher on the right side */}
+      <div style={{ position: 'absolute', bottom: '96px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {/* Search Toggle Bubble */}
         <button
           type="button"
