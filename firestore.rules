@@ -132,5 +132,70 @@ service cloud.firestore {
         && isValidId(referralId)
         && (resource.data.referrerId == request.auth.uid || resource.data.referredUserId == request.auth.uid);
     }
+
+    function isValidMarketRequest(data) {
+      return data.keys().hasAll(['listingId', 'listingTitle', 'ownerId', 'buyerId', 'buyerName', 'buyerEmail', 'requestType', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['listingId', 'listingTitle', 'listingPrice', 'listingImage', 'listingLocation', 'ownerId', 'ownerName', 'buyerId', 'buyerName', 'buyerEmail', 'buyerContact', 'buyerLocation', 'buyerSelfieUrl', 'buyerIsVerified', 'requestType', 'preferredTime', 'message', 'status', 'ownerReply', 'buyerNotified', 'createdAt', 'updatedAt'])
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() > 0 && data.listingTitle.size() <= 128
+        && (!('listingPrice' in data) || (data.listingPrice is string && data.listingPrice.size() <= 64))
+        && (!('listingImage' in data) || (data.listingImage is string && data.listingImage.size() <= 220000))
+        && (!('listingLocation' in data) || (data.listingLocation is string && data.listingLocation.size() <= 256))
+        && isValidId(data.ownerId)
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 128))
+        && isValidId(data.buyerId)
+        && data.buyerId != data.ownerId
+        && data.buyerName is string && data.buyerName.size() <= 128
+        && data.buyerEmail is string && data.buyerEmail.size() <= 128
+        && (!('buyerContact' in data) || (data.buyerContact is string && data.buyerContact.size() <= 64))
+        && (!('buyerLocation' in data) || (data.buyerLocation is string && data.buyerLocation.size() <= 256))
+        && (!('buyerSelfieUrl' in data) || (data.buyerSelfieUrl is string && data.buyerSelfieUrl.size() <= 350000))
+        && (!('buyerIsVerified' in data) || data.buyerIsVerified is bool)
+        && data.requestType in ['viewing', 'buy']
+        && (!('preferredTime' in data) || (data.preferredTime is string && data.preferredTime.size() <= 128))
+        && (!('message' in data) || (data.message is string && data.message.size() <= 500))
+        && data.status in ['pending', 'accepted', 'rejected']
+        && (!('ownerReply' in data) || (data.ownerReply is string && data.ownerReply.size() <= 500))
+        && (!('buyerNotified' in data) || data.buyerNotified is bool)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    match /marketRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (resource == null || resource.data.ownerId == request.auth.uid || resource.data.buyerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || resource.data.buyerId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidMarketRequest(request.resource.data)
+        && request.resource.data.buyerId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isValidMarketRequest(request.resource.data)
+        && request.resource.data.listingId == resource.data.listingId
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.buyerId == resource.data.buyerId
+        && request.resource.data.requestType == resource.data.requestType
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          (
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'ownerReply', 'updatedAt'])
+            && request.resource.data.status in ['accepted', 'rejected']
+          )
+          ||
+          (
+            resource.data.buyerId == request.auth.uid
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['buyerNotified', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(requestId)
+        && (resource.data.ownerId == request.auth.uid || resource.data.buyerId == request.auth.uid);
+    }
   }
 }

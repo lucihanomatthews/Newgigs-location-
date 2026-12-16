@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins } from 'lucide-react';
+import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell } from 'lucide-react';
 
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -103,6 +103,32 @@ interface MarketListing {
   providerLogo?: string;
   userId?: string;
   createdAt?: string;
+}
+
+interface MarketRequest {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  listingPrice?: string;
+  listingImage?: string;
+  listingLocation?: string;
+  ownerId: string;
+  ownerName?: string;
+  buyerId: string;
+  buyerName: string;
+  buyerEmail: string;
+  buyerContact?: string;
+  buyerLocation?: string;
+  buyerSelfieUrl?: string;
+  buyerIsVerified?: boolean;
+  requestType: 'viewing' | 'buy';
+  preferredTime?: string;
+  message?: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  ownerReply?: string;
+  buyerNotified?: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 interface CurrencyConfig {
@@ -596,6 +622,38 @@ export default function App() {
   const [isSavingMarket, setIsSavingMarket] = useState(false);
   const [marketCongratModalOpen, setMarketCongratModalOpen] = useState(false);
   const [marketCongratData, setMarketCongratData] = useState<MarketListing | null>(null);
+
+  // Market Slideshow & Viewing / Buy Request States
+  const [boardSlideIndex, setBoardSlideIndex] = useState(0);
+  const [focusedMapMarketItem, setFocusedMapMarketItem] = useState<MarketListing | null>(null);
+  const [mapSlideIndex, setMapSlideIndex] = useState(0);
+  const [incomingMarketRequests, setIncomingMarketRequests] = useState<MarketRequest[]>([]);
+  const [sentMarketRequests, setSentMarketRequests] = useState<MarketRequest[]>([]);
+  const [activeOwnerMarketPopup, setActiveOwnerMarketPopup] = useState<MarketRequest | null>(null);
+  const [ownerPopupReplyInput, setOwnerPopupReplyInput] = useState('');
+  const [isRespondingMarketRequest, setIsRespondingMarketRequest] = useState(false);
+  const [activeBuyerMarketAlert, setActiveBuyerMarketAlert] = useState<MarketRequest | null>(null);
+  const [marketRequestsDrawerOpen, setMarketRequestsDrawerOpen] = useState(false);
+  const [marketRequestModal, setMarketRequestModal] = useState<{ item: MarketListing; mode: 'viewing' | 'buy' } | null>(null);
+  const [marketReqPreferredTime, setMarketReqPreferredTime] = useState('');
+  const [marketReqMessage, setMarketReqMessage] = useState('');
+  const [isSendingMarketRequest, setIsSendingMarketRequest] = useState(false);
+  const [viewingBuyerProfile, setViewingBuyerProfile] = useState<{
+    buyerId: string;
+    name: string;
+    surname?: string;
+    email: string;
+    contact?: string;
+    location?: string;
+    selfieUrl?: string | null;
+    isVerified?: boolean;
+    countryName?: string;
+    currencyCode?: string;
+  } | null>(null);
+  const [isLoadingBuyerProfile, setIsLoadingBuyerProfile] = useState(false);
+  const dismissedOwnerMarketPopupIdsRef = useRef<Set<string>>(new Set());
+  const ackedBuyerMarketAlertIdsRef = useRef<Set<string>>(new Set());
+  const alertedOwnerMarketReqIdsRef = useRef<Set<string>>(new Set());
 
   // User Session & Verification Profile State
   const [userProfile, setUserProfile] = useState<UserProfile>({
@@ -1172,6 +1230,13 @@ export default function App() {
       setReferralApprovedCongratModalOpen(false);
       setReferralApprovedCongratData(null);
       shownApprovalSignatureRef.current = null;
+      setIncomingMarketRequests([]);
+      setSentMarketRequests([]);
+      setActiveOwnerMarketPopup(null);
+      setActiveBuyerMarketAlert(null);
+      dismissedOwnerMarketPopupIdsRef.current.clear();
+      ackedBuyerMarketAlertIdsRef.current.clear();
+      alertedOwnerMarketReqIdsRef.current.clear();
       return;
     }
 
@@ -1225,9 +1290,84 @@ export default function App() {
       console.warn('My referral status sync error:', err);
     });
 
+    // Real-time Market Viewing & Buy Requests for Owner
+    const ownerMarketReqQuery = query(
+      collection(db, 'marketRequests'),
+      where('ownerId', '==', currentUid),
+      limit(30)
+    );
+    const unsubOwnerMarketReqs = onSnapshot(ownerMarketReqQuery, (snapshot) => {
+      const list: MarketRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<MarketRequest, 'id'>)
+        });
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setIncomingMarketRequests(list);
+
+      const nextPending = list.find(
+        (r) => r.status === 'pending' && !dismissedOwnerMarketPopupIdsRef.current.has(r.id)
+      );
+      if (nextPending) {
+        setActiveOwnerMarketPopup((prev) => {
+          if (prev && prev.id === nextPending.id) return nextPending;
+          return prev || nextPending;
+        });
+        if (!alertedOwnerMarketReqIdsRef.current.has(nextPending.id)) {
+          alertedOwnerMarketReqIdsRef.current.add(nextPending.id);
+          playCelebrationChime();
+        }
+      } else {
+        setActiveOwnerMarketPopup((prev) => {
+          if (!prev) return null;
+          const stillPending = list.find((r) => r.id === prev.id && r.status === 'pending');
+          return stillPending || null;
+        });
+      }
+    }, (err) => {
+      console.warn('Incoming market requests sync error:', err);
+    });
+
+    // Real-time Market Viewing & Buy Requests sent by Current User (Buyer)
+    const buyerMarketReqQuery = query(
+      collection(db, 'marketRequests'),
+      where('buyerId', '==', currentUid),
+      limit(30)
+    );
+    const unsubBuyerMarketReqs = onSnapshot(buyerMarketReqQuery, (snapshot) => {
+      const list: MarketRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<MarketRequest, 'id'>)
+        });
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setSentMarketRequests(list);
+
+      const unackedDecision = list.find(
+        (r) =>
+          (r.status === 'accepted' || r.status === 'rejected') &&
+          !r.buyerNotified &&
+          !ackedBuyerMarketAlertIdsRef.current.has(r.id)
+      );
+      if (unackedDecision) {
+        setActiveBuyerMarketAlert(unackedDecision);
+        if (unackedDecision.status === 'accepted') {
+          playCelebrationChime();
+        }
+      }
+    }, (err) => {
+      console.warn('Sent market requests sync error:', err);
+    });
+
     return () => {
       unsubReferrals();
       unsubMyReferral();
+      unsubOwnerMarketReqs();
+      unsubBuyerMarketReqs();
     };
   }, [currentUid]);
 
@@ -1776,6 +1916,44 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [activeTab, marketListings, userCountryCode]);
 
+  // Auto-advance slideshow for Market item pins on the map AND the focused map slideshow preview card
+  useEffect(() => {
+    if (activeTab !== 'gigs') return;
+    const tickRef = { count: 0 };
+    const interval = setInterval(() => {
+      tickRef.count += 1;
+      setMapSlideIndex(prev => prev + 1);
+      marketListings.forEach(item => {
+        if (item.type !== 'market' || !item.images || item.images.length <= 1) return;
+        const total = Math.min(4, item.images.length);
+        const activeIdx = tickRef.count % total;
+        const slideImgs = document.querySelectorAll(`.market-map-slide-${item.id}`);
+        slideImgs.forEach((el, idx) => {
+          (el as HTMLElement).style.opacity = idx === activeIdx ? '1' : '0';
+        });
+        const badgeEl = document.querySelector(`.market-map-badge-${item.id}`);
+        if (badgeEl) {
+          badgeEl.textContent = `${activeIdx + 1}/${total}`;
+        }
+      });
+    }, 2200);
+    return () => clearInterval(interval);
+  }, [activeTab, marketListings]);
+
+  // Auto-advance slideshow in the Market Item Full Board Modal
+  useEffect(() => {
+    setBoardSlideIndex(0);
+  }, [selectedMarketListing?.id]);
+
+  useEffect(() => {
+    if (!selectedMarketListing?.images || selectedMarketListing.images.length <= 1) return;
+    const total = Math.min(4, selectedMarketListing.images.length);
+    const interval = setInterval(() => {
+      setBoardSlideIndex(prev => (prev + 1) % total);
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [selectedMarketListing?.id, selectedMarketListing?.images?.length]);
+
   // Update service markers on the map co-ordinates as profile picture logos
   const updateServiceMarkersOnMap = () => {
     if (!mapInstanceRef.current) return;
@@ -1823,7 +2001,7 @@ export default function App() {
     });
   };
 
-  // Update Market items for sale markers on the map at their chosen co-ordinates
+  // Update Market items for sale markers on the map with live image slideshow
   const updateMarketMarkersOnMap = () => {
     if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
@@ -1837,33 +2015,46 @@ export default function App() {
       const mLng = Number(item.lng);
       if (!isFinite(mLat) || !isFinite(mLng)) return;
 
-      const thumbSrc = item.images && item.images.length > 0 ? item.images[0] : '';
-      const thumbHtml = thumbSrc
-        ? `<img src="${thumbSrc}" style="width: 42px; height: 42px; border-radius: 10px; object-fit: cover; display: block;" />`
-        : `<div style="width: 42px; height: 42px; border-radius: 10px; background: linear-gradient(135deg, #059669, #047857); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 800;">🛍️</div>`;
+      const imgs = (item.images || []).slice(0, 4);
+      const thumbHtml = imgs.length > 0
+        ? `
+          <div style="position: relative; width: 46px; height: 46px; border-radius: 10px; overflow: hidden;">
+            ${imgs.map((src, idx) => `
+              <img
+                src="${src}"
+                class="market-map-slide-${item.id}"
+                style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: ${idx === 0 ? 1 : 0}; transition: opacity 0.45s ease;"
+              />
+            `).join('')}
+            ${imgs.length > 1 ? `<span class="market-map-badge-${item.id}" style="position: absolute; bottom: 2px; right: 2px; background: rgba(15, 23, 42, 0.8); color: #ffffff; font-size: 9px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; z-index: 2;">1/${imgs.length}</span>` : ''}
+          </div>
+        `
+        : `<div style="width: 46px; height: 46px; border-radius: 10px; background: linear-gradient(135deg, #059669, #047857); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800;">🛍️</div>`;
 
       const marketIcon = L.divIcon({
         className: 'custom-market-item-marker',
         html: `
-          <div style="position: relative; width: 48px; height: 56px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
-            <div style="width: 48px; height: 48px; border-radius: 13px; padding: 2px; background: #ffffff; border: 2.5px solid #059669; box-shadow: 0 6px 16px rgba(5, 150, 105, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden;">
+          <div style="position: relative; width: 52px; height: 60px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+            <div style="width: 52px; height: 52px; border-radius: 14px; padding: 2px; background: #ffffff; border: 2.5px solid #059669; box-shadow: 0 6px 16px rgba(5, 150, 105, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden;">
               ${thumbHtml}
             </div>
             <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #059669; margin-top: -1px;"></div>
           </div>
         `,
-        iconSize: [48, 56],
-        iconAnchor: [24, 56],
+        iconSize: [52, 60],
+        iconAnchor: [26, 60],
       });
 
       const marker = L.marker([mLat, mLng], { icon: marketIcon }).addTo(map);
       const formattedTooltipPrice = formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode);
       marker.bindTooltip(`${item.title}${formattedTooltipPrice ? ` • ${formattedTooltipPrice}` : ''}`, {
         direction: 'top',
-        offset: [0, -54],
+        offset: [0, -58],
       });
       marker.on('click', () => {
         playClickSound();
+        setMapSlideIndex(0);
+        setFocusedMapMarketItem(item);
         setSelectedMarketListing(item);
       });
       marketMarkersRef.current[item.id] = marker;
@@ -2887,6 +3078,8 @@ export default function App() {
     setSelectedMarketListing(null);
     setMarketCongratModalOpen(false);
     setMarketCongratData(null);
+    setMapSlideIndex(0);
+    setFocusedMapMarketItem(item);
     pendingMapFocusRef.current = [targetLat, targetLng];
     setActiveTab('gigs');
 
@@ -2913,6 +3106,167 @@ export default function App() {
         } catch {}
       }
     }, 260);
+  };
+
+  const handleOpenMarketActionModal = (item: MarketListing, mode: 'viewing' | 'buy') => {
+    if (!auth.currentUser || !userProfile.isVerified) {
+      setSelectedMarketListing(null);
+      setActiveTab('profile');
+      alert('Please complete sign-in and identity verification first to arrange viewing or buy items.');
+      return;
+    }
+    if (myReferralRecord?.status === 'frozen') {
+      alert(`Your referral account is currently frozen${myReferralRecord.frozenReason ? `: ${myReferralRecord.frozenReason}` : '. Please contact your referrer.'}`);
+      return;
+    }
+    if (item.userId && item.userId === (currentUid || auth.currentUser.uid)) {
+      alert('This is your own listing.');
+      return;
+    }
+    if (!item.userId) {
+      alert('Owner information is missing for this listing.');
+      return;
+    }
+    setMarketReqPreferredTime(mode === 'viewing' ? 'Today / Flexible' : '');
+    setMarketReqMessage('');
+    setMarketRequestModal({ item, mode });
+  };
+
+  const handleSubmitMarketRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!marketRequestModal || !auth.currentUser) return;
+    const { item, mode } = marketRequestModal;
+    if (!item.userId) return;
+
+    setIsSendingMarketRequest(true);
+    try {
+      let safeBuyerSelfie = userProfile.selfieUrl || '';
+      if (safeBuyerSelfie.length > 340000) {
+        safeBuyerSelfie = await compressImageDataUrl(safeBuyerSelfie, 360, 0.7);
+      }
+      let safeListingImg = item.images && item.images.length > 0 ? item.images[0] : '';
+      if (safeListingImg.length > 210000) {
+        safeListingImg = await compressImageDataUrl(safeListingImg, 480, 0.72);
+      }
+      const nowIso = new Date().toISOString();
+      const displayPrice = item.priceOrReward
+        ? formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)
+        : '';
+
+      const payload: Omit<MarketRequest, 'id'> = {
+        listingId: item.id,
+        listingTitle: item.title.slice(0, 128),
+        ...(displayPrice ? { listingPrice: displayPrice.slice(0, 64) } : {}),
+        ...(safeListingImg && safeListingImg.length <= 220000 ? { listingImage: safeListingImg } : {}),
+        ...(item.location ? { listingLocation: item.location.slice(0, 256) } : {}),
+        ownerId: item.userId,
+        ...(item.providerName ? { ownerName: item.providerName.slice(0, 128) } : {}),
+        buyerId: auth.currentUser.uid,
+        buyerName: (`${userProfile.name} ${userProfile.surname}`.trim() || userProfile.email || 'Member').slice(0, 128),
+        buyerEmail: (userProfile.email || auth.currentUser.email || 'user@app').slice(0, 128),
+        ...(userProfile.contact ? { buyerContact: userProfile.contact.slice(0, 64) } : {}),
+        ...(userProfile.location ? { buyerLocation: userProfile.location.slice(0, 256) } : {}),
+        ...(safeBuyerSelfie && safeBuyerSelfie.length <= 350000 ? { buyerSelfieUrl: safeBuyerSelfie } : {}),
+        buyerIsVerified: Boolean(userProfile.isVerified),
+        requestType: mode,
+        ...(mode === 'viewing' && marketReqPreferredTime.trim() ? { preferredTime: marketReqPreferredTime.trim().slice(0, 128) } : {}),
+        ...(marketReqMessage.trim() ? { message: marketReqMessage.trim().slice(0, 500) } : {}),
+        status: 'pending',
+        buyerNotified: false,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+
+      await addDoc(collection(db, 'marketRequests'), payload);
+      setMarketRequestModal(null);
+      setSelectedMarketListing(null);
+      setMarketReqMessage('');
+      setMarketReqPreferredTime('');
+      setSuccessMessage(
+        mode === 'viewing'
+          ? `Viewing request sent to ${item.providerName || 'the item owner'} for "${item.title}"!`
+          : `Buy request sent to ${item.providerName || 'the item owner'} for "${item.title}"!`
+      );
+      setSuccessModalOpen(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'marketRequests');
+    } finally {
+      setIsSendingMarketRequest(false);
+    }
+  };
+
+  const handleOpenBuyerProfile = async (req: MarketRequest) => {
+    setViewingBuyerProfile({
+      buyerId: req.buyerId,
+      name: req.buyerName || 'Member',
+      email: req.buyerEmail,
+      contact: req.buyerContact,
+      location: req.buyerLocation,
+      selfieUrl: req.buyerSelfieUrl || null,
+      isVerified: req.buyerIsVerified
+    });
+    setIsLoadingBuyerProfile(true);
+    try {
+      const userSnap = await getDoc(doc(db, 'users', req.buyerId));
+      if (userSnap.exists()) {
+        const uData = userSnap.data() as UserProfile;
+        setViewingBuyerProfile({
+          buyerId: req.buyerId,
+          name: uData.name || req.buyerName || 'Member',
+          surname: uData.surname || '',
+          email: uData.email || req.buyerEmail,
+          contact: uData.contact || req.buyerContact,
+          location: uData.location || req.buyerLocation,
+          selfieUrl: uData.selfieUrl || req.buyerSelfieUrl || null,
+          isVerified: uData.isVerified ?? req.buyerIsVerified,
+          countryName: uData.countryName,
+          currencyCode: uData.currencyCode
+        });
+      }
+    } catch (err) {
+      console.warn('Could not load buyer profile doc, using request snapshot:', err);
+    } finally {
+      setIsLoadingBuyerProfile(false);
+    }
+  };
+
+  const handleOwnerRespondMarketRequest = async (req: MarketRequest, decision: 'accepted' | 'rejected') => {
+    if (!auth.currentUser || req.ownerId !== auth.currentUser.uid) return;
+    setIsRespondingMarketRequest(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await updateDoc(doc(db, 'marketRequests', req.id), {
+        status: decision,
+        ownerReply: ownerPopupReplyInput.trim().slice(0, 500),
+        updatedAt: nowIso
+      });
+      dismissedOwnerMarketPopupIdsRef.current.add(req.id);
+      setOwnerPopupReplyInput('');
+      setActiveOwnerMarketPopup(null);
+      setSuccessMessage(
+        decision === 'accepted'
+          ? `You accepted ${req.buyerName}'s ${req.requestType === 'viewing' ? 'viewing' : 'buy'} request for "${req.listingTitle}"!`
+          : `You rejected ${req.buyerName}'s ${req.requestType === 'viewing' ? 'viewing' : 'buy'} request.`
+      );
+      setSuccessModalOpen(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `marketRequests/${req.id}`);
+    } finally {
+      setIsRespondingMarketRequest(false);
+    }
+  };
+
+  const handleDismissBuyerMarketAlert = async (req: MarketRequest) => {
+    ackedBuyerMarketAlertIdsRef.current.add(req.id);
+    setActiveBuyerMarketAlert(null);
+    try {
+      await updateDoc(doc(db, 'marketRequests', req.id), {
+        buyerNotified: true,
+        updatedAt: new Date().toISOString()
+      });
+    } catch (err) {
+      console.warn('Failed to acknowledge market request notification:', err);
+    }
   };
 
   const handleMarketListingSubmit = async (e: React.FormEvent) => {
@@ -3391,6 +3745,220 @@ export default function App() {
               <Minus style={{ width: '20px', height: '20px' }} />
             </button>
           </div>
+
+          {/* Pending Market Requests Floating Pill on Map for Item Owners */}
+          {!navigationActive && incomingMarketRequests.some(r => r.status === 'pending') && (
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                const firstPending = incomingMarketRequests.find(r => r.status === 'pending');
+                if (firstPending) {
+                  dismissedOwnerMarketPopupIdsRef.current.delete(firstPending.id);
+                  setOwnerPopupReplyInput('');
+                  setActiveOwnerMarketPopup(firstPending);
+                } else {
+                  setMarketRequestsDrawerOpen(true);
+                }
+              }}
+              style={{
+                position: 'absolute',
+                top: '18px',
+                left: '16px',
+                zIndex: 1020,
+                backgroundColor: '#059669',
+                color: '#ffffff',
+                border: '2px solid #ffffff',
+                borderRadius: '9999px',
+                padding: '8px 14px',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                boxShadow: '0 8px 22px rgba(5, 150, 105, 0.45)',
+                animation: 'bounceIn 0.4s ease-out'
+              }}
+            >
+              <Bell style={{ width: '15px', height: '15px' }} />
+              {incomingMarketRequests.filter(r => r.status === 'pending').length} Item Request{incomingMarketRequests.filter(r => r.status === 'pending').length > 1 ? 's' : ''}
+            </button>
+          )}
+
+          {/* FLOATING MAP ITEM SLIDESHOW PREVIEW CARD (When viewing a Market listing on the map) */}
+          {focusedMapMarketItem && !navigationActive && (() => {
+            const liveMapItem = marketListings.find(m => m.id === focusedMapMarketItem.id) || focusedMapMarketItem;
+            const slideImgs = (liveMapItem.images || []).slice(0, 4);
+            const activeIdx = slideImgs.length > 0 ? mapSlideIndex % slideImgs.length : 0;
+            const isMapItemOwner = Boolean(liveMapItem.userId && liveMapItem.userId === (currentUid || auth.currentUser?.uid));
+            const mapDisplayPrice = liveMapItem.priceOrReward
+              ? formatPriceWithCurrencySymbol(liveMapItem.priceOrReward, activeCurrency, liveMapItem.currencyCode)
+              : '';
+            return (
+              <div style={{
+                position: 'absolute',
+                bottom: '74px',
+                left: '16px',
+                zIndex: 1015,
+                width: '305px',
+                maxWidth: 'calc(100vw - 96px)',
+                backgroundColor: 'rgba(255, 255, 255, 0.97)',
+                backdropFilter: 'blur(12px)',
+                borderRadius: '18px',
+                overflow: 'hidden',
+                boxShadow: '0 14px 34px rgba(15, 23, 42, 0.25)',
+                border: '1.5px solid #a7f3d0',
+                animation: 'bounceIn 0.35s ease-out',
+                boxSizing: 'border-box'
+              }}>
+                {/* Slideshow Image Area */}
+                <div style={{ position: 'relative', width: '100%', height: '132px', backgroundColor: '#ecfdf5', overflow: 'hidden' }}>
+                  {slideImgs.length > 0 ? (
+                    <>
+                      {slideImgs.map((src, idx) => (
+                        <img
+                          key={idx}
+                          src={src}
+                          alt={`${liveMapItem.title} slide ${idx + 1}`}
+                          onClick={() => {
+                            playClickSound();
+                            setSelectedMarketListing(liveMapItem);
+                          }}
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            opacity: idx === activeIdx ? 1 : 0,
+                            transition: 'opacity 0.45s ease',
+                            cursor: 'pointer'
+                          }}
+                        />
+                      ))}
+                      {slideImgs.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setMapSlideIndex(prev => (prev - 1 + slideImgs.length) % slideImgs.length);
+                            }}
+                            style={{ position: 'absolute', left: '6px', top: '50%', transform: 'translateY(-50%)', width: '26px', height: '26px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.65)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 2 }}
+                            aria-label="Previous photo"
+                          >
+                            <ChevronLeft style={{ width: '15px', height: '15px' }} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setMapSlideIndex(prev => (prev + 1) % slideImgs.length);
+                            }}
+                            style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', width: '26px', height: '26px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.65)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 2 }}
+                            aria-label="Next photo"
+                          >
+                            <ChevronRight style={{ width: '15px', height: '15px' }} />
+                          </button>
+                          <div style={{ position: 'absolute', bottom: '6px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '4px', backgroundColor: 'rgba(15,23,42,0.55)', padding: '3px 7px', borderRadius: '9999px', zIndex: 2 }}>
+                            {slideImgs.map((_, idx) => (
+                              <span
+                                key={idx}
+                                onClick={() => setMapSlideIndex(idx)}
+                                style={{ width: idx === activeIdx ? '12px' : '5px', height: '5px', borderRadius: '9999px', backgroundColor: idx === activeIdx ? '#10b981' : 'rgba(255,255,255,0.7)', transition: 'all 0.25s', cursor: 'pointer' }}
+                              />
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669' }}>
+                      <ShoppingBag style={{ width: '34px', height: '34px' }} />
+                    </div>
+                  )}
+
+                  {mapDisplayPrice && (
+                    <div style={{ position: 'absolute', top: '8px', left: '8px', backgroundColor: '#059669', color: '#ffffff', fontSize: '11px', fontWeight: 800, padding: '3px 8px', borderRadius: '6px', boxShadow: '0 2px 8px rgba(0,0,0,0.2)', zIndex: 2 }}>
+                      {mapDisplayPrice}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setFocusedMapMarketItem(null);
+                    }}
+                    style={{ position: 'absolute', top: '8px', right: '8px', width: '24px', height: '24px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 3 }}
+                    title="Close preview"
+                  >
+                    <X style={{ width: '13px', height: '13px' }} />
+                  </button>
+                </div>
+
+                {/* Details + Arrange Viewing / Buy Actions */}
+                <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                    <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                      {liveMapItem.title}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setSelectedMarketListing(liveMapItem);
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: 0, flexShrink: 0 }}
+                    >
+                      Details
+                    </button>
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <MapPin style={{ width: '11px', height: '11px', color: '#059669', flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{liveMapItem.location}</span>
+                  </div>
+
+                  {!isMapItemOwner ? (
+                    <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleOpenMarketActionModal(liveMapItem, 'viewing');
+                        }}
+                        style={{ flex: 1, padding: '7px 6px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                      >
+                        <Calendar style={{ width: '12px', height: '12px' }} /> Arrange Viewing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleOpenMarketActionModal(liveMapItem, 'buy');
+                        }}
+                        style={{ flex: 1, padding: '7px 6px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                      >
+                        <ShoppingBag style={{ width: '12px', height: '12px' }} /> Buy Item
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setSelectedMarketListing(liveMapItem);
+                      }}
+                      style={{ width: '100%', padding: '7px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Manage Your Listing
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Seekers Tab - Fixed Search Header with Scrollable Cards Below & Hire / View Profile */}
@@ -4043,8 +4611,35 @@ export default function App() {
                       style={{ backgroundColor: '#ffffff', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '9999px', padding: '3px 9px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                     >
                       <Coins style={{ width: '12px', height: '12px' }} />
-                      {activeCurrency.code} ({activeCurrency.symbol}) • {activeCurrency.countryName}
+                      {activeCurrency.code} ({activeCurrency.symbol})
                     </button>
+                    {(incomingMarketRequests.length > 0 || sentMarketRequests.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setMarketRequestsDrawerOpen(true);
+                        }}
+                        style={{
+                          backgroundColor: incomingMarketRequests.some(r => r.status === 'pending') ? '#fef3c7' : '#ffffff',
+                          color: incomingMarketRequests.some(r => r.status === 'pending') ? '#b45309' : '#0f172a',
+                          border: incomingMarketRequests.some(r => r.status === 'pending') ? '1px solid #fcd34d' : '1px solid #cbd5e1',
+                          borderRadius: '9999px',
+                          padding: '3px 9px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px'
+                        }}
+                      >
+                        <Bell style={{ width: '12px', height: '12px' }} />
+                        Requests ({incomingMarketRequests.filter(r => r.status === 'pending').length > 0
+                          ? `${incomingMarketRequests.filter(r => r.status === 'pending').length} New`
+                          : incomingMarketRequests.length + sentMarketRequests.length})
+                      </button>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -4060,9 +4655,9 @@ export default function App() {
               </div>
             </div>
 
-            {/* SCROLLABLE MARKET CARDS LIST */}
-            <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
-              <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
+            {/* SCROLLABLE MARKET CARDS 2-COLUMN COMPACT GRID */}
+            <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '12px 14px', boxSizing: 'border-box' }}>
+              <div style={{ maxWidth: '640px', margin: '0 auto', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
                 {filteredMarketItems.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.88)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
                     <ShoppingBag style={{ width: '36px', height: '36px', color: '#059669', margin: '0 auto 10px auto' }} />
@@ -4070,132 +4665,134 @@ export default function App() {
                     <p style={{ fontSize: '12px', margin: 0 }}>List items for sale with up to 4 photos and pin their location to the map.</p>
                   </div>
                 ) : (
-                  filteredMarketItems.map((item) => {
-                    const isOwner = Boolean(item.userId && item.userId === (currentUid || auth.currentUser?.uid));
-                    const itemImages = item.images || [];
-                    return (
-                      <div key={item.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '16px', padding: '16px 20px', border: '1px solid rgba(255, 255, 255, 0.9)', boxShadow: '0 8px 20px rgba(0,0,0,0.06)', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%' }}>
-                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
-                            {item.providerLogo ? (
-                              <img src={item.providerLogo} alt="Seller" style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #059669', flexShrink: 0 }} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px', width: '100%', boxSizing: 'border-box' }}>
+                    {filteredMarketItems.map((item) => {
+                      const isOwner = Boolean(item.userId && item.userId === (currentUid || auth.currentUser?.uid));
+                      const itemImages = item.images || [];
+                      const displayPrice = item.priceOrReward
+                        ? formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)
+                        : '';
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => {
+                            playClickSound();
+                            setSelectedMarketListing(item);
+                          }}
+                          style={{
+                            backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                            backdropFilter: 'blur(12px)',
+                            borderRadius: '14px',
+                            border: '1px solid rgba(226, 232, 240, 0.95)',
+                            boxShadow: '0 6px 16px rgba(15, 23, 42, 0.07)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            overflow: 'hidden',
+                            cursor: 'pointer',
+                            boxSizing: 'border-box',
+                            minWidth: 0
+                          }}
+                        >
+                          {/* Compact Item Cover Photo */}
+                          <div style={{ position: 'relative', width: '100%', height: '112px', backgroundColor: '#ecfdf5', overflow: 'hidden', flexShrink: 0 }}>
+                            {itemImages.length > 0 ? (
+                              <img
+                                src={itemImages[0]}
+                                alt={item.title}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                              />
                             ) : (
-                              <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '14px', flexShrink: 0 }}>
-                                <ShoppingBag style={{ width: '18px', height: '18px' }} />
+                              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #d1fae5 0%, #ecfdf5 100%)', color: '#059669' }}>
+                                <ShoppingBag style={{ width: '30px', height: '30px' }} />
                               </div>
                             )}
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</h4>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
-                                <span style={{ display: 'inline-block', backgroundColor: '#d1fae5', color: '#047857', fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '9999px' }}>
-                                  {item.category}
-                                </span>
-                                <span style={{ display: 'inline-block', backgroundColor: '#fef3c7', color: '#b45309', fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '9999px' }}>
-                                  FOR SALE
-                                </span>
+
+                            {itemImages.length > 1 && (
+                              <div style={{ position: 'absolute', top: '6px', left: '6px', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                                <ImageIcon style={{ width: '10px', height: '10px' }} /> {itemImages.length}
+                              </div>
+                            )}
+
+                            {displayPrice && (
+                              <div style={{ position: 'absolute', bottom: '6px', left: '6px', maxWidth: 'calc(100% - 12px)', backgroundColor: '#059669', color: '#ffffff', fontSize: '11px', fontWeight: 800, padding: '2px 7px', borderRadius: '6px', boxShadow: '0 2px 6px rgba(0,0,0,0.2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {displayPrice}
+                              </div>
+                            )}
+
+                            {isOwner && (
+                              <div style={{ position: 'absolute', top: '6px', right: '6px', display: 'flex', gap: '4px' }}>
+                                <button
+                                  type="button"
+                                  title="Edit Listing"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playClickSound();
+                                    handleOpenEditMarketListing(item);
+                                  }}
+                                  style={{ width: '24px', height: '24px', borderRadius: '6px', backgroundColor: 'rgba(255, 255, 255, 0.92)', color: '#2563eb', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                                >
+                                  <Edit3 style={{ width: '12px', height: '12px' }} />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete Listing"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playClickSound();
+                                    setMarketListingToDelete(item);
+                                  }}
+                                  style={{ width: '24px', height: '24px', borderRadius: '6px', backgroundColor: 'rgba(255, 255, 255, 0.92)', color: '#dc2626', border: '1px solid #fecaca', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                                >
+                                  <Trash2 style={{ width: '12px', height: '12px' }} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Compact Card Details */}
+                          <div style={{ padding: '9px 10px 10px 10px', display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, justifyContent: 'space-between', minWidth: 0 }}>
+                            <div style={{ minWidth: 0 }}>
+                              <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {item.title}
+                              </h4>
+                              <div style={{ fontSize: '10px', fontWeight: 600, color: '#047857', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {item.category}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: '#64748b', marginTop: '4px', minWidth: 0 }}>
+                                <MapPin style={{ width: '11px', height: '11px', color: '#059669', flexShrink: 0 }} />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.location}</span>
                               </div>
                             </div>
-                          </div>
-                          {item.priceOrReward && (
-                            <div style={{ backgroundColor: '#dcfce7', color: '#15803d', padding: '4px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 800, flexShrink: 0 }}>
-                              {formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)}
-                            </div>
-                          )}
-                        </div>
 
-                        {/* Item Images Gallery (up to 4 uploaded photos) */}
-                        {itemImages.length > 0 && (
-                          <div style={{
-                            display: 'grid',
-                            gridTemplateColumns: itemImages.length === 1 ? '1fr' : 'repeat(2, 1fr)',
-                            gap: '8px'
-                          }}>
-                            {itemImages.slice(0, 4).map((imgSrc, imgIdx) => (
-                              <img
-                                key={imgIdx}
-                                src={imgSrc}
-                                alt={`${item.title} photo ${imgIdx + 1}`}
-                                onClick={() => {
+                            <div style={{ display: 'flex', gap: '5px', marginTop: '6px' }}>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   playClickSound();
                                   setSelectedMarketListing(item);
                                 }}
-                                style={{
-                                  width: '100%',
-                                  height: itemImages.length === 1 ? '185px' : '118px',
-                                  objectFit: 'cover',
-                                  borderRadius: '10px',
-                                  border: '1px solid #e2e8f0',
-                                  cursor: 'pointer'
-                                }}
-                              />
-                            ))}
-                          </div>
-                        )}
-
-                        <p style={{ fontSize: '13px', color: '#334155', margin: 0, lineHeight: 1.45, backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                          {item.description}
-                        </p>
-
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#475569', borderTop: '1px solid #f1f5f9', paddingTop: '10px', flexWrap: 'wrap', gap: '6px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <MapPin style={{ width: '14px', height: '14px', color: '#059669', flexShrink: 0 }} />
-                            <span>{item.location}</span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: '#059669' }}>
-                            <Phone style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                            <span>{item.contact}</span>
-                          </div>
-                        </div>
-
-                        <div style={{ display: 'flex', gap: '8px', paddingTop: '4px', flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playClickSound();
-                              setSelectedMarketListing(item);
-                            }}
-                            style={{ flex: 1, backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '110px' }}
-                          >
-                            <Eye style={{ width: '15px', height: '15px' }} /> View Item
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playClickSound();
-                              handleViewListingOnMap(item);
-                            }}
-                            style={{ flex: 1, backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '10px', padding: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '125px' }}
-                          >
-                            <MapPin style={{ width: '15px', height: '15px' }} /> View on Map
-                          </button>
-                          {isOwner && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  handleOpenEditMarketListing(item);
-                                }}
-                                style={{ backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '8px 10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                style={{ flex: 1, backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '7px', padding: '5px 4px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', minWidth: 0 }}
                               >
-                                <Edit3 style={{ width: '14px', height: '14px' }} /> Edit
+                                <Eye style={{ width: '12px', height: '12px', flexShrink: 0 }} /> View
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   playClickSound();
-                                  setMarketListingToDelete(item);
+                                  handleViewListingOnMap(item);
                                 }}
-                                style={{ backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', padding: '8px 10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                style={{ flex: 1, backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '7px', padding: '5px 4px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', minWidth: 0 }}
                               >
-                                <Trash2 style={{ width: '14px', height: '14px' }} /> Delete
+                                <MapPin style={{ width: '12px', height: '12px', flexShrink: 0 }} /> Map
                               </button>
-                            </>
-                          )}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
@@ -5825,29 +6422,87 @@ export default function App() {
                 )}
               </div>
 
-              {boardImages.length > 0 && (
-                <div style={{
-                  display: 'grid',
-                  gridTemplateColumns: boardImages.length === 1 ? '1fr' : 'repeat(2, 1fr)',
-                  gap: '8px',
-                  marginBottom: '14px'
-                }}>
-                  {boardImages.slice(0, 4).map((imgSrc, idx) => (
-                    <img
-                      key={idx}
-                      src={imgSrc}
-                      alt={`${boardItem.title} image ${idx + 1}`}
-                      style={{
-                        width: '100%',
-                        height: boardImages.length === 1 ? '200px' : '120px',
-                        objectFit: 'cover',
-                        borderRadius: '12px',
-                        border: '1px solid #e2e8f0'
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
+              {/* Interactive Item Photo Slideshow */}
+              {boardImages.length > 0 && (() => {
+                const safeIdx = boardSlideIndex % boardImages.length;
+                return (
+                  <div style={{ marginBottom: '14px' }}>
+                    <div style={{ position: 'relative', width: '100%', height: '220px', borderRadius: '14px', overflow: 'hidden', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
+                      {boardImages.slice(0, 4).map((imgSrc, idx) => (
+                        <img
+                          key={idx}
+                          src={imgSrc}
+                          alt={`${boardItem.title} image ${idx + 1}`}
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            opacity: idx === safeIdx ? 1 : 0,
+                            transition: 'opacity 0.4s ease'
+                          }}
+                        />
+                      ))}
+
+                      {boardImages.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setBoardSlideIndex((safeIdx - 1 + boardImages.length) % boardImages.length);
+                            }}
+                            style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', width: '32px', height: '32px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.68)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 2 }}
+                            aria-label="Previous image"
+                          >
+                            <ChevronLeft style={{ width: '18px', height: '18px' }} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setBoardSlideIndex((safeIdx + 1) % boardImages.length);
+                            }}
+                            style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', width: '32px', height: '32px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.68)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', zIndex: 2 }}
+                            aria-label="Next image"
+                          >
+                            <ChevronRight style={{ width: '18px', height: '18px' }} />
+                          </button>
+                          <div style={{ position: 'absolute', bottom: '8px', right: '8px', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', zIndex: 2 }}>
+                            {safeIdx + 1} / {boardImages.length}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {boardImages.length > 1 && (
+                      <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', marginTop: '8px' }}>
+                        {boardImages.slice(0, 4).map((thumbSrc, idx) => (
+                          <img
+                            key={idx}
+                            src={thumbSrc}
+                            alt={`Slide thumbnail ${idx + 1}`}
+                            onClick={() => {
+                              playClickSound();
+                              setBoardSlideIndex(idx);
+                            }}
+                            style={{
+                              width: '50px',
+                              height: '40px',
+                              objectFit: 'cover',
+                              borderRadius: '8px',
+                              border: idx === safeIdx ? '2.5px solid #059669' : '1px solid #cbd5e1',
+                              opacity: idx === safeIdx ? 1 : 0.6,
+                              cursor: 'pointer'
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '12px 14px', border: '1px solid #e2e8f0', textAlign: 'left', marginBottom: '12px' }}>
                 <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', marginBottom: '4px', textTransform: 'uppercase' }}>Details</div>
@@ -5871,15 +6526,40 @@ export default function App() {
                 </div>
               </div>
 
+              {!isOwner && (
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleOpenMarketActionModal(boardItem, 'viewing');
+                    }}
+                    style={{ flex: 1, padding: '11px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                  >
+                    <Calendar style={{ width: '16px', height: '16px' }} /> Arrange Viewing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleOpenMarketActionModal(boardItem, 'buy');
+                    }}
+                    style={{ flex: 1, padding: '11px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)' }}
+                  >
+                    <ShoppingBag style={{ width: '16px', height: '16px' }} /> Buy Item
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   playClickSound();
                   handleViewListingOnMap(boardItem);
                 }}
-                style={{ width: '100%', padding: '11px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)' }}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
               >
-                <MapPin style={{ width: '16px', height: '16px' }} /> View Listing on Map
+                <MapPin style={{ width: '16px', height: '16px' }} /> View Listing Slideshow on Map
               </button>
 
               {isOwner && (
@@ -5921,6 +6601,522 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* ARRANGE VIEWING / BUY ITEM REQUEST MODAL */}
+      {marketRequestModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(7px)', zIndex: 2880, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '430px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)', animation: 'bounceIn 0.4s ease-out', boxSizing: 'border-box', position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setMarketRequestModal(null);
+              }}
+              style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+            >
+              <X style={{ width: '20px', height: '20px' }} />
+            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+              <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: marketRequestModal.mode === 'viewing' ? '#dbeafe' : '#d1fae5', color: marketRequestModal.mode === 'viewing' ? '#2563eb' : '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                {marketRequestModal.mode === 'viewing' ? <Calendar style={{ width: '24px', height: '24px' }} /> : <ShoppingBag style={{ width: '24px', height: '24px' }} />}
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                  {marketRequestModal.mode === 'viewing' ? 'Arrange Item Viewing' : 'Request to Buy Item'}
+                </h3>
+                <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {marketRequestModal.item.title}
+                  {marketRequestModal.item.priceOrReward ? ` • ${formatPriceWithCurrencySymbol(marketRequestModal.item.priceOrReward, activeCurrency, marketRequestModal.item.currencyCode)}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitMarketRequest} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {marketRequestModal.mode === 'viewing' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Preferred Viewing Day &amp; Time</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={128}
+                    value={marketReqPreferredTime}
+                    onChange={(e) => setMarketReqPreferredTime(e.target.value)}
+                    placeholder="e.g. Today at 4:00 PM or Saturday morning"
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                  Message to {marketRequestModal.item.providerName || 'Item Owner'} {marketRequestModal.mode === 'buy' ? '(Pickup / Offer Details)' : '(Optional)'}
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  value={marketReqMessage}
+                  onChange={(e) => setMarketReqMessage(e.target.value)}
+                  placeholder={marketRequestModal.mode === 'viewing'
+                    ? 'Ask about condition, exact meetup spot, or viewing availability...'
+                    : 'Confirm purchase, pickup/delivery arrangement, or payment readiness...'}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit' }}
+                />
+              </div>
+
+              <div style={{ backgroundColor: '#f8fafc', borderRadius: '12px', padding: '10px 12px', border: '1px solid #e2e8f0', fontSize: '11px', color: '#475569', lineHeight: 1.45 }}>
+                Your verified profile ({userProfile.name} {userProfile.surname}) will be shared with the item owner so they can review your profile and accept or reject your request.
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button
+                  type="button"
+                  disabled={isSendingMarketRequest}
+                  onClick={() => {
+                    playClickSound();
+                    setMarketRequestModal(null);
+                  }}
+                  style={{ flex: 1, padding: '11px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSendingMarketRequest}
+                  style={{
+                    flex: 1.5,
+                    padding: '11px',
+                    backgroundColor: marketRequestModal.mode === 'viewing' ? '#2563eb' : '#059669',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '12px',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  {isSendingMarketRequest
+                    ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
+                    : (marketRequestModal.mode === 'viewing' ? 'Send Viewing Request' : 'Send Buy Request')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ITEM OWNER POP-UP ANIMATION MESSAGE REQUEST (ACCEPT / REJECT + VIEW USER PROFILE) */}
+      {activeOwnerMarketPopup && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', zIndex: 3170, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '26px', width: '100%', maxWidth: '420px', padding: '26px 22px', textAlign: 'center', boxShadow: '0 25px 55px -12px rgba(0, 0, 0, 0.38)', border: activeOwnerMarketPopup.requestType === 'buy' ? '2px solid #a7f3d0' : '2px solid #bfdbfe', animation: 'bounceIn 0.52s cubic-bezier(0.175, 0.885, 0.32, 1.275)', boxSizing: 'border-box', position: 'relative', maxHeight: '90vh', overflowY: 'auto' }}>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                dismissedOwnerMarketPopupIdsRef.current.add(activeOwnerMarketPopup.id);
+                setActiveOwnerMarketPopup(null);
+              }}
+              style={{ position: 'absolute', top: '14px', right: '14px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              title="Minimize for later"
+            >
+              <X style={{ width: '20px', height: '20px' }} />
+            </button>
+
+            <div style={{ position: 'relative', width: '76px', height: '76px', margin: '0 auto 12px auto', animation: 'starPop 0.5s ease-out both' }}>
+              {activeOwnerMarketPopup.buyerSelfieUrl ? (
+                <img
+                  src={activeOwnerMarketPopup.buyerSelfieUrl}
+                  alt={activeOwnerMarketPopup.buyerName}
+                  style={{ width: '76px', height: '76px', borderRadius: '50%', objectFit: 'cover', border: `3px solid ${activeOwnerMarketPopup.requestType === 'buy' ? '#059669' : '#2563eb'}`, boxShadow: '0 8px 20px rgba(15,23,42,0.18)' }}
+                />
+              ) : (
+                <div style={{ width: '76px', height: '76px', borderRadius: '50%', backgroundColor: activeOwnerMarketPopup.requestType === 'buy' ? '#d1fae5' : '#dbeafe', color: activeOwnerMarketPopup.requestType === 'buy' ? '#059669' : '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '24px', fontWeight: 800 }}>
+                  {(activeOwnerMarketPopup.buyerName || 'U').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div style={{ position: 'absolute', bottom: '-2px', right: '-2px', width: '28px', height: '28px', borderRadius: '50%', backgroundColor: activeOwnerMarketPopup.requestType === 'buy' ? '#059669' : '#2563eb', color: '#ffffff', border: '2px solid #ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                {activeOwnerMarketPopup.requestType === 'buy' ? <ShoppingBag style={{ width: '14px', height: '14px' }} /> : <Calendar style={{ width: '14px', height: '14px' }} />}
+              </div>
+            </div>
+
+            <span style={{
+              display: 'inline-block',
+              backgroundColor: activeOwnerMarketPopup.requestType === 'buy' ? '#d1fae5' : '#dbeafe',
+              color: activeOwnerMarketPopup.requestType === 'buy' ? '#047857' : '#1d4ed8',
+              fontSize: '11px',
+              fontWeight: 800,
+              padding: '4px 12px',
+              borderRadius: '9999px',
+              letterSpacing: '0.04em',
+              marginBottom: '8px'
+            }}>
+              {activeOwnerMarketPopup.requestType === 'buy' ? 'NEW BUY REQUEST' : 'VIEWING ARRANGEMENT REQUEST'}
+            </span>
+
+            <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px 0' }}>
+              {activeOwnerMarketPopup.buyerName}
+            </h3>
+            <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 12px 0' }}>
+              wants to {activeOwnerMarketPopup.requestType === 'buy' ? 'buy' : 'arrange a viewing for'}{' '}
+              <strong style={{ color: '#0f172a' }}>{activeOwnerMarketPopup.listingTitle}</strong>
+              {activeOwnerMarketPopup.listingPrice ? ` (${activeOwnerMarketPopup.listingPrice})` : ''}
+            </p>
+
+            {/* View User Profile Button */}
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                handleOpenBuyerProfile(activeOwnerMarketPopup);
+              }}
+              style={{
+                width: '100%',
+                padding: '9px 12px',
+                backgroundColor: '#f8fafc',
+                color: '#0f172a',
+                border: '1px solid #cbd5e1',
+                borderRadius: '12px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                marginBottom: '12px'
+              }}
+            >
+              <UserIcon style={{ width: '14px', height: '14px', color: '#2563eb' }} /> View Buyer&apos;s Profile
+            </button>
+
+            <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '12px', border: '1px solid #e2e8f0', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '12px', fontSize: '12px' }}>
+              {activeOwnerMarketPopup.preferredTime && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                  <span style={{ color: '#64748b' }}>Preferred Time:</span>
+                  <span style={{ fontWeight: 700, color: '#2563eb', textAlign: 'right' }}>{activeOwnerMarketPopup.preferredTime}</span>
+                </div>
+              )}
+              {activeOwnerMarketPopup.buyerLocation && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                  <span style={{ color: '#64748b' }}>Buyer Location:</span>
+                  <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{activeOwnerMarketPopup.buyerLocation}</span>
+                </div>
+              )}
+              {activeOwnerMarketPopup.message && (
+                <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '8px 10px', color: '#334155', fontStyle: 'italic', marginTop: '2px' }}>
+                  "{activeOwnerMarketPopup.message}"
+                </div>
+              )}
+            </div>
+
+            <div style={{ textAlign: 'left', marginBottom: '14px' }}>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
+                Reply / Pickup Note or Rejection Reason (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={500}
+                value={ownerPopupReplyInput}
+                onChange={(e) => setOwnerPopupReplyInput(e.target.value)}
+                placeholder="e.g. See you at 4 PM! or Item already sold..."
+                style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '12px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button
+                type="button"
+                disabled={isRespondingMarketRequest}
+                onClick={() => {
+                  playClickSound();
+                  handleOwnerRespondMarketRequest(activeOwnerMarketPopup, 'rejected');
+                }}
+                style={{ flex: 1, padding: '12px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+              >
+                <XCircle style={{ width: '16px', height: '16px' }} /> Reject
+              </button>
+              <button
+                type="button"
+                disabled={isRespondingMarketRequest}
+                onClick={() => {
+                  playClickSound();
+                  handleOwnerRespondMarketRequest(activeOwnerMarketPopup, 'accepted');
+                }}
+                style={{ flex: 1.4, padding: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', boxShadow: '0 4px 14px rgba(5, 150, 105, 0.35)' }}
+              >
+                {isRespondingMarketRequest
+                  ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
+                  : <><CheckCircle2 style={{ width: '16px', height: '16px' }} /> Accept</>}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BUYER NOTIFICATION POP-UP WHEN ITEM OWNER ACCEPTS OR REJECTS */}
+      {activeBuyerMarketAlert && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', zIndex: 3185, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '390px', padding: '28px 24px', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)', animation: 'bounceIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)', boxSizing: 'border-box' }}>
+            <div style={{
+              width: '68px',
+              height: '68px',
+              borderRadius: '50%',
+              backgroundColor: activeBuyerMarketAlert.status === 'accepted' ? '#d1fae5' : '#fee2e2',
+              color: activeBuyerMarketAlert.status === 'accepted' ? '#059669' : '#dc2626',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 14px auto',
+              animation: 'starPop 0.45s ease-out both'
+            }}>
+              {activeBuyerMarketAlert.status === 'accepted' ? <CheckCircle2 style={{ width: '34px', height: '34px' }} /> : <XCircle style={{ width: '34px', height: '34px' }} />}
+            </div>
+            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', margin: '0 0 8px 0' }}>
+              {activeBuyerMarketAlert.status === 'accepted'
+                ? (activeBuyerMarketAlert.requestType === 'viewing' ? 'Viewing Accepted!' : 'Purchase Request Accepted!')
+                : (activeBuyerMarketAlert.requestType === 'viewing' ? 'Viewing Request Declined' : 'Purchase Request Declined')}
+            </h3>
+            <p style={{ fontSize: '13px', color: '#475569', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+              {activeBuyerMarketAlert.ownerName || 'The item owner'} has{' '}
+              <strong>{activeBuyerMarketAlert.status}</strong> your {activeBuyerMarketAlert.requestType === 'viewing' ? 'viewing arrangement' : 'buy'} request for{' '}
+              <strong>{activeBuyerMarketAlert.listingTitle}</strong>.
+            </p>
+            {activeBuyerMarketAlert.ownerReply && (
+              <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '10px 12px', fontSize: '12px', color: '#0f172a', marginBottom: '16px', fontStyle: 'italic' }}>
+                "{activeBuyerMarketAlert.ownerReply}"
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                handleDismissBuyerMarketAlert(activeBuyerMarketAlert);
+              }}
+              style={{ width: '100%', padding: '12px', backgroundColor: activeBuyerMarketAlert.status === 'accepted' ? '#059669' : '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Got It
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MARKET REQUESTS INBOX MODAL (FOR OWNERS & BUYERS) */}
+      {marketRequestsDrawerOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(6px)', zIndex: 2850, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '480px', padding: '22px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)', maxHeight: '88vh', overflowY: 'auto', boxSizing: 'border-box', position: 'relative' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+              <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Bell style={{ width: '18px', height: '18px', color: '#059669' }} /> Market Requests
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setMarketRequestsDrawerOpen(false);
+                }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X style={{ width: '20px', height: '20px' }} />
+              </button>
+            </div>
+
+            {/* Incoming Requests for Items You Own */}
+            <div style={{ marginBottom: '18px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '8px', textTransform: 'uppercase' }}>
+                Received Requests ({incomingMarketRequests.length})
+              </div>
+              {incomingMarketRequests.length === 0 ? (
+                <div style={{ padding: '14px', borderRadius: '12px', backgroundColor: '#f8fafc', fontSize: '12px', color: '#64748b', textAlign: 'center' }}>
+                  No viewing or buy requests received yet.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {incomingMarketRequests.map((req) => (
+                    <div key={req.id} style={{ padding: '12px', borderRadius: '14px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          {req.buyerSelfieUrl ? (
+                            <img src={req.buyerSelfieUrl} alt={req.buyerName} style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
+                          ) : (
+                            <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#dbeafe', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px', flexShrink: 0 }}>
+                              {(req.buyerName || 'U').slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{req.buyerName}</div>
+                            <div style={{ fontSize: '11px', color: '#64748b' }}>{req.requestType === 'buy' ? 'Buy Request' : 'Viewing'} • {req.listingTitle}</div>
+                          </div>
+                        </div>
+                        <span style={{
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          padding: '3px 8px',
+                          borderRadius: '9999px',
+                          textTransform: 'uppercase',
+                          backgroundColor: req.status === 'accepted' ? '#d1fae5' : req.status === 'rejected' ? '#fee2e2' : '#fef3c7',
+                          color: req.status === 'accepted' ? '#047857' : req.status === 'rejected' ? '#dc2626' : '#b45309',
+                          flexShrink: 0
+                        }}>
+                          {req.status}
+                        </span>
+                      </div>
+
+                      {req.preferredTime && (
+                        <div style={{ fontSize: '11px', color: '#2563eb', fontWeight: 600 }}>Preferred time: {req.preferredTime}</div>
+                      )}
+                      {req.message && (
+                        <div style={{ fontSize: '12px', color: '#334155', fontStyle: 'italic' }}>"{req.message}"</div>
+                      )}
+
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleOpenBuyerProfile(req);
+                          }}
+                          style={{ flex: 1, padding: '7px 8px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                        >
+                          <UserIcon style={{ width: '12px', height: '12px', color: '#2563eb' }} /> View Profile
+                        </button>
+                        {req.status === 'pending' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setMarketRequestsDrawerOpen(false);
+                                setOwnerPopupReplyInput('');
+                                setActiveOwnerMarketPopup(req);
+                              }}
+                              style={{ flex: 1, padding: '7px 8px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Respond
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Sent Requests by Current User */}
+            {sentMarketRequests.length > 0 && (
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '8px', textTransform: 'uppercase' }}>
+                  My Sent Requests ({sentMarketRequests.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {sentMarketRequests.map((req) => (
+                    <div key={req.id} style={{ padding: '10px 12px', borderRadius: '12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{req.listingTitle}</div>
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>{req.requestType === 'buy' ? 'Buy Request' : 'Viewing'} {req.preferredTime ? `• ${req.preferredTime}` : ''}</div>
+                      </div>
+                      <span style={{
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        padding: '3px 8px',
+                        borderRadius: '9999px',
+                        textTransform: 'uppercase',
+                        backgroundColor: req.status === 'accepted' ? '#d1fae5' : req.status === 'rejected' ? '#fee2e2' : '#fef3c7',
+                        color: req.status === 'accepted' ? '#047857' : req.status === 'rejected' ? '#dc2626' : '#b45309',
+                        flexShrink: 0
+                      }}>
+                        {req.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ITEM OWNER VIEW BUYER'S PROFILE MODAL */}
+      {viewingBuyerProfile && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', zIndex: 3250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '400px', padding: '26px 22px', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.4)', position: 'relative', animation: 'bounceIn 0.38s ease-out', boxSizing: 'border-box' }}>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setViewingBuyerProfile(null);
+              }}
+              style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+            >
+              <X style={{ width: '20px', height: '20px' }} />
+            </button>
+
+            {viewingBuyerProfile.selfieUrl ? (
+              <img
+                src={viewingBuyerProfile.selfieUrl}
+                alt={viewingBuyerProfile.name}
+                style={{ width: '84px', height: '84px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb', margin: '0 auto 12px auto', boxShadow: '0 8px 20px rgba(37, 99, 235, 0.25)' }}
+              />
+            ) : (
+              <div style={{ width: '84px', height: '84px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '26px', fontWeight: 800, margin: '0 auto 12px auto' }}>
+                {(viewingBuyerProfile.name || 'U').slice(0, 2).toUpperCase()}
+              </div>
+            )}
+
+            <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
+              {viewingBuyerProfile.name}{viewingBuyerProfile.surname ? ` ${viewingBuyerProfile.surname}` : ''}
+            </h3>
+
+            {viewingBuyerProfile.isVerified && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#d1fae5', color: '#047857', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '9999px', marginBottom: '14px' }}>
+                <ShieldCheck style={{ width: '13px', height: '13px' }} /> Verified Member
+              </div>
+            )}
+
+            {isLoadingBuyerProfile && (
+              <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}>
+                <Loader2 style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} /> Loading latest profile...
+              </div>
+            )}
+
+            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '14px', border: '1px solid #e2e8f0', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '9px', fontSize: '13px', marginBottom: '18px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                <span style={{ color: '#64748b' }}>Email:</span>
+                <span style={{ fontWeight: 600, color: '#0f172a', wordBreak: 'break-all', textAlign: 'right' }}>{viewingBuyerProfile.email}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                <span style={{ color: '#64748b' }}>Contact:</span>
+                <span style={{ fontWeight: 700, color: '#059669', textAlign: 'right' }}>{viewingBuyerProfile.contact || 'Not provided'}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                <span style={{ color: '#64748b' }}>Location:</span>
+                <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{viewingBuyerProfile.location || 'Not provided'}</span>
+              </div>
+              {viewingBuyerProfile.countryName && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                  <span style={{ color: '#64748b' }}>Country:</span>
+                  <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{viewingBuyerProfile.countryName}</span>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setViewingBuyerProfile(null);
+              }}
+              style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Close Profile
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* MARKET ITEM LISTING CONGRATULATIONS POP-UP ANIMATION MODAL */}
       {marketCongratModalOpen && marketCongratData && (
