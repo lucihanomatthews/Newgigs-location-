@@ -656,6 +656,48 @@ export default function App() {
   const [freezeReasonMode, setFreezeReasonMode] = useState(false);
   const [referralFreezeReason, setReferralFreezeReason] = useState('');
   const [isSubmittingReferralDecision, setIsSubmittingReferralDecision] = useState(false);
+  const [referralApprovedCongratModalOpen, setReferralApprovedCongratModalOpen] = useState(false);
+  const [referralApprovedCongratData, setReferralApprovedCongratData] = useState<ReferralJoin | null>(null);
+  const shownApprovalSignatureRef = useRef<string | null>(null);
+
+  const playCelebrationChime = () => {
+    if (!soundEnabledRef.current) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const startAt = ctx.currentTime + idx * 0.08;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, startAt);
+        gain.gain.setValueAtTime(0.11, startAt);
+        gain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startAt);
+        osc.stop(startAt + 0.23);
+      });
+    } catch {
+      // Ignore audio autoplay errors
+    }
+  };
+
+  const dismissReferralApprovedCongrat = (openProfileTab = false) => {
+    if (currentUid && referralApprovedCongratData) {
+      const sig = referralApprovedCongratData.reviewedAt || referralApprovedCongratData.createdAt || 'approved';
+      try {
+        localStorage.setItem(`osm_referral_approved_ack_${currentUid}`, sig);
+      } catch {}
+    }
+    setReferralApprovedCongratModalOpen(false);
+    setReferralApprovedCongratData(null);
+    if (openProfileTab) {
+      setActiveTab('profile');
+    }
+  };
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [userCountryCode, setUserCountryCode] = useState<string>(() => detectInitialCountryCode());
   const [detectedCountryName, setDetectedCountryName] = useState<string>(() => localStorage.getItem('osm_user_country_name') || '');
@@ -1127,6 +1169,9 @@ export default function App() {
     if (!currentUid) {
       setJoinedReferrals([]);
       setMyReferralRecord(null);
+      setReferralApprovedCongratModalOpen(false);
+      setReferralApprovedCongratData(null);
+      shownApprovalSignatureRef.current = null;
       return;
     }
 
@@ -1152,10 +1197,27 @@ export default function App() {
     const myReferralDocRef = doc(db, 'referrals', currentUid);
     const unsubMyReferral = onSnapshot(myReferralDocRef, (docSnap) => {
       if (docSnap.exists()) {
-        setMyReferralRecord({
+        const record: ReferralJoin = {
           id: docSnap.id,
           ...(docSnap.data() as Omit<ReferralJoin, 'id'>)
-        });
+        };
+        setMyReferralRecord(record);
+
+        if (record.status === 'approved') {
+          const eventSig = record.reviewedAt || record.createdAt || 'approved';
+          let ackedSig: string | null = null;
+          try {
+            ackedSig = localStorage.getItem(`osm_referral_approved_ack_${currentUid}`);
+          } catch {}
+          if (ackedSig !== eventSig && shownApprovalSignatureRef.current !== eventSig) {
+            shownApprovalSignatureRef.current = eventSig;
+            setReferralApprovedCongratData(record);
+            setReferralApprovedCongratModalOpen(true);
+            playCelebrationChime();
+          }
+        } else {
+          setReferralApprovedCongratModalOpen(false);
+        }
       } else {
         setMyReferralRecord(null);
       }
@@ -5909,6 +5971,78 @@ export default function App() {
                 style={{ width: '100%', padding: '11px', backgroundColor: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
               >
                 Stay in Market
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REFERRAL APPROVED CONGRATULATIONS POP-UP ANIMATION MODAL */}
+      {referralApprovedCongratModalOpen && referralApprovedCongratData && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.68)', backdropFilter: 'blur(8px)', zIndex: 3190, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '26px', width: '100%', maxWidth: '400px', padding: '32px 24px', textAlign: 'center', boxShadow: '0 25px 55px -12px rgba(5, 150, 105, 0.38)', border: '2px solid #a7f3d0', animation: 'bounceIn 0.55s cubic-bezier(0.175, 0.885, 0.32, 1.275)', boxSizing: 'border-box', position: 'relative' }}>
+            <div style={{ position: 'relative', width: '84px', height: '84px', margin: '0 auto 14px auto', animation: 'starPop 0.55s ease-out both' }}>
+              {referralApprovedCongratData.selfieUrl ? (
+                <img
+                  src={referralApprovedCongratData.selfieUrl}
+                  alt="Approved Profile"
+                  style={{ width: '84px', height: '84px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #059669', boxShadow: '0 10px 24px rgba(5, 150, 105, 0.3)' }}
+                />
+              ) : (
+                <div style={{ width: '84px', height: '84px', borderRadius: '50%', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid #059669' }}>
+                  <ShieldCheck style={{ width: '40px', height: '40px' }} />
+                </div>
+              )}
+              <div style={{ position: 'absolute', bottom: '-2px', right: '-2px', width: '30px', height: '30px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', border: '2.5px solid #ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 3px 8px rgba(0,0,0,0.2)', animation: 'starPop 0.5s ease-out 0.18s both' }}>
+                <CheckCircle2 style={{ width: '17px', height: '17px' }} />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', marginBottom: '10px' }}>
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <Sparkles
+                  key={idx}
+                  style={{
+                    width: idx === 2 ? '24px' : '18px',
+                    height: idx === 2 ? '24px' : '18px',
+                    color: idx % 2 === 0 ? '#f59e0b' : '#10b981',
+                    animation: `starPop 0.45s ease-out ${idx * 0.08}s both`
+                  }}
+                />
+              ))}
+            </div>
+
+            <span style={{ display: 'inline-block', backgroundColor: '#d1fae5', color: '#047857', fontSize: '11px', fontWeight: 800, padding: '4px 12px', borderRadius: '9999px', letterSpacing: '0.05em', marginBottom: '10px' }}>
+              REFERRAL APPROVED
+            </span>
+
+            <h3 style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', margin: '0 0 8px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+              Congratulations! <Award style={{ width: '22px', height: '22px', color: '#f59e0b' }} />
+            </h3>
+            <p style={{ fontSize: '14px', color: '#475569', margin: '0 0 20px 0', lineHeight: 1.55 }}>
+              Great news{referralApprovedCongratData.referredName ? `, ${referralApprovedCongratData.referredName}` : ''}! Your referral verification has been <strong>approved</strong> and your account is now active.
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  dismissReferralApprovedCongrat(false);
+                }}
+                style={{ width: '100%', padding: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 6px 16px rgba(5, 150, 105, 0.35)' }}
+              >
+                <CheckCircle2 style={{ width: '17px', height: '17px' }} /> Awesome, Let&apos;s Go!
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  dismissReferralApprovedCongrat(true);
+                }}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                View My Profile
               </button>
             </div>
           </div>
