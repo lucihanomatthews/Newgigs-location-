@@ -1,0 +1,48 @@
+{
+  "entities": {
+    "userProfile": {
+      "title": "User Profile",
+      "description": "User profile with verification and selfie logo",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 64 },
+        "surname": { "type": "string", "maxLength": 64 },
+        "location": { "type": "string", "maxLength": 256 },
+        "contact": { "type": "string", "maxLength": 64 },
+        "selfieUrl": { "type": "string", "maxLength": 500000 },
+        "idDocumentUploaded": { "type": "boolean" },
+        "isVerified": { "type": "boolean" },
+        "isLocked": { "type": "boolean" }
+      },
+      "required": ["email", "name", "surname", "location", "isVerified"]
+    },
+    "serviceItem": {
+      "title": "Service Item",
+      "description": "Work trade service offered by user",
+      "type": "object",
+      "properties": {
+        "trade": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 128 },
+        "location": { "type": "string", "maxLength": 256 },
+        "contact": { "type": "string", "maxLength": 64 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "rating": { "type": "string", "maxLength": 10 },
+        "providerLogo": { "type": "string", "maxLength": 500000 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["trade", "name", "location", "contact", "lat", "lng", "userId"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/userProfile" },
+      "description": "User profile document"
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/serviceItem" },
+      "description": "Work trade services collection"
+    }
+  }
+}
