@@ -1,0 +1,6 @@
+{
+  "name": "OpenStreetMap Locator",
+  "description": "A lightweight map template featuring user location tracking using OpenStreetMap with zero API costs.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": []
+}
