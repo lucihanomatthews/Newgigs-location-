@@ -152,9 +152,21 @@ body,
   }
 }
 
+@keyframes gigsBoardSmoothIn {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.995);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .splash-motion-layer {
     animation: none !important;
   }
 }
+
 

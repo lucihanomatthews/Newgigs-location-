@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark } from 'lucide-react';
@@ -361,6 +361,9 @@ function getCurrencyForCountryCode(countryCode?: string | null, fallbackCountryN
 
 function detectInitialCountryCode(): string {
   if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem('osm_currency_manual');
+    } catch {}
     const saved = localStorage.getItem('osm_user_country_code');
     if (saved && COUNTRY_CURRENCY_MAP[saved.toUpperCase()]) {
       return saved.toUpperCase();
@@ -607,11 +610,11 @@ const FEATURE_INFO_MAP: Record<FeatureInfoKey, FeatureInfoDetails> = {
     title: 'App Settings & Preferences',
     accentColor: '#2563eb',
     bgTint: '#eff6ff',
-    description: 'Control app audio, notification filters, account status, and your active country currency.',
+    description: 'Control app audio, notification filters, account status, and view your automatically locked country currency.',
     highlights: [
       'Turn button click sounds, post notifications, or the notification bell chime on or off anytime.',
       'Choose which post types appear in your bell feed (Latest Services and/or Latest Items).',
-      'Set your local currency used across Market prices and Referral profits, or disable/enable your account anytime.'
+      'View your automatically locked country currency assigned from your location, or disable/enable your account anytime.'
     ]
   }
 };
@@ -704,7 +707,8 @@ interface ReferralJoin {
 }
 
 const MAIN_ADMIN_EMAIL = 'lucihanomatthews@gmail.com';
-const MAIN_ADMIN_DISPLAY_EMAIL = 'Lucihanomatthews@gmail.com';
+const MAIN_ADMIN_DISPLAY_NAME = 'Admin office';
+const MAIN_ADMIN_DISPLAY_EMAIL = MAIN_ADMIN_DISPLAY_NAME;
 const MAIN_ADMIN_FALLBACK_REFERRER_ID = 'MAIN_ADMIN_LUCIHANOMATTHEWS';
 const REFERRAL_RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours to respond
 const REFERRAL_WARNING_GRACE_MS = 5 * 60 * 60 * 1000; // 5 hours grace period after warning
@@ -1229,6 +1233,7 @@ export default function App() {
   const [confirmDisableAccount, setConfirmDisableAccount] = useState(false);
   const [isUpdatingAccountStatus, setIsUpdatingAccountStatus] = useState(false);
   const [seekersMilesOpen, setSeekersMilesOpen] = useState(false);
+  const [gigsMilesOpen, setGigsMilesOpen] = useState(false);
   useEffect(() => {
     if (settingsModalOpen) {
       setSettingsSubView('grid');
@@ -1241,7 +1246,7 @@ export default function App() {
   const hasReverseGeocodedGpsRef = useRef(false);
   const activeCurrency = getCurrencyForCountryCode(userCountryCode, detectedCountryName);
 
-  const applyDetectedCountry = async (countryCodeRaw: string, countryNameRaw?: string, isManualSelection = false) => {
+  const applyDetectedCountry = async (countryCodeRaw: string, countryNameRaw?: string) => {
     const codeUpper = (countryCodeRaw || '').trim().toUpperCase();
     if (!codeUpper) return;
     const mapped = getCurrencyForCountryCode(codeUpper, countryNameRaw);
@@ -1250,9 +1255,7 @@ export default function App() {
     try {
       localStorage.setItem('osm_user_country_code', mapped.countryCode);
       localStorage.setItem('osm_user_country_name', mapped.countryName);
-      if (isManualSelection) {
-        localStorage.setItem('osm_currency_manual', 'true');
-      }
+      localStorage.removeItem('osm_currency_manual');
     } catch {}
     setUserProfile(prev => ({
       ...prev,
@@ -1291,18 +1294,18 @@ export default function App() {
           const cCode = data?.address?.country_code;
           const cName = data?.address?.country;
           if (cCode) {
-            await applyDetectedCountry(cCode, cName, false);
+            await applyDetectedCountry(cCode, cName);
           } else {
-            alert('Could not determine your country from GPS coordinates.');
+            alert('Could not determine country from current GPS location. Currency remains ' + activeCurrency.code + '.');
           }
         } catch {
-          alert('Failed to detect country currency. Please select manually.');
+          alert('Failed to detect country from network. Currency remains ' + activeCurrency.code + '.');
         } finally {
           setIsDetectingCountry(false);
         }
       },
       () => {
-        alert('Unable to access your GPS location. You can select your country manually below.');
+        alert('Unable to access your GPS location. Please ensure location services are enabled.');
         setIsDetectingCountry(false);
       },
       { enableHighAccuracy: true, timeout: 10000 }
@@ -1727,6 +1730,9 @@ export default function App() {
   const [locationSuggestions, setLocationSuggestions] = useState<any[]>([]);
   const [contactInfo, setContactInfo] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [nearbyGigsDrawerOpen, setNearbyGigsDrawerOpen] = useState(false);
+  const [nearbyGigsSearchQuery, setNearbyGigsSearchQuery] = useState('');
+  const [isAutoDetectingGigLoc, setIsAutoDetectingGigLoc] = useState(false);
 
   // Success Congratulatory Pop-up State
   const [successModalOpen, setSuccessModalOpen] = useState(false);
@@ -2498,7 +2504,7 @@ export default function App() {
           if (mergedData.isVerified) {
             setAuthStep('verified_profile');
             if (mergedData.isFrozen && !isMainAdminEmail(firebaseUser.email)) {
-              setRegistrationGateNotice('Your account is frozen after receiving 3 referral response warnings. Please contact Lucihanomatthews@gmail.com for review.');
+              setRegistrationGateNotice(`Your account is frozen after receiving 3 referral response warnings. Please contact ${MAIN_ADMIN_DISPLAY_NAME} for review.`);
               setActiveTab('profile');
             } else if (mergedData.accountDisabled) {
               setRegistrationGateNotice('Your account is currently disabled. You can re-enable it anytime below or in Settings.');
@@ -2566,7 +2572,7 @@ export default function App() {
             }
           } else {
             const adminUserSnap = await getDocs(
-              query(collection(db, 'users'), where('email', 'in', [MAIN_ADMIN_EMAIL, MAIN_ADMIN_DISPLAY_EMAIL]), limit(1))
+              query(collection(db, 'users'), where('email', 'in', [MAIN_ADMIN_EMAIL, 'Lucihanomatthews@gmail.com']), limit(1))
             ).catch(() => null);
             if (adminUserSnap && !adminUserSnap.empty) {
               const resolvedUid = adminUserSnap.docs[0].id;
@@ -2700,7 +2706,7 @@ export default function App() {
                 id: `warn_${r.id}`,
                 referralId: r.id,
                 referredName: label.slice(0, 128),
-                reason: 'Failed to respond within 24h + 5h warning period; referral transferred to Lucihanomatthews@gmail.com.',
+                reason: `Failed to respond within 24h + 5h warning period; referral transferred to ${MAIN_ADMIN_DISPLAY_NAME}.`,
                 issuedAt: nowIso
               });
             }
@@ -3947,7 +3953,7 @@ export default function App() {
       return;
     }
     if (userProfile.isFrozen && !isMainAdmin) {
-      alert(userProfile.frozenReason || 'Your account is frozen after receiving 3 warnings. Please contact Lucihanomatthews@gmail.com.');
+      alert(userProfile.frozenReason || `Your account is frozen after receiving 3 warnings. Please contact ${MAIN_ADMIN_DISPLAY_NAME}.`);
       return;
     }
     if (myReferralRecord?.status === 'frozen') {
@@ -3990,6 +3996,38 @@ export default function App() {
     } catch (err) {
       console.error('Suggestion error:', err);
     }
+  };
+
+  const handleAutoDetectGigLocation = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser.');
+      return;
+    }
+    setIsAutoDetectingGigLoc(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude, longitude } = pos.coords;
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
+          const data = await res.json();
+          if (data && data.display_name) {
+            setLocationInput(data.display_name);
+          } else {
+            setLocationInput(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
+          }
+          setLocationSuggestions([]);
+        } catch {
+          setLocationInput(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
+        } finally {
+          setIsAutoDetectingGigLoc(false);
+        }
+      },
+      () => {
+        alert('Unable to retrieve your current location.');
+        setIsAutoDetectingGigLoc(false);
+      },
+      { enableHighAccuracy: true }
+    );
   };
 
   const handleProfileLocationInputChange = async (val: string) => {
@@ -4158,7 +4196,17 @@ export default function App() {
         createdAt: new Date().toISOString()
       };
       await addDoc(collection(db, 'services'), newService);
-      setSuccessMessage('Your service has been successfully created, set online, and pinned to the map and Seekers feed!');
+      setSuccessMessage('Your GiG post has been created and is now pinned to the map at your chosen location for all users to see!');
+
+      // Switch to GiGs map tab and smoothly fly to the newly created gig's coordinates
+      setActiveTab('gigs');
+      if (mapInstanceRef.current && isFinite(lat) && isFinite(lng)) {
+        setTimeout(() => {
+          try {
+            mapInstanceRef.current?.flyTo([lat, lng], 16, { animate: true, duration: 1 });
+          } catch {}
+        }, 400);
+      }
     }
 
     setIsCreating(false);
@@ -4197,7 +4245,7 @@ export default function App() {
     const activeUid = currentUid || auth.currentUser?.uid;
     if (!activeUid || service.userId !== activeUid) return;
     if (userProfile.isFrozen && !isMainAdmin) {
-      alert(userProfile.frozenReason || 'Your account is frozen after 3 warnings. Services cannot go online until reviewed by Lucihanomatthews@gmail.com.');
+      alert(userProfile.frozenReason || `Your account is frozen after 3 warnings. Services cannot go online until reviewed by ${MAIN_ADMIN_DISPLAY_NAME}.`);
       return;
     }
     const isCurrentlyOnline = service.isOnline !== false;
@@ -4288,7 +4336,7 @@ export default function App() {
     }
     if (userProfile.isFrozen && !isMainAdmin) {
       setActiveTab('profile');
-      alert(userProfile.frozenReason || 'Your account is frozen after receiving 3 warnings. Contact Lucihanomatthews@gmail.com to review.');
+      alert(userProfile.frozenReason || `Your account is frozen after receiving 3 warnings. Contact ${MAIN_ADMIN_DISPLAY_NAME} to review.`);
       return;
     }
     if (!userProfile.isVerified) {
@@ -4613,6 +4661,50 @@ export default function App() {
 
   const filteredServices = filteredServicesWithDistance.map(entry => entry.service);
 
+  const availableNearbyGigs = useMemo(() => {
+    return services
+      .filter(s => s.isOnline !== false)
+      .map(s => {
+        const sLat = Number(s.lat);
+        const sLng = Number(s.lng);
+        const distMiles =
+          userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]) && isFinite(sLat) && isFinite(sLng)
+            ? calculateDistanceMiles(userLatLng[0], userLatLng[1], sLat, sLng)
+            : null;
+        return { service: s, distMiles };
+      })
+      .filter(({ service, distMiles }) => {
+        if (distMiles !== null && distMiles > nearbyMilesRadius) return false;
+        const q = nearbyGigsSearchQuery.trim().toLowerCase();
+        if (!q) return true;
+        return (
+          service.name.toLowerCase().includes(q) ||
+          service.trade.toLowerCase().includes(q) ||
+          service.location.toLowerCase().includes(q) ||
+          (service.description || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (a.distMiles !== null && b.distMiles !== null) return a.distMiles - b.distMiles;
+        return 0;
+      });
+  }, [services, userLatLng, nearbyMilesRadius, nearbyGigsSearchQuery]);
+
+  const handleViewGigOnMap = (service: ServiceItem) => {
+    playClickSound();
+    setNearbyGigsDrawerOpen(false);
+    const sLat = Number(service.lat);
+    const sLng = Number(service.lng);
+    if (mapInstanceRef.current && isFinite(sLat) && isFinite(sLng)) {
+      try {
+        mapInstanceRef.current.flyTo([sLat, sLng], 16, { animate: true, duration: 0.8 });
+      } catch {}
+    }
+    setTimeout(() => {
+      setSelectedServiceProfile(service);
+    }, 450);
+  };
+
   const visiblePostNotifications = notificationsEnabled
     ? postNotifications.filter(n =>
         !clearedNotifIds.includes(n.id) &&
@@ -4681,7 +4773,7 @@ export default function App() {
       return;
     }
     if (userProfile.isFrozen && !isMainAdmin) {
-      alert(userProfile.frozenReason || 'Your account is frozen after receiving 3 warnings. Please contact Lucihanomatthews@gmail.com.');
+      alert(userProfile.frozenReason || `Your account is frozen after receiving 3 warnings. Please contact ${MAIN_ADMIN_DISPLAY_NAME}.`);
       return;
     }
     if (myReferralRecord?.status === 'frozen') {
@@ -6197,6 +6289,43 @@ export default function App() {
             </div>
           )}
 
+          {/* Bottom-Left Floating "Create GiG" Button in GiGs Map Feature */}
+          {!navigationActive && !searchOpen && (
+            <div style={{ position: 'absolute', bottom: '86px', left: '18px', zIndex: 1400, transform: 'translate3d(0, 0, 0)' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  handleCreateService();
+                }}
+                style={{
+                  height: '46px',
+                  borderRadius: '9999px',
+                  backgroundColor: '#000000',
+                  color: '#ffffff',
+                  border: '2px solid rgba(255, 255, 255, 0.95)',
+                  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '0 16px',
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  cursor: 'pointer',
+                  transition: 'transform 0.15s ease, box-shadow 0.15s ease'
+                }}
+                title="Create a GiG Post on Map"
+                aria-label="Create a GiG Post on Map"
+              >
+                <div style={{ width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#ffffff', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Plus style={{ width: '15px', height: '15px', strokeWidth: 3 }} />
+                </div>
+                <span>Create GiG</span>
+              </button>
+            </div>
+          )}
+
           {/* Pending Market Requests Floating Pill on Map for Item Owners */}
           {!navigationActive && !searchOpen && incomingMarketRequests.some(r => r.status === 'pending') && (
             <button
@@ -6450,6 +6579,242 @@ export default function App() {
               </div>
             );
           })()}
+
+          {/* AVAILABLE NEARBY GIGS SHEET (Toggled by clicking GiGs icon in the bottom menu bar) */}
+          {nearbyGigsDrawerOpen && activeTab === 'gigs' && (
+            <>
+              {/* Subtle backdrop over map */}
+              <div
+                onClick={() => {
+                  playClickSound();
+                  setNearbyGigsDrawerOpen(false);
+                }}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  backgroundColor: 'rgba(15, 23, 42, 0.38)',
+                  backdropFilter: 'blur(3px)',
+                  zIndex: 1440,
+                  animation: 'fadeIn 0.2s ease-out'
+                }}
+              />
+
+              {/* Slide-Up Bottom Sheet */}
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  bottom: '80px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  width: 'calc(100% - 24px)',
+                  maxWidth: '520px',
+                  maxHeight: '68vh',
+                  backgroundColor: '#ffffff',
+                  borderRadius: '24px',
+                  boxShadow: '0 24px 50px rgba(0, 0, 0, 0.35)',
+                  border: '1px solid #e2e8f0',
+                  zIndex: 1450,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden',
+                  boxSizing: 'border-box',
+                  animation: 'bounceIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)'
+                }}
+              >
+                {/* Sheet Header */}
+                <div style={{ padding: '14px 18px 12px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#ffffff', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ width: '32px', height: '32px', borderRadius: '10px', backgroundColor: '#000000', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Briefcase style={{ width: '16px', height: '16px' }} />
+                    </div>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '15px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                          Available Nearby GiGs
+                        </h3>
+                        <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '9999px', backgroundColor: '#d1fae5', color: '#047857' }}>
+                          {availableNearbyGigs.length} Online
+                        </span>
+                      </div>
+                      <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
+                        {userLatLng ? `Within ${nearbyMilesRadius} miles of your location` : `All available online gigs`}
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        handleCreateService();
+                      }}
+                      style={{ padding: '6px 11px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                      title="Create GiG Post"
+                    >
+                      <Plus style={{ width: '13px', height: '13px' }} />
+                      <span>Post GiG</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setNearbyGigsDrawerOpen(false);
+                      }}
+                      style={{ width: '30px', height: '30px', borderRadius: '8px', backgroundColor: '#f1f5f9', color: '#475569', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                      title="Close"
+                      aria-label="Close Nearby GiGs"
+                    >
+                      <X style={{ width: '16px', height: '16px' }} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filter Search Input */}
+                <div style={{ padding: '8px 18px', backgroundColor: '#f8fafc', borderBottom: '1px solid #f1f5f9', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', backgroundColor: '#ffffff', borderRadius: '10px', padding: '6px 12px', border: '1px solid #e2e8f0', gap: '8px' }}>
+                    <Search style={{ width: '14px', height: '14px', color: '#64748b', flexShrink: 0 }} />
+                    <input
+                      type="text"
+                      value={nearbyGigsSearchQuery}
+                      onChange={(e) => setNearbyGigsSearchQuery(e.target.value)}
+                      placeholder="Filter nearby gigs by trade, name, or area..."
+                      style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '12px', color: '#0f172a' }}
+                    />
+                    {nearbyGigsSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setNearbyGigsSearchQuery('')}
+                        style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}
+                      >
+                        <X style={{ width: '13px', height: '13px' }} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Scrollable Nearby GiGs Cards List */}
+                <div style={{ flex: 1, overflowY: 'auto', padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: '10px', boxSizing: 'border-box' }}>
+                  {availableNearbyGigs.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '28px 16px', color: '#64748b' }}>
+                      <Briefcase style={{ width: '36px', height: '36px', color: '#94a3b8', margin: '0 auto 8px auto' }} />
+                      <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>
+                        No nearby gigs found
+                      </h4>
+                      <p style={{ fontSize: '12px', margin: '0 0 14px 0', lineHeight: 1.45 }}>
+                        {nearbyGigsSearchQuery ? 'No gigs match your search filter.' : `No online gigs found within ${nearbyMilesRadius} miles. Be the first to post a GiG in your area!`}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleCreateService();
+                        }}
+                        style={{ padding: '8px 16px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Plus style={{ width: '14px', height: '14px' }} /> Create a GiG Post
+                      </button>
+                    </div>
+                  ) : (
+                    availableNearbyGigs.map(({ service, distMiles }: { service: ServiceItem; distMiles: number | null }) => {
+                      return (
+                        <div
+                          key={service.id}
+                          style={{
+                            backgroundColor: '#ffffff',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '16px',
+                            padding: '12px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '8px',
+                            boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                            transition: 'border-color 0.15s ease'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                              {service.providerLogo ? (
+                                <img
+                                  src={service.providerLogo}
+                                  alt={service.name}
+                                  style={{ width: '40px', height: '40px', borderRadius: '10px', objectFit: 'cover', border: '1px solid #e2e8f0', flexShrink: 0 }}
+                                />
+                              ) : (
+                                <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#0f172a', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', fontWeight: 800, flexShrink: 0 }}>
+                                  {service.trade.slice(0, 1)}
+                                </div>
+                              )}
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {service.name}
+                                  </span>
+                                  <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#f1f5f9', color: '#334155', padding: '1px 6px', borderRadius: '6px' }}>
+                                    {service.trade}
+                                  </span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px', fontSize: '11px', color: '#64748b' }}>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', color: '#b45309', fontWeight: 700 }}>
+                                    <Star style={{ width: '11px', height: '11px', fill: '#f59e0b', color: '#f59e0b' }} />
+                                    {service.rating || '5.0'}
+                                  </span>
+                                  <span>•</span>
+                                  <span>{service.completedGigs || 0} GiGs</span>
+                                  {distMiles !== null && (
+                                    <>
+                                      <span>•</span>
+                                      <span style={{ color: '#059669', fontWeight: 700 }}>
+                                        {distMiles.toFixed(1)} mi away
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {service.description && (
+                            <p style={{ fontSize: '11.5px', color: '#475569', margin: 0, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                              {service.description}
+                            </p>
+                          )}
+
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingTop: '6px', borderTop: '1px solid #f8fafc' }}>
+                            <span style={{ fontSize: '11px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '170px' }}>
+                              📍 {service.location}
+                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                              <button
+                                type="button"
+                                onClick={() => handleViewGigOnMap(service)}
+                                style={{ padding: '6px 11px', backgroundColor: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <MapPin style={{ width: '12px', height: '12px', color: '#2563eb' }} />
+                                <span>View on Map</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setNearbyGigsDrawerOpen(false);
+                                  handleHireService(service);
+                                }}
+                                style={{ padding: '6px 12px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <CheckCircle2 style={{ width: '12px', height: '12px', color: '#34d399' }} />
+                                <span>Hire</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Seekers Tab - Fixed Search Header with Scrollable Cards Below & Hire / View Profile */}
@@ -8646,7 +9011,9 @@ export default function App() {
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs sm:text-[13px]" style={{ color: '#64748b' }}>
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{userProfile.email}</span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+                              {isMainAdmin ? MAIN_ADMIN_DISPLAY_NAME : userProfile.email}
+                            </span>
                             {userProfile.location && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -8805,7 +9172,7 @@ export default function App() {
                       {userProfile.frozenReason || 'Your account has been frozen after receiving 3 warnings for not responding to referrals within the 24-hour + 5-hour window.'}
                     </div>
                     <div style={{ fontSize: '12px', color: '#7f1d1d' }}>
-                      Contact the main account ({MAIN_ADMIN_DISPLAY_EMAIL}) for review and account reinstatement.
+                      Contact {MAIN_ADMIN_DISPLAY_NAME} for review and account reinstatement.
                     </div>
                   </div>
                 )}
@@ -9646,7 +10013,7 @@ export default function App() {
           <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '480px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', position: 'relative', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px' }}>
               <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Briefcase style={{ width: '20px', height: '20px', color: '#2563eb' }} /> {editingService ? 'Edit Work Trade Service' : 'Create Work Trade Service'}
+                <Briefcase style={{ width: '20px', height: '20px', color: '#2563eb' }} /> {editingService ? 'Edit GiG Post' : 'Create GiG Post'}
               </h3>
               <button
                 type="button"
@@ -9703,9 +10070,23 @@ export default function App() {
                 />
               </div>
 
-              {/* Location with Suggestions */}
+              {/* Location with Suggestions & GPS Auto-detect */}
               <div style={{ position: 'relative' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Location (City, Area, or Province)</label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Chosen Location (City, Area, or Address)</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleAutoDetectGigLocation();
+                    }}
+                    disabled={isAutoDetectingGigLoc}
+                    style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
+                  >
+                    <Compass style={{ width: '13px', height: '13px' }} />
+                    {isAutoDetectingGigLoc ? 'Detecting...' : 'Use Current GPS'}
+                  </button>
+                </div>
                 <input
                   type="text"
                   required
@@ -9749,9 +10130,9 @@ export default function App() {
               <button
                 type="submit"
                 disabled={isCreating}
-                style={{ width: '100%', padding: '12px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '15px', fontWeight: 700, cursor: 'pointer', marginTop: '8px', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '15px', fontWeight: 700, cursor: 'pointer', marginTop: '8px', boxShadow: '0 4px 14px rgba(15, 23, 42, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
               >
-                {isCreating ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : (editingService ? 'Save Changes' : 'Create Service')}
+                {isCreating ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : (editingService ? 'Save GiG Changes' : 'Post GiG to Map')}
               </button>
             </form>
           </div>
@@ -10546,7 +10927,7 @@ export default function App() {
             <div style={{ padding: '12px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '12px', fontSize: '12.5px', color: '#991b1b', marginBottom: '16px', fontVariantNumeric: 'tabular-nums' }}>
               <strong>Warning Status:</strong> {referralSlaForfeitModalData.warningCount} / {MAX_REFERRAL_WARNINGS} Warnings
               {referralSlaForfeitModalData.isNowFrozen
-                ? ' — Your account is now frozen and services have been taken offline until reviewed by Lucihanomatthews@gmail.com.'
+                ? ` — Your account is now frozen and services have been taken offline until reviewed by ${MAIN_ADMIN_DISPLAY_NAME}.`
                 : ' — Reaching 3 warnings will automatically freeze your account.'}
             </div>
             <button
@@ -10616,10 +10997,10 @@ export default function App() {
             <div style={{ padding: '18px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '13px', color: '#334155', lineHeight: 1.55 }}>
               <div>
                 <h4 style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
-                  1. Main Administrative Account
+                  1. Main Administrative Office
                 </h4>
                 <p style={{ margin: 0 }}>
-                  <strong>{MAIN_ADMIN_DISPLAY_EMAIL}</strong> is the main administrative account for NewGiGs and receives and oversees referrals invited through users&apos; invite links across the platform.
+                  <strong>{MAIN_ADMIN_DISPLAY_NAME}</strong> is the main administrative office for NewGiGs and receives and oversees referrals invited through users&apos; invite links across the platform.
                 </p>
               </div>
               <div>
@@ -11217,7 +11598,7 @@ export default function App() {
                     <div style={{ fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <span style={{ color: '#64748b', fontSize: '10px' }}>Account Email</span>
                       <strong style={{ color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {userProfile.email || auth.currentUser?.email || 'Not signed in'}
+                        {isMainAdmin ? MAIN_ADMIN_DISPLAY_NAME : (userProfile.email || auth.currentUser?.email || 'Not signed in')}
                       </strong>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid #f1f5f9' }}>
@@ -14088,6 +14469,16 @@ export default function App() {
             setActiveTab('profile');
             return;
           }
+          if (tab === 'gigs') {
+            if (activeTab === 'gigs') {
+              setNearbyGigsDrawerOpen(prev => !prev);
+            } else {
+              setActiveTab('gigs');
+              setNearbyGigsDrawerOpen(true);
+            }
+            return;
+          }
+          setNearbyGigsDrawerOpen(false);
           setActiveTab(tab);
         };
         const blackPrimary = '#000000';
@@ -14177,7 +14568,7 @@ export default function App() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-around',
-              zIndex: 1000
+              zIndex: 1600
             }}
           >
             {navTabs.map((tab) => {
