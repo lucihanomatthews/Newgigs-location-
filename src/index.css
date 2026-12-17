@@ -65,6 +65,16 @@
   72% { transform: rotate(-4deg); }
 }
 
+@keyframes bellDance {
+  0%, 100% { transform: translateY(0) rotate(0deg) scale(1); }
+  12% { transform: translateY(-2.5px) rotate(18deg) scale(1.08); }
+  24% { transform: translateY(0) rotate(-16deg) scale(1.06); }
+  36% { transform: translateY(-3px) rotate(15deg) scale(1.09); }
+  48% { transform: translateY(0) rotate(-13deg) scale(1.05); }
+  60% { transform: translateY(-2px) rotate(9deg) scale(1.04); }
+  72% { transform: translateY(0) rotate(-6deg) scale(1.02); }
+}
+
 @keyframes splashWallpaperDrift {
   0% {
     transform: scale(1.16) translate3d(-2.5%, -1.5%, 0);

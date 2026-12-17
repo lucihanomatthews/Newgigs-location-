@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone } from 'lucide-react';
+import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark } from 'lucide-react';
 
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
@@ -754,6 +754,44 @@ function compressImageDataUrl(dataUrl: string, maxDim = 900, quality = 0.76): Pr
   });
 }
 
+interface BankTransferDetails {
+  bankName: string;
+  accountHolder: string;
+  accountNumber: string;
+  routingOrBranchCode: string;
+  paymentReference: string;
+  updatedAt?: string;
+}
+
+const EMPTY_BANK_DETAILS: BankTransferDetails = {
+  bankName: '',
+  accountHolder: '',
+  accountNumber: '',
+  routingOrBranchCode: '',
+  paymentReference: ''
+};
+
+function loadCachedBankDetails(uid?: string | null): BankTransferDetails {
+  try {
+    const keys = uid ? [`osm_bank_transfer_details_${uid}`, 'osm_bank_transfer_details'] : ['osm_bank_transfer_details'];
+    for (const k of keys) {
+      const saved = localStorage.getItem(k);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          bankName: String(parsed.bankName || ''),
+          accountHolder: String(parsed.accountHolder || ''),
+          accountNumber: String(parsed.accountNumber || ''),
+          routingOrBranchCode: String(parsed.routingOrBranchCode || ''),
+          paymentReference: String(parsed.paymentReference || ''),
+          updatedAt: parsed.updatedAt ? String(parsed.updatedAt) : undefined
+        };
+      }
+    }
+  } catch {}
+  return { ...EMPTY_BANK_DETAILS };
+}
+
 interface UserProfile {
   email: string;
   name: string;
@@ -773,6 +811,9 @@ interface UserProfile {
   notifyItemsEnabled?: boolean;
   notificationSoundEnabled?: boolean;
   nearbyMilesRadius?: number;
+  accountDisabled?: boolean;
+  accountDisabledAt?: string;
+  bankTransferDetails?: BankTransferDetails;
 }
 
 const WORK_TRADES = [
@@ -836,7 +877,7 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [activeTab, setActiveTab] = useState<'seekers' | 'referrals' | 'gigs' | 'market' | 'profile'>('gigs');
+  const [activeTab, setActiveTab] = useState<'seekers' | 'referrals' | 'gigs' | 'market' | 'profile'>('profile');
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
   const [splashFadingOut, setSplashFadingOut] = useState(false);
   const [splashWallpaperError, setSplashWallpaperError] = useState(false);
@@ -942,6 +983,9 @@ export default function App() {
   // Auth / Verification flow steps: 'signin' | 'verify_selfie' | 'verify_id' | 'verified_profile'
   const [authStep, setAuthStep] = useState<'signin' | 'verify_selfie' | 'verify_id' | 'verified_profile'>('signin');
   const [currentUid, setCurrentUid] = useState<string | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
+  const [registrationGateNotice, setRegistrationGateNotice] = useState('');
+  const hasAutoRoutedRegisteredRef = useRef(false);
 
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -950,7 +994,7 @@ export default function App() {
   const [tempSelfie, setTempSelfie] = useState<string | null>(null);
   const [idFileName, setIdFileName] = useState('');
   const [uploadedIdDocs, setUploadedIdDocs] = useState<ReferralIdDocument[]>([]);
-  const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin');
+  const [authMode, setAuthMode] = useState<'signin' | 'register'>('register');
 
   // Referral invite link & joined referral review state
   const [invitedByUid, setInvitedByUid] = useState<string>(() => {
@@ -983,9 +1027,84 @@ export default function App() {
   });
   const [subscriptionFeeModalOpen, setSubscriptionFeeModalOpen] = useState(false);
   const [tempFeeInput, setTempFeeInput] = useState('');
+  const [referralTrialDays, setReferralTrialDays] = useState<number>(() => {
+    const saved = localStorage.getItem('osm_referral_trial_days');
+    if (saved !== null) {
+      const parsed = parseInt(saved, 10);
+      if (!isNaN(parsed) && parsed >= 0 && parsed <= 365) return parsed;
+    }
+    return 30;
+  });
+  const [tempTrialDaysInput, setTempTrialDaysInput] = useState<string>(() => {
+    const saved = localStorage.getItem('osm_referral_trial_days');
+    return saved !== null ? saved : '30';
+  });
+  const [trialDaysSavedFeedback, setTrialDaysSavedFeedback] = useState(false);
   const [referralLinkHidden, setReferralLinkHidden] = useState<boolean>(() => localStorage.getItem('osm_ref_link_hidden') === 'true');
   const [referralsMenuOpen, setReferralsMenuOpen] = useState(false);
-  const [referralsPhoneSubView, setReferralsPhoneSubView] = useState<'grid' | 'invite' | 'profit' | 'standing' | 'safety'>('grid');
+  const [referralsPhoneSubView, setReferralsPhoneSubView] = useState<'grid' | 'invite' | 'profit' | 'standing' | 'safety' | 'trial' | 'bank'>('grid');
+  const [bankTransferDetails, setBankTransferDetails] = useState<BankTransferDetails>(() => loadCachedBankDetails());
+  const [bankForm, setBankForm] = useState<BankTransferDetails>(() => loadCachedBankDetails());
+  const [isSavingBankDetails, setIsSavingBankDetails] = useState(false);
+  const [bankSavedFeedback, setBankSavedFeedback] = useState(false);
+  const [copiedBankDetails, setCopiedBankDetails] = useState(false);
+  const [referrerBankDetails, setReferrerBankDetails] = useState<BankTransferDetails | null>(null);
+  const [isLoadingReferrerBank, setIsLoadingReferrerBank] = useState(false);
+
+  const handleSaveBankTransferDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sanitized: BankTransferDetails = {
+      bankName: (bankForm.bankName || '').trim().slice(0, 128),
+      accountHolder: (bankForm.accountHolder || '').trim().slice(0, 128),
+      accountNumber: (bankForm.accountNumber || '').trim().slice(0, 64),
+      routingOrBranchCode: (bankForm.routingOrBranchCode || '').trim().slice(0, 64),
+      paymentReference: (bankForm.paymentReference || '').trim().slice(0, 200),
+      updatedAt: new Date().toISOString()
+    };
+    if (!sanitized.bankName || !sanitized.accountHolder || !sanitized.accountNumber) {
+      return;
+    }
+    setIsSavingBankDetails(true);
+    setBankSavedFeedback(false);
+    setBankTransferDetails(sanitized);
+    setBankForm(sanitized);
+    try {
+      const uid = auth.currentUser?.uid || currentUid;
+      localStorage.setItem('osm_bank_transfer_details', JSON.stringify(sanitized));
+      if (uid) {
+        localStorage.setItem(`osm_bank_transfer_details_${uid}`, JSON.stringify(sanitized));
+      }
+    } catch {}
+
+    setUserProfile(prev => ({ ...prev, bankTransferDetails: sanitized }));
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'users', auth.currentUser.uid), {
+          email: userProfile.email || auth.currentUser.email || '',
+          bankTransferDetails: sanitized
+        }, { merge: true });
+      } catch (err) {
+        console.warn('Could not sync bank transfer details to Firestore:', err);
+      }
+    }
+    setIsSavingBankDetails(false);
+    setBankSavedFeedback(true);
+  };
+
+  const handleCopyBankDetails = async (details: BankTransferDetails) => {
+    const lines = [
+      `Bank: ${details.bankName}`,
+      `Account Holder: ${details.accountHolder}`,
+      `Account Number / IBAN: ${details.accountNumber}`,
+      details.routingOrBranchCode ? `Branch / Routing / SWIFT: ${details.routingOrBranchCode}` : '',
+      details.paymentReference ? `Reference: ${details.paymentReference}` : ''
+    ].filter(Boolean).join('\n');
+    try {
+      await navigator.clipboard.writeText(lines);
+      setCopiedBankDetails(true);
+      setTimeout(() => setCopiedBankDetails(false), 2000);
+    } catch {}
+  };
 
   const handleDownloadFile = (dataUrl: string, fileName: string) => {
     try {
@@ -1001,10 +1120,11 @@ export default function App() {
   };
 
   const getSubscriptionCountdown = (createdAt?: string) => {
+    if (referralTrialDays <= 0) return '0d Trial (Active Sub)';
     const start = createdAt ? new Date(createdAt).getTime() : Date.now() - 86400000;
-    const expiry = start + (30 * 24 * 60 * 60 * 1000);
+    const expiry = start + (referralTrialDays * 24 * 60 * 60 * 1000);
     const diff = expiry - Date.now();
-    if (diff <= 0) return 'Renewal Due / Active';
+    if (diff <= 0) return 'Trial Ended / Renewal Due';
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
     const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
@@ -1061,6 +1181,16 @@ export default function App() {
     }
   };
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsSubView, setSettingsSubView] = useState<'grid' | 'sounds' | 'notifications' | 'distance' | 'currency' | 'account'>('grid');
+  const [confirmDisableAccount, setConfirmDisableAccount] = useState(false);
+  const [isUpdatingAccountStatus, setIsUpdatingAccountStatus] = useState(false);
+  const [seekersMilesOpen, setSeekersMilesOpen] = useState(false);
+  useEffect(() => {
+    if (settingsModalOpen) {
+      setSettingsSubView('grid');
+      setConfirmDisableAccount(false);
+    }
+  }, [settingsModalOpen]);
   const [userCountryCode, setUserCountryCode] = useState<string>(() => detectInitialCountryCode());
   const [detectedCountryName, setDetectedCountryName] = useState<string>(() => localStorage.getItem('osm_user_country_name') || '');
   const [isDetectingCountry, setIsDetectingCountry] = useState(false);
@@ -1284,11 +1414,78 @@ export default function App() {
     setUserProfile(prev => ({ ...prev, ...patch }));
     if (auth.currentUser) {
       try {
-        await setDoc(doc(db, 'users', auth.currentUser.uid), patch, { merge: true });
+        const safeEmail = userProfile.email || auth.currentUser.email || 'user@app';
+        await setDoc(doc(db, 'users', auth.currentUser.uid), { email: safeEmail, ...patch }, { merge: true });
       } catch (err) {
         console.warn('Could not sync preference to profile:', err);
       }
     }
+  };
+
+  const handleToggleAccountDisabled = async (disable: boolean) => {
+    const uid = auth.currentUser?.uid || currentUid;
+    if (!uid) return;
+    setIsUpdatingAccountStatus(true);
+    const disabledAt = disable ? new Date().toISOString() : '';
+    const updatedProfile: UserProfile = {
+      ...userProfile,
+      accountDisabled: disable,
+      accountDisabledAt: disabledAt
+    };
+    setUserProfile(updatedProfile);
+    setProfileForm(updatedProfile);
+    setConfirmDisableAccount(false);
+
+    try {
+      localStorage.setItem(`osm_user_profile_cache_${uid}`, JSON.stringify(updatedProfile));
+    } catch {}
+
+    try {
+      const safeEmail = updatedProfile.email || auth.currentUser?.email || 'user@app';
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          email: safeEmail,
+          accountDisabled: disable,
+          accountDisabledAt: disabledAt
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Could not update account disabled state in Firestore:', err);
+    }
+
+    try {
+      const userServicesSnap = await getDocs(
+        query(collection(db, 'services'), where('userId', '==', uid))
+      );
+      const statusPromises: Promise<void>[] = [];
+      userServicesSnap.forEach((svcDoc) => {
+        statusPromises.push(
+          updateDoc(doc(db, 'services', svcDoc.id), {
+            isOnline: !disable,
+            manuallyOffline: disable
+          })
+        );
+      });
+      if (statusPromises.length > 0) {
+        await Promise.all(statusPromises);
+      }
+    } catch (err) {
+      console.warn('Could not update services status for account toggle:', err);
+    }
+
+    if (disable) {
+      clearNavigationFromMap();
+      setNavigationActive(false);
+      setRegistrationGateNotice('Your account is currently disabled. You can re-enable it anytime below or in Settings.');
+      setActiveTab('profile');
+    } else {
+      setRegistrationGateNotice('');
+      setSuccessMessage('Your account has been re-enabled!');
+      setSuccessModalOpen(true);
+    }
+    setIsUpdatingAccountStatus(false);
   };
 
   const handleToggleNotifications = (nextVal: boolean) => {
@@ -1472,6 +1669,7 @@ export default function App() {
   const [isSatellite, setIsSatellite] = useState(true); // Start with satellite view by default
   const [userLatLng, setUserLatLng] = useState<[number, number] | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [mapSearchSuggestions, setMapSearchSuggestions] = useState<any[]>([]);
 
   // Create / Edit / Delete Service Modal State
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -2065,19 +2263,56 @@ export default function App() {
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       setCurrentUid(firebaseUser ? firebaseUser.uid : null);
-      if (!firebaseUser) return;
+      setAuthResolved(true);
+      if (!firebaseUser) {
+        hasAutoRoutedRegisteredRef.current = false;
+        setAuthStep('signin');
+        setActiveTab('profile');
+        setBankTransferDetails({ ...EMPTY_BANK_DETAILS });
+        setBankForm({ ...EMPTY_BANK_DETAILS });
+        setReferrerBankDetails(null);
+        return;
+      }
+
+      const cachedUserBank = loadCachedBankDetails(firebaseUser.uid);
+      if (cachedUserBank.accountNumber) {
+        setBankTransferDetails(cachedUserBank);
+        setBankForm(cachedUserBank);
+      }
 
       const cacheKey = `osm_user_profile_cache_${firebaseUser.uid}`;
+      let cachedVerified = false;
       try {
         const cached = localStorage.getItem(cacheKey);
         if (cached) {
           const parsed = JSON.parse(cached);
           setUserProfile(parsed);
           setProfileForm(parsed);
-          if (parsed.isVerified) setAuthStep('verified_profile');
+          if (parsed.bankTransferDetails?.accountNumber) {
+            const normalized = {
+              bankName: String(parsed.bankTransferDetails.bankName || ''),
+              accountHolder: String(parsed.bankTransferDetails.accountHolder || ''),
+              accountNumber: String(parsed.bankTransferDetails.accountNumber || ''),
+              routingOrBranchCode: String(parsed.bankTransferDetails.routingOrBranchCode || ''),
+              paymentReference: String(parsed.bankTransferDetails.paymentReference || ''),
+              updatedAt: parsed.bankTransferDetails.updatedAt ? String(parsed.bankTransferDetails.updatedAt) : undefined
+            };
+            setBankTransferDetails(normalized);
+            setBankForm(normalized);
+          }
+          if (parsed.isVerified) {
+            cachedVerified = true;
+            setAuthStep('verified_profile');
+            setRegistrationGateNotice('');
+            if (!hasAutoRoutedRegisteredRef.current) {
+              hasAutoRoutedRegisteredRef.current = true;
+              setActiveTab('gigs');
+            }
+          }
         }
       } catch {}
 
+      let isAccountCurrentlyDisabled = Boolean(userProfile.accountDisabled);
       try {
         const userDocRef = doc(db, 'users', firebaseUser.uid);
         const userDoc = await getDoc(userDocRef);
@@ -2089,8 +2324,25 @@ export default function App() {
           const mergedData = (!data.isVerified && !data.referredBy && validReferrer)
             ? { ...data, referredBy: validReferrer }
             : data;
+          isAccountCurrentlyDisabled = Boolean(mergedData.accountDisabled);
           setUserProfile(mergedData);
           setProfileForm(mergedData);
+          if (mergedData.bankTransferDetails?.accountNumber) {
+            const normalized = {
+              bankName: String(mergedData.bankTransferDetails.bankName || ''),
+              accountHolder: String(mergedData.bankTransferDetails.accountHolder || ''),
+              accountNumber: String(mergedData.bankTransferDetails.accountNumber || ''),
+              routingOrBranchCode: String(mergedData.bankTransferDetails.routingOrBranchCode || ''),
+              paymentReference: String(mergedData.bankTransferDetails.paymentReference || ''),
+              updatedAt: mergedData.bankTransferDetails.updatedAt ? String(mergedData.bankTransferDetails.updatedAt) : undefined
+            };
+            setBankTransferDetails(normalized);
+            setBankForm(normalized);
+            try {
+              localStorage.setItem(`osm_bank_transfer_details_${firebaseUser.uid}`, JSON.stringify(normalized));
+              localStorage.setItem('osm_bank_transfer_details', JSON.stringify(normalized));
+            } catch {}
+          }
           try {
             localStorage.setItem(cacheKey, JSON.stringify(mergedData));
           } catch {}
@@ -2125,6 +2377,19 @@ export default function App() {
           }
           if (mergedData.isVerified) {
             setAuthStep('verified_profile');
+            if (mergedData.accountDisabled) {
+              setRegistrationGateNotice('Your account is currently disabled. You can re-enable it anytime below or in Settings.');
+              setActiveTab('profile');
+            } else {
+              setRegistrationGateNotice('');
+              if (!hasAutoRoutedRegisteredRef.current) {
+                hasAutoRoutedRegisteredRef.current = true;
+                setActiveTab('gigs');
+              }
+            }
+          } else if (!cachedVerified) {
+            setAuthStep(mergedData.selfieUrl ? 'verify_id' : 'verify_selfie');
+            setActiveTab('profile');
           }
         } else {
           const initialProfile: UserProfile = {
@@ -2141,6 +2406,8 @@ export default function App() {
           };
           setUserProfile(initialProfile);
           setProfileForm(initialProfile);
+          setAuthStep('verify_selfie');
+          setActiveTab('profile');
           try {
             localStorage.setItem(cacheKey, JSON.stringify(initialProfile));
           } catch {}
@@ -2150,27 +2417,71 @@ export default function App() {
         console.warn('Non-blocking onAuthStateChanged Firestore profile sync skipped:', err);
       }
 
-      // Bring user's services back online on login (non-blocking)
-      try {
-        const userServicesSnap = await getDocs(
-          query(collection(db, 'services'), where('userId', '==', firebaseUser.uid))
-        );
-        const restorePromises: Promise<void>[] = [];
-        userServicesSnap.forEach((svcDoc) => {
-          const svcData = svcDoc.data();
-          if (!svcData.manuallyOffline && svcData.isOnline === false) {
-            restorePromises.push(updateDoc(doc(db, 'services', svcDoc.id), { isOnline: true }));
+      // Bring user's services back online on login only if account is active (non-blocking)
+      if (!isAccountCurrentlyDisabled) {
+        try {
+          const userServicesSnap = await getDocs(
+            query(collection(db, 'services'), where('userId', '==', firebaseUser.uid))
+          );
+          const restorePromises: Promise<void>[] = [];
+          userServicesSnap.forEach((svcDoc) => {
+            const svcData = svcDoc.data();
+            if (!svcData.manuallyOffline && svcData.isOnline === false) {
+              restorePromises.push(updateDoc(doc(db, 'services', svcDoc.id), { isOnline: true }));
+            }
+          });
+          if (restorePromises.length > 0) {
+            await Promise.all(restorePromises);
           }
-        });
-        if (restorePromises.length > 0) {
-          await Promise.all(restorePromises);
+        } catch (err) {
+          console.warn('Error restoring service online status (quota/offline):', err);
         }
-      } catch (err) {
-        console.warn('Error restoring service online status (quota/offline):', err);
       }
     });
     return () => unsubAuth();
   }, []);
+
+  // Enforce registration & enabled-account gate across all tabs
+  useEffect(() => {
+    if (!authResolved) return;
+    if (!currentUid || !userProfile.isVerified || userProfile.accountDisabled) {
+      if (activeTab !== 'profile') {
+        setActiveTab('profile');
+      }
+    }
+  }, [authResolved, currentUid, userProfile.isVerified, userProfile.accountDisabled, activeTab]);
+
+  // Load referrer bank transfer details when viewing My Standing
+  useEffect(() => {
+    const referrerId = userProfile?.referredBy;
+    if (!referralsMenuOpen || referralsPhoneSubView !== 'standing' || !referrerId || referrerBankDetails) return;
+    let cancelled = false;
+    setIsLoadingReferrerBank(true);
+    getDoc(doc(db, 'users', referrerId))
+      .then((snap) => {
+        if (cancelled) return;
+        if (snap.exists()) {
+          const data = snap.data() as UserProfile;
+          if (data.bankTransferDetails?.accountNumber) {
+            setReferrerBankDetails({
+              bankName: String(data.bankTransferDetails.bankName || ''),
+              accountHolder: String(data.bankTransferDetails.accountHolder || ''),
+              accountNumber: String(data.bankTransferDetails.accountNumber || ''),
+              routingOrBranchCode: String(data.bankTransferDetails.routingOrBranchCode || ''),
+              paymentReference: String(data.bankTransferDetails.paymentReference || ''),
+              updatedAt: data.bankTransferDetails.updatedAt
+            });
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingReferrerBank(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [referralsMenuOpen, referralsPhoneSubView, userProfile?.referredBy, referrerBankDetails]);
 
   // Real-time synchronization of hireRequests for active user
   useEffect(() => {
@@ -2326,6 +2637,8 @@ export default function App() {
             setUserProfile(data);
             setProfileForm(data);
             setAuthStep('verified_profile');
+            setRegistrationGateNotice('');
+            hasAutoRoutedRegisteredRef.current = true;
             setSuccessMessage(`Welcome back, ${data.name || 'User'}! You are signed in.`);
             setSuccessModalOpen(true);
             setActiveTab('gigs');
@@ -2389,6 +2702,8 @@ export default function App() {
           setProfileForm(data);
           if (data.isVerified) {
             setAuthStep('verified_profile');
+            setRegistrationGateNotice('');
+            hasAutoRoutedRegisteredRef.current = true;
             setSuccessMessage(`Welcome back, ${data.name || 'User'}!`);
             setSuccessModalOpen(true);
             setActiveTab('gigs');
@@ -2545,6 +2860,9 @@ export default function App() {
 
     if (auth.currentUser) {
       try {
+        localStorage.setItem(`osm_user_profile_cache_${auth.currentUser.uid}`, JSON.stringify(updated));
+      } catch {}
+      try {
         await setDoc(doc(db, 'users', auth.currentUser.uid), updated, { merge: true });
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `users/${auth.currentUser.uid}`);
@@ -2581,6 +2899,8 @@ export default function App() {
 
     setAuthStep('verified_profile');
     setProfileForm(updated);
+    setRegistrationGateNotice('');
+    hasAutoRoutedRegisteredRef.current = true;
     setSuccessMessage(
       validReferrerId
         ? 'Verification complete! Your face selfie and ID documents have been submitted to your referrer for approval.'
@@ -3145,10 +3465,63 @@ export default function App() {
     };
   }, []);
 
+  const handleMapSearchInputChange = async (val: string) => {
+    setSearchQuery(val);
+    if (val.length < 2) {
+      setMapSearchSuggestions([]);
+      return;
+    }
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(val)}`);
+      const data = await res.json();
+      if (data && data.length > 0) {
+        setMapSearchSuggestions(data.slice(0, 5));
+      } else {
+        setMapSearchSuggestions([]);
+      }
+    } catch (err) {
+      console.error('Map search suggestion error:', err);
+    }
+  };
+
+  const handleSelectMapSuggestion = (sugg: any) => {
+    const { lat, lon, display_name } = sugg;
+    const latVal = parseFloat(lat);
+    const lonVal = parseFloat(lon);
+    setSearchQuery(display_name);
+    setMapSearchSuggestions([]);
+    if (isFinite(latVal) && isFinite(lonVal)) {
+      const latLng: [number, number] = [latVal, lonVal];
+      if (searchAreaMarkerRef.current && mapInstanceRef.current) {
+        try { mapInstanceRef.current.removeLayer(searchAreaMarkerRef.current); } catch {}
+        searchAreaMarkerRef.current = null;
+      }
+      if (mapInstanceRef.current) {
+        try {
+          mapInstanceRef.current.flyTo(latLng, 14, { animate: true, duration: 1.3 });
+        } catch {
+          mapInstanceRef.current.setView(latLng, 14);
+        }
+        const searchMarker = L.marker(latLng).addTo(mapInstanceRef.current);
+        searchMarker.bindPopup(`<b>${display_name}</b>`).openPopup();
+        searchAreaMarkerRef.current = searchMarker;
+      }
+      setSearchOpen(false);
+      const shortName = display_name.split(',')[0].trim() || display_name;
+      setSearchedLocationPrompt({
+        lat: latVal,
+        lng: lonVal,
+        shortName,
+        fullName: display_name
+      });
+    }
+  };
+
   // Search location via Nominatim (Free OpenStreetMap Geocoding API)
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim() || !mapInstanceRef.current) return;
+    setMapSearchSuggestions([]);
 
     setIsSearching(true);
     try {
@@ -3504,6 +3877,7 @@ export default function App() {
       setWaitingForAccept(false);
 
       await signOut(auth);
+      hasAutoRoutedRegisteredRef.current = false;
       setUserProfile({
         email: '',
         name: '',
@@ -3520,7 +3894,16 @@ export default function App() {
       setUploadedIdDocs([]);
       setSelectedReferralReview(null);
       setFocusedAttachment(null);
+      setSettingsModalOpen(false);
+      setSettingsSubView('grid');
+      setBankTransferDetails({ ...EMPTY_BANK_DETAILS });
+      setBankForm({ ...EMPTY_BANK_DETAILS });
+      setReferrerBankDetails(null);
+      setBankSavedFeedback(false);
+      setRegistrationGateNotice('');
+      setAuthMode('signin');
       setAuthStep('signin');
+      setActiveTab('profile');
       setSuccessMessage('Successfully signed out. Your services are now offline.');
       setSuccessModalOpen(true);
     } catch (err) {
@@ -3862,8 +4245,11 @@ export default function App() {
         (n.kind === 'market' && notifyItemsEnabled))
       )
     : [];
+  const pendingMarketNotifCount = notificationsEnabled ? incomingMarketRequests.filter(r => r.status === 'pending').length : 0;
   const unreadPostNotifCount = visiblePostNotifications.filter(n => !readNotifIds.includes(n.id)).length;
-  const isBellGlowing = notificationsEnabled && unreadPostNotifCount > 0;
+  const hasNewNotificationMessages = notificationsEnabled && (unreadPostNotifCount > 0 || pendingMarketNotifCount > 0);
+  const isBellGlowing = hasNewNotificationMessages;
+  const isBellDancing = bellRinging || hasNewNotificationMessages;
 
   const searchedAreaServices = searchedAreaFilter
     ? services.filter(s =>
@@ -4484,7 +4870,7 @@ export default function App() {
       setReferralRejectReason('');
       setReferralFreezeReason('');
       setFocusedAttachment(null);
-      setSuccessMessage(`Referral ${targetName} rejected. Reason recorded.`);
+      setSuccessMessage('Rejected');
       setSuccessModalOpen(true);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `referrals/${selectedReferralReview.id}`);
@@ -5111,9 +5497,9 @@ export default function App() {
 
           {/* Active Searched Location Filter Banner */}
           {searchedAreaFilter && !navigationActive && (
-            <div style={{ position: 'absolute', top: '18px', left: '50%', transform: 'translateX(-50%)', zIndex: 1018, maxWidth: '92%', backgroundColor: 'rgba(15, 23, 42, 0.92)', backdropFilter: 'blur(10px)', color: '#ffffff', borderRadius: '9999px', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 8px 20px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.18)' }}>
+            <div style={{ position: 'absolute', top: searchOpen ? '72px' : '18px', left: '16px', maxWidth: 'calc(100% - 140px)', zIndex: 1018, backgroundColor: 'rgba(15, 23, 42, 0.92)', backdropFilter: 'blur(10px)', color: '#ffffff', borderRadius: '9999px', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 8px 20px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.18)' }}>
               <MapPin style={{ width: '14px', height: '14px', color: '#38bdf8', flexShrink: 0 }} />
-              <span style={{ fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '180px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '160px' }}>
                 {searchedAreaFilter.shortName} ({searchedAreaServices.length} svc • {searchedAreaMarketItems.length} items)
               </span>
               <button
@@ -5145,34 +5531,51 @@ export default function App() {
             </div>
           )}
 
-          {/* Collapsible Search Bar Popup with Small Icon Inside (No X) */}
+          {/* Collapsible Search Bar Popup with Suggestions (safely left of top-right Search + Bell) */}
           {searchOpen && (
-            <div style={{ position: 'absolute', top: '24px', left: '50%', transform: 'translateX(-50%)', zIndex: 1025, width: '90%', maxWidth: '480px' }}>
-              <form onSubmit={handleSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
+            <div style={{ position: 'absolute', top: '18px', left: '16px', right: '122px', zIndex: 1025, maxWidth: '400px' }}>
+              <form onSubmit={handleSearchSubmit} style={{ position: 'relative', display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
                 <input
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => handleMapSearchInputChange(e.target.value)}
                   placeholder="Search area, address, city, or province..."
                   autoFocus
-                  style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', color: '#000000' }}
+                  style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', color: '#000000', minWidth: 0 }}
                 />
                 <button
                   type="submit"
                   disabled={isSearching}
                   onClick={() => playClickSound()}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.2s' }}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.2s', flexShrink: 0 }}
                   title="Search"
                 >
                   {isSearching ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : <Search style={{ width: '18px', height: '18px' }} />}
                 </button>
+
+                {mapSearchSuggestions.length > 0 && (
+                  <div style={{ position: 'absolute', left: 0, right: 0, top: '100%', marginTop: '6px', backgroundColor: '#ffffff', borderRadius: '14px', border: '1px solid #cbd5e1', boxShadow: '0 12px 30px rgba(0,0,0,0.15)', zIndex: 1030, maxHeight: '200px', overflowY: 'auto' }}>
+                    {mapSearchSuggestions.map((sugg: any, sIdx: number) => (
+                      <div
+                        key={`map_sugg_${sIdx}`}
+                        onClick={() => handleSelectMapSuggestion(sugg)}
+                        style={{ padding: '10px 14px', fontSize: '13px', color: '#0f172a', borderBottom: sIdx < mapSearchSuggestions.length - 1 ? '1px solid #f1f5f9' : 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
+                      >
+                        <MapPin style={{ width: '14px', height: '14px', color: '#2563eb', flexShrink: 0 }} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sugg.display_name}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </form>
             </div>
           )}
 
           {/* Post-Search Question Card: Ask if user wants to see items & services in searched location */}
           {searchedLocationPrompt && (
-            <div style={{ position: 'absolute', top: '68px', left: '50%', transform: 'translateX(-50%)', zIndex: 1030, width: '90%', maxWidth: '390px', backgroundColor: 'rgba(255, 255, 255, 0.97)', backdropFilter: 'blur(14px)', borderRadius: '20px', padding: '16px', boxShadow: '0 18px 40px rgba(15, 23, 42, 0.28)', border: '1.5px solid #bfdbfe', animation: 'bounceIn 0.35s ease-out', boxSizing: 'border-box' }}>
+            <div style={{ position: 'absolute', top: '74px', left: '50%', transform: 'translateX(-50%)', zIndex: 1030, width: '90%', maxWidth: '390px', backgroundColor: 'rgba(255, 255, 255, 0.97)', backdropFilter: 'blur(14px)', borderRadius: '20px', padding: '16px', boxShadow: '0 18px 40px rgba(15, 23, 42, 0.28)', border: '1.5px solid #bfdbfe', animation: 'bounceIn 0.35s ease-out', boxSizing: 'border-box' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', marginBottom: '10px' }}>
                 <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <MapPin style={{ width: '18px', height: '18px' }} />
@@ -5222,9 +5625,23 @@ export default function App() {
             </div>
           )}
 
-          {/* Floating Bubbles positioned safely above bottom menu bar */}
-          <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {/* Notification Bell Bubble ON TOP OF Search Icon */}
+          {/* Top-Right Corner: Search Icon next to Dancing Notification Bell (Info icon hidden) */}
+          <div style={{ position: 'absolute', top: '18px', right: '16px', zIndex: 1035, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {/* Search Toggle Bubble next to Bell */}
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setSearchOpen(!searchOpen);
+              }}
+              style={{ width: '44px', height: '44px', borderRadius: '50%', backgroundColor: searchOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)', color: searchOpen ? '#ffffff' : '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+              title="Search Location"
+              aria-label="Search Location"
+            >
+              <Search style={{ width: '19px', height: '19px' }} />
+            </button>
+
+            {/* Notification Bell Bubble in Top-Right Corner */}
             <button
               type="button"
               onClick={() => {
@@ -5234,8 +5651,8 @@ export default function App() {
               }}
               style={{
                 position: 'relative',
-                width: '46px',
-                height: '46px',
+                width: '44px',
+                height: '44px',
                 borderRadius: '50%',
                 backgroundColor: isBellGlowing ? '#fef3c7' : notificationsModalOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)',
                 color: isBellGlowing ? '#b45309' : notificationsModalOpen ? '#ffffff' : '#000000',
@@ -5253,9 +5670,9 @@ export default function App() {
             >
               <Bell
                 style={{
-                  width: '20px',
-                  height: '20px',
-                  animation: bellRinging ? 'bellRing 0.85s ease-in-out infinite' : 'none',
+                  width: '19px',
+                  height: '19px',
+                  animation: isBellDancing ? 'bellDance 0.9s ease-in-out infinite' : 'none',
                   transformOrigin: 'top center'
                 }}
               />
@@ -5284,20 +5701,10 @@ export default function App() {
                 </span>
               )}
             </button>
+          </div>
 
-            {/* Search Toggle Bubble */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setSearchOpen(!searchOpen);
-              }}
-              style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: searchOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)', color: searchOpen ? '#ffffff' : '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
-              title="Search Location"
-            >
-              <Search style={{ width: '20px', height: '20px' }} />
-            </button>
-
+          {/* Bottom-Right Map Controls positioned safely above bottom menu bar */}
+          <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {/* Satellite View Toggle Bubble */}
             <button
               type="button"
@@ -5351,38 +5758,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* GiGs Map Feature Info Button (Top-Right) */}
-          {!navigationActive && (
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setActiveFeatureInfo('gigs');
-              }}
-              style={{
-                position: 'absolute',
-                top: '18px',
-                right: '24px',
-                zIndex: 1005,
-                width: '38px',
-                height: '38px',
-                borderRadius: '50%',
-                backgroundColor: 'rgba(255, 255, 255, 0.95)',
-                color: '#0f172a',
-                border: '1px solid rgba(0, 0, 0, 0.14)',
-                boxShadow: '0 4px 14px rgba(0, 0, 0, 0.16)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer'
-              }}
-              title="About GiGs Map"
-              aria-label="About GiGs Map"
-            >
-              <Info style={{ width: '18px', height: '18px' }} />
-            </button>
-          )}
-
           {/* Pending Market Requests Floating Pill on Map for Item Owners */}
           {!navigationActive && incomingMarketRequests.some(r => r.status === 'pending') && (
             <button
@@ -5400,8 +5775,9 @@ export default function App() {
               }}
               style={{
                 position: 'absolute',
-                top: '18px',
+                top: searchOpen ? '72px' : '18px',
                 left: '16px',
+                maxWidth: 'calc(100% - 140px)',
                 zIndex: 1020,
                 backgroundColor: '#059669',
                 color: '#ffffff',
@@ -5418,7 +5794,7 @@ export default function App() {
                 animation: 'bounceIn 0.4s ease-out'
               }}
             >
-              <Bell style={{ width: '15px', height: '15px' }} />
+              <Bell style={{ width: '15px', height: '15px', animation: notificationsEnabled ? 'bellDance 0.9s ease-in-out infinite' : 'none', transformOrigin: 'top center' }} />
               {incomingMarketRequests.filter(r => r.status === 'pending').length} Item Request{incomingMarketRequests.filter(r => r.status === 'pending').length > 1 ? 's' : ''}
             </button>
           )}
@@ -5674,8 +6050,8 @@ export default function App() {
                   </button>
                 </form>
 
-                {/* Section Header & Add Button */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                {/* Section Header + Miles Bubble & Add Service Bubble directly under Search Bar */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <h3 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
@@ -5696,70 +6072,117 @@ export default function App() {
                     </div>
                     <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
                       {userLatLng
-                        ? `Showing online services within ${nearbyMilesRadius} mi of your location`
-                        : `Waiting for GPS — showing online services (radius: ${nearbyMilesRadius} mi)`}
+                        ? `Within ${nearbyMilesRadius} miles of your location`
+                        : `Waiting for GPS (radius: ${nearbyMilesRadius} mi)`}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      handleCreateService();
-                    }}
-                    style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)', flexShrink: 0 }}
-                  >
-                    <PlusCircle style={{ width: '14px', height: '14px' }} /> Add Service
-                  </button>
-                </div>
 
-                {/* User-Selectable Miles Radius Bar */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '6px 10px' }}>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', marginRight: '2px' }}>
-                    <Compass style={{ width: '13px', height: '13px', color: '#2563eb' }} />
-                    Miles:
-                  </span>
-                  {[2, 5, 10, 25, 50].map((m) => (
+                  {/* Miles Bubble right next to Add Service Bubble under search bar */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                     <button
-                      key={m}
                       type="button"
                       onClick={() => {
                         playClickSound();
-                        handleChangeNearbyMiles(m);
+                        setSeekersMilesOpen(prev => !prev);
                       }}
                       style={{
-                        border: nearbyMilesRadius === m ? '1px solid #2563eb' : '1px solid #e2e8f0',
-                        backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#f8fafc',
-                        color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
+                        backgroundColor: seekersMilesOpen ? '#0f172a' : '#ffffff',
+                        color: seekersMilesOpen ? '#ffffff' : '#1d4ed8',
+                        border: seekersMilesOpen ? '1px solid #0f172a' : '1px solid #bfdbfe',
                         borderRadius: '9999px',
-                        padding: '3px 8px',
-                        fontSize: '11px',
+                        padding: '6px 12px',
+                        fontSize: '12px',
                         fontWeight: 700,
-                        cursor: 'pointer'
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        boxShadow: '0 3px 10px rgba(15, 23, 42, 0.08)',
+                        flexShrink: 0
+                      }}
+                      title="Set distance radius in miles"
+                    >
+                      <Compass style={{ width: '14px', height: '14px' }} />
+                      {nearbyMilesRadius} mi
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        handleCreateService();
+                      }}
+                      style={{
+                        backgroundColor: '#2563eb',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '9999px',
+                        padding: '6px 13px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)',
+                        flexShrink: 0
                       }}
                     >
-                      {m} mi
+                      <PlusCircle style={{ width: '14px', height: '14px' }} /> Add Service
                     </button>
-                  ))}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
-                    <input
-                      type="number"
-                      min={0.5}
-                      max={500}
-                      step="0.5"
-                      value={customMilesInput}
-                      onChange={(e) => {
-                        setCustomMilesInput(e.target.value);
-                        const parsed = parseFloat(e.target.value);
-                        if (isFinite(parsed) && parsed >= 0.5) {
-                          handleChangeNearbyMiles(parsed);
-                        }
-                      }}
-                      aria-label="Custom miles radius"
-                      style={{ width: '52px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 700, textAlign: 'center', color: '#0f172a', outline: 'none' }}
-                    />
-                    <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>mi</span>
                   </div>
                 </div>
+
+                {/* Expandable Miles Radius Picker Panel (toggled from Miles Bubble) */}
+                {seekersMilesOpen && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '14px', padding: '7px 10px', boxShadow: '0 6px 16px rgba(15, 23, 42, 0.08)' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', marginRight: '2px' }}>
+                      <Compass style={{ width: '13px', height: '13px', color: '#2563eb' }} />
+                      Miles:
+                    </span>
+                    {[2, 5, 10, 25, 50].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleChangeNearbyMiles(m);
+                        }}
+                        style={{
+                          border: nearbyMilesRadius === m ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                          backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#f8fafc',
+                          color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
+                          borderRadius: '9999px',
+                          padding: '3px 8px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {m} mi
+                      </button>
+                    ))}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={500}
+                        step="0.5"
+                        value={customMilesInput}
+                        onChange={(e) => {
+                          setCustomMilesInput(e.target.value);
+                          const parsed = parseFloat(e.target.value);
+                          if (isFinite(parsed) && parsed >= 0.5) {
+                            handleChangeNearbyMiles(parsed);
+                          }
+                        }}
+                        aria-label="Custom miles radius"
+                        style={{ width: '52px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11px', fontWeight: 700, textAlign: 'center', color: '#0f172a', outline: 'none' }}
+                      />
+                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>mi</span>
+                    </div>
+                  </div>
+                )}
 
               </div>
             </div>
@@ -5920,7 +6343,7 @@ export default function App() {
                 <Award style={{ width: '96px', height: '96px', color: '#0f172a' }} />
               </div>
 
-              {/* 3-BAR PHONE MAIN MENU DRAWER MODAL */}
+              {/* 4-DOT PHONE MAIN MENU IN THE CENTER OF THE APP */}
               {referralsMenuOpen && (
                 <div
                   onClick={() => {
@@ -5934,8 +6357,10 @@ export default function App() {
                     backdropFilter: 'blur(8px)',
                     zIndex: 3500,
                     display: 'flex',
-                    alignItems: 'stretch',
-                    justifyContent: 'flex-start',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '16px',
+                    boxSizing: 'border-box',
                     animation: 'fadeIn 0.2s ease-out'
                   }}
                 >
@@ -5943,27 +6368,33 @@ export default function App() {
                     onClick={(e) => e.stopPropagation()}
                     style={{
                       width: '100%',
-                      maxWidth: '310px',
+                      maxWidth: '330px',
                       backgroundColor: '#f8fafc',
-                      height: '100%',
+                      maxHeight: '84vh',
+                      borderRadius: '22px',
                       display: 'flex',
                       flexDirection: 'column',
-                      boxShadow: '10px 0 30px rgba(0,0,0,0.25)',
-                      animation: 'slideInLeft 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+                      boxShadow: '0 24px 50px rgba(15, 23, 42, 0.35)',
+                      animation: 'bounceIn 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
                       boxSizing: 'border-box',
                       overflow: 'hidden'
                     }}
                   >
-                    {/* Phone Menu Header Bar (Smaller & Sleeker) */}
-                    <div style={{ padding: '10px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%)', color: '#ffffff', flexShrink: 0 }}>
+                    {/* Phone Menu Header Bar (Centered 4-Dot Launcher) */}
+                    <div style={{ padding: '11px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%)', color: '#ffffff', flexShrink: 0 }}>
                       {referralsPhoneSubView === 'grid' ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <Smartphone style={{ width: '15px', height: '15px', color: '#a7f3d0' }} />
+                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: '#a7f3d0' }} aria-hidden="true">
+                              <circle cx="7.5" cy="7.5" r="2.4" />
+                              <circle cx="16.5" cy="7.5" r="2.4" />
+                              <circle cx="7.5" cy="16.5" r="2.4" />
+                              <circle cx="16.5" cy="16.5" r="2.4" />
+                            </svg>
                           </div>
                           <div>
                             <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>Features Hub</div>
-                            <div style={{ fontSize: '10px', color: '#c4b5fd', fontWeight: 600 }}>Phone Main Menu</div>
+                            <div style={{ fontSize: '10px', color: '#c4b5fd', fontWeight: 600 }}>4-Dot Phone Menu</div>
                           </div>
                         </div>
                       ) : (
@@ -6133,7 +6564,53 @@ export default function App() {
                                 <span style={{ fontSize: '8.5px', color: '#0891b2', fontWeight: 600 }}>Monthly Rate</span>
                               </button>
 
-                              {/* 7. Copy Invite Link App */}
+                              {/* 7. Set Referral Trial Days App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setTempTrialDaysInput(String(referralTrialDays));
+                                  setTrialDaysSavedFeedback(false);
+                                  setReferralsPhoneSubView('trial');
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)', boxShadow: '0 4px 12px rgba(234, 88, 12, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Calendar style={{ width: '20px', height: '20px' }} />
+                                  <span style={{ position: 'absolute', top: '-3px', right: '-3px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '8px', fontWeight: 800, padding: '1px 5px', borderRadius: '9999px', border: '1.5px solid #ffffff' }}>
+                                    {referralTrialDays}d
+                                  </span>
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Trial Days</span>
+                                <span style={{ fontSize: '8.5px', color: '#ea580c', fontWeight: 600 }}>{referralTrialDays} Days</span>
+                              </button>
+
+                              {/* 8. Bank Transfer Payout Details App */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setBankForm({ ...bankTransferDetails });
+                                  setBankSavedFeedback(false);
+                                  setReferralsPhoneSubView('bank');
+                                }}
+                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                              >
+                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #14b8a6 0%, #0f766e 100%)', boxShadow: '0 4px 12px rgba(15, 118, 110, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                                  <Landmark style={{ width: '20px', height: '20px' }} />
+                                  {bankTransferDetails.accountNumber && (
+                                    <span style={{ position: 'absolute', top: '-3px', right: '-3px', backgroundColor: '#10b981', color: '#ffffff', fontSize: '8px', fontWeight: 800, width: '15px', height: '15px', borderRadius: '9999px', border: '1.5px solid #ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                      ✓
+                                    </span>
+                                  )}
+                                </div>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Bank Details</span>
+                                <span style={{ fontSize: '8.5px', color: '#0f766e', fontWeight: 600 }}>
+                                  {bankTransferDetails.accountNumber ? 'Saved' : 'Payouts'}
+                                </span>
+                              </button>
+
+                              {/* 9. Copy Invite Link App */}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -6149,7 +6626,7 @@ export default function App() {
                                 <span style={{ fontSize: '8.5px', color: '#db2777', fontWeight: 600 }}>1-Tap</span>
                               </button>
 
-                              {/* 8. Quick Share App */}
+                              {/* 10. Quick Share App */}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -6165,7 +6642,7 @@ export default function App() {
                                 <span style={{ fontSize: '8.5px', color: '#16a34a', fontWeight: 600 }}>Socials</span>
                               </button>
 
-                              {/* 9. Platform Safety & Info App */}
+                              {/* 11. Platform Safety & Info App */}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -6347,7 +6824,279 @@ export default function App() {
                             >
                               <Coins style={{ width: '13px', height: '13px' }} /> Customize Monthly Sub Fee
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setTempTrialDaysInput(String(referralTrialDays));
+                                setTrialDaysSavedFeedback(false);
+                                setReferralsPhoneSubView('trial');
+                              }}
+                              style={{ width: '100%', backgroundColor: '#fff7ed', color: '#c2410c', border: '1px solid #fed7aa', borderRadius: '8px', padding: '7px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                            >
+                              <Calendar style={{ width: '13px', height: '13px' }} /> Referral Trial Days: {referralTrialDays}d
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setBankForm({ ...bankTransferDetails });
+                                setBankSavedFeedback(false);
+                                setReferralsPhoneSubView('bank');
+                              }}
+                              style={{ width: '100%', backgroundColor: '#f0fdfa', color: '#0f766e', border: '1px solid #99f6e4', borderRadius: '8px', padding: '7px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                            >
+                              <Landmark style={{ width: '13px', height: '13px' }} /> {bankTransferDetails.accountNumber ? 'Update Bank Transfer Details' : 'Set Bank Transfer Details'}
+                            </button>
                           </div>
+                        </div>
+                      ) : referralsPhoneSubView === 'trial' ? (
+                        /* REFERRAL TRIAL DAYS SUB-VIEW (INSIDE 3-DOT MENU - COMPACT) */
+                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#ffedd5', color: '#ea580c', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <Calendar style={{ width: '14px', height: '14px' }} />
+                            </div>
+                            <div>
+                              <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Referral Trial Days</h3>
+                              <p style={{ fontSize: '10px', color: '#ea580c', margin: 0 }}>Set free trial length for joined referrals</p>
+                            </div>
+                          </div>
+
+                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #fed7aa', boxShadow: '0 2px 8px rgba(234, 88, 12, 0.08)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#475569' }}>Active Trial Duration</span>
+                              <span style={{ fontSize: '11px', fontWeight: 800, backgroundColor: '#ffedd5', color: '#c2410c', padding: '2px 8px', borderRadius: '9999px' }}>
+                                {referralTrialDays} Day{referralTrialDays === 1 ? '' : 's'}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '5px' }}>
+                              {[0, 7, 14, 30, 60, 90].map((d) => {
+                                const isActivePreset = Number(tempTrialDaysInput) === d;
+                                return (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => {
+                                      playClickSound();
+                                      setTempTrialDaysInput(String(d));
+                                      setTrialDaysSavedFeedback(false);
+                                    }}
+                                    style={{
+                                      padding: '6px 4px',
+                                      borderRadius: '8px',
+                                      border: isActivePreset ? '1.5px solid #ea580c' : '1px solid #cbd5e1',
+                                      backgroundColor: isActivePreset ? '#fff7ed' : '#f8fafc',
+                                      color: isActivePreset ? '#c2410c' : '#334155',
+                                      fontSize: '10.5px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    {d === 0 ? '0d (None)' : `${d} Days`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                                Custom Trial Days (0 – 365)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={365}
+                                step={1}
+                                value={tempTrialDaysInput}
+                                onChange={(e) => {
+                                  setTempTrialDaysInput(e.target.value);
+                                  setTrialDaysSavedFeedback(false);
+                                }}
+                                placeholder="e.g. 30"
+                                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 700, color: '#0f172a', backgroundColor: '#f8fafc', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            {trialDaysSavedFeedback && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', backgroundColor: '#dcfce7', color: '#15803d', borderRadius: '8px', padding: '6px 8px', fontSize: '10.5px', fontWeight: 700 }}>
+                                <CheckCircle2 style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                                Trial updated to {referralTrialDays} day{referralTrialDays === 1 ? '' : 's'}!
+                              </div>
+                            )}
+
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setReferralTrialDays(30);
+                                  setTempTrialDaysInput('30');
+                                  localStorage.removeItem('osm_referral_trial_days');
+                                  setTrialDaysSavedFeedback(true);
+                                }}
+                                style={{ flex: 1, padding: '7px 8px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                Reset (30d)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  const parsed = parseInt(tempTrialDaysInput, 10);
+                                  if (!isNaN(parsed) && parsed >= 0 && parsed <= 365) {
+                                    setReferralTrialDays(parsed);
+                                    setTempTrialDaysInput(String(parsed));
+                                    localStorage.setItem('osm_referral_trial_days', String(parsed));
+                                    setTrialDaysSavedFeedback(true);
+                                  }
+                                }}
+                                style={{ flex: 1.4, padding: '7px 8px', backgroundColor: '#ea580c', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                Save Trial Days
+                              </button>
+                            </div>
+                          </div>
+
+                          <p style={{ fontSize: '10px', color: '#64748b', margin: 0, lineHeight: 1.4 }}>
+                            All referral cards under the search bar automatically calculate remaining trial time using this setting.
+                          </p>
+                        </div>
+                      ) : referralsPhoneSubView === 'bank' ? (
+                        /* BANK TRANSFER DETAILS SUB-VIEW (INSIDE 3-DOT MENU - COMPACT) */
+                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#ccfbf1', color: '#0f766e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <Landmark style={{ width: '14px', height: '14px' }} />
+                            </div>
+                            <div>
+                              <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Bank Transfer Details</h3>
+                              <p style={{ fontSize: '10px', color: '#0f766e', margin: 0 }}>Receive referral subscription payments</p>
+                            </div>
+                          </div>
+
+                          <form onSubmit={handleSaveBankTransferDetails} style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #99f6e4', boxShadow: '0 2px 8px rgba(15, 118, 110, 0.08)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div>
+                              <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>Bank Name *</label>
+                              <input
+                                type="text"
+                                required
+                                maxLength={128}
+                                value={bankForm.bankName}
+                                onChange={(e) => {
+                                  setBankForm(prev => ({ ...prev, bankName: e.target.value }));
+                                  setBankSavedFeedback(false);
+                                }}
+                                placeholder="e.g. FNB, Chase, Barclays"
+                                style={{ width: '100%', padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', color: '#0f172a', backgroundColor: '#f8fafc', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>Account Holder Name *</label>
+                              <input
+                                type="text"
+                                required
+                                maxLength={128}
+                                value={bankForm.accountHolder}
+                                onChange={(e) => {
+                                  setBankForm(prev => ({ ...prev, accountHolder: e.target.value }));
+                                  setBankSavedFeedback(false);
+                                }}
+                                placeholder="Full name on bank account"
+                                style={{ width: '100%', padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', color: '#0f172a', backgroundColor: '#f8fafc', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>Account Number / IBAN *</label>
+                              <input
+                                type="text"
+                                required
+                                maxLength={64}
+                                value={bankForm.accountNumber}
+                                onChange={(e) => {
+                                  setBankForm(prev => ({ ...prev, accountNumber: e.target.value }));
+                                  setBankSavedFeedback(false);
+                                }}
+                                placeholder="e.g. 62001234567 or IBAN"
+                                style={{ width: '100%', padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', fontWeight: 700, color: '#0f172a', backgroundColor: '#f8fafc', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>Branch / Sort / Routing / SWIFT</label>
+                              <input
+                                type="text"
+                                maxLength={64}
+                                value={bankForm.routingOrBranchCode}
+                                onChange={(e) => {
+                                  setBankForm(prev => ({ ...prev, routingOrBranchCode: e.target.value }));
+                                  setBankSavedFeedback(false);
+                                }}
+                                placeholder="Optional branch, sort or SWIFT code"
+                                style={{ width: '100%', padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', color: '#0f172a', backgroundColor: '#f8fafc', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '3px' }}>Payment Reference / Note</label>
+                              <input
+                                type="text"
+                                maxLength={200}
+                                value={bankForm.paymentReference}
+                                onChange={(e) => {
+                                  setBankForm(prev => ({ ...prev, paymentReference: e.target.value }));
+                                  setBankSavedFeedback(false);
+                                }}
+                                placeholder="e.g. Use your name + email"
+                                style={{ width: '100%', padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', color: '#0f172a', backgroundColor: '#f8fafc', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            {bankSavedFeedback && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', backgroundColor: '#dcfce7', color: '#15803d', borderRadius: '8px', padding: '6px 8px', fontSize: '10.5px', fontWeight: 700 }}>
+                                <CheckCircle2 style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                                Bank transfer details saved!
+                              </div>
+                            )}
+
+                            <button
+                              type="submit"
+                              disabled={isSavingBankDetails}
+                              onClick={() => playClickSound()}
+                              style={{ width: '100%', padding: '8px 10px', backgroundColor: '#0f766e', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                            >
+                              {isSavingBankDetails ? <Loader2 style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 style={{ width: '13px', height: '13px' }} />}
+                              Save Bank Details
+                            </button>
+                          </form>
+
+                          {bankTransferDetails.accountNumber && (
+                            <div style={{ backgroundColor: '#f0fdfa', borderRadius: '12px', padding: '10px', border: '1px solid #99f6e4', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#0f766e', textTransform: 'uppercase' }}>Saved Payout Account</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    handleCopyBankDetails(bankTransferDetails);
+                                  }}
+                                  style={{ backgroundColor: copiedBankDetails ? '#059669' : '#ffffff', color: copiedBankDetails ? '#ffffff' : '#0f766e', border: '1px solid #99f6e4', borderRadius: '6px', padding: '3px 7px', fontSize: '9.5px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                                >
+                                  {copiedBankDetails ? <Check style={{ width: '10px', height: '10px' }} /> : <Copy style={{ width: '10px', height: '10px' }} />}
+                                  {copiedBankDetails ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                              <div style={{ fontSize: '10.5px', color: '#0f172a', lineHeight: 1.4 }}>
+                                <div><strong>{bankTransferDetails.bankName}</strong> • {bankTransferDetails.accountHolder}</div>
+                                <div>Acc: <strong>{bankTransferDetails.accountNumber}</strong></div>
+                                {bankTransferDetails.routingOrBranchCode && <div>Code: {bankTransferDetails.routingOrBranchCode}</div>}
+                                {bankTransferDetails.paymentReference && <div>Ref: {bankTransferDetails.paymentReference}</div>}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : referralsPhoneSubView === 'standing' ? (
                         /* MY STANDING SUB-VIEW (INSIDE PHONE MENU - COMPACT) */
@@ -6378,6 +7127,41 @@ export default function App() {
                               <div>Protection: <strong style={{ color: userProfile?.isLocked ? '#dc2626' : '#059669' }}>{userProfile?.isLocked ? 'Frozen' : 'Active & Safe'}</strong></div>
                             </div>
                           </div>
+
+                          {userProfile?.referredBy && (
+                            <div style={{ backgroundColor: '#f0fdfa', borderRadius: '12px', padding: '10px', border: '1px solid #99f6e4', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#0f766e', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <Landmark style={{ width: '12px', height: '12px' }} /> Subscription Bank Transfer
+                                </span>
+                                {referrerBankDetails?.accountNumber && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      playClickSound();
+                                      handleCopyBankDetails(referrerBankDetails);
+                                    }}
+                                    style={{ backgroundColor: copiedBankDetails ? '#059669' : '#ffffff', color: copiedBankDetails ? '#ffffff' : '#0f766e', border: '1px solid #99f6e4', borderRadius: '6px', padding: '2px 7px', fontSize: '9.5px', fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    {copiedBankDetails ? 'Copied' : 'Copy'}
+                                  </button>
+                                )}
+                              </div>
+                              {isLoadingReferrerBank ? (
+                                <div style={{ fontSize: '10px', color: '#64748b' }}>Loading referrer bank details...</div>
+                              ) : referrerBankDetails?.accountNumber ? (
+                                <div style={{ fontSize: '10px', color: '#0f172a', lineHeight: 1.45 }}>
+                                  <div>Bank: <strong>{referrerBankDetails.bankName}</strong></div>
+                                  <div>Account Name: <strong>{referrerBankDetails.accountHolder}</strong></div>
+                                  <div>Account / IBAN: <strong>{referrerBankDetails.accountNumber}</strong></div>
+                                  {referrerBankDetails.routingOrBranchCode && <div>Code: <strong>{referrerBankDetails.routingOrBranchCode}</strong></div>}
+                                  {referrerBankDetails.paymentReference && <div>Ref: <strong>{referrerBankDetails.paymentReference}</strong></div>}
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: '10px', color: '#64748b' }}>Your referrer has not added bank transfer details yet.</div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         /* SAFETY & TRUST SUB-VIEW (INSIDE PHONE MENU - COMPACT) */
@@ -6452,24 +7236,25 @@ export default function App() {
                         setReferralsMenuOpen(true);
                       }}
                       aria-label="Open Referrals Phone Main Menu"
-                      title="Open Features Phone Menu"
+                      title="Open Features Menu"
                       style={{
-                        width: '42px',
-                        height: '42px',
-                        borderRadius: '12px',
-                        backgroundColor: '#ffffff',
-                        color: '#6d28d9',
-                        border: '1px solid #ddd6fe',
+                        width: '32px',
+                        height: '40px',
+                        borderRadius: '0px',
+                        backgroundColor: 'transparent',
+                        color: '#4c1d95',
+                        border: 'none',
+                        boxShadow: 'none',
+                        padding: '4px',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        boxShadow: '0 2px 8px rgba(109, 40, 217, 0.12)',
                         cursor: 'pointer',
                         flexShrink: 0,
-                        transition: 'all 0.15s ease'
+                        transition: 'opacity 0.15s ease'
                       }}
                     >
-                      <Menu style={{ width: '22px', height: '22px' }} />
+                      <MoreVertical style={{ width: '22px', height: '22px' }} />
                     </button>
 
                     <form onSubmit={handleReferralsSearchSubmit} style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 4px 15px rgba(0, 0, 0, 0.08)', border: '1px solid #cbd5e1', boxSizing: 'border-box', flex: 1, minWidth: 0 }}>
@@ -6571,7 +7356,7 @@ export default function App() {
                         {joinedReferrals.length === 0 ? 'No referrals have joined your link yet' : 'No referrals match your filter'}
                       </p>
                       <p style={{ fontSize: '12px', margin: '0 0 16px 0', lineHeight: 1.5 }}>
-                        Open the 3-bar menu at the top to access your invite link and share it on WhatsApp, Facebook, or X. When members join through your link, they will appear right here for your document review.
+                        Open the 3-dot menu at the top to access your invite link, set referral trial days, and share on WhatsApp, Facebook, or X. When members join through your link, they will appear right here for your document review.
                       </p>
                       <button
                         type="button"
@@ -6586,7 +7371,7 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    /* RENDER ONLY REFERRAL CARDS */
+                    /* RENDER ONLY COMPACT CONTACT-LIST STYLE REFERRAL CARDS */
                     filteredJoinedReferrals.map((referral) => {
                       const statusBadge =
                         referral.status === 'approved'
@@ -6597,9 +7382,10 @@ export default function App() {
                               ? { bg: '#e0f2fe', color: '#0284c7', label: 'Frozen' }
                               : { bg: '#fef3c7', color: '#b45309', label: 'Pending Review' };
                       return (
-                        <div key={referral.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '16px', padding: '16px 20px', border: referral.status === 'frozen' ? '1.5px solid #7dd3fc' : '1px solid rgba(255, 255, 255, 0.9)', boxShadow: '0 8px 20px rgba(0,0,0,0.06)', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                        <div key={referral.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.98)', backdropFilter: 'blur(10px)', borderRadius: '12px', padding: '10px 14px', border: referral.status === 'frozen' ? '1.5px solid #7dd3fc' : '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', gap: '8px', boxSizing: 'border-box', width: '100%' }}>
+                          {/* Row 1: Avatar, Name/Email, Status, Countdown */}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
                               <img
                                 src={referral.selfieUrl}
                                 alt={referral.referredName || 'Referral Selfie'}
@@ -6612,121 +7398,56 @@ export default function App() {
                                   setReferralFreezeReason(referral.frozenReason || '');
                                   setFocusedAttachment(null);
                                 }}
-                                style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: `2.5px solid ${statusBadge.color}`, cursor: 'pointer', flexShrink: 0, opacity: referral.status === 'frozen' ? 0.72 : 1 }}
+                                style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: `2px solid ${statusBadge.color}`, cursor: 'pointer', flexShrink: 0 }}
                               />
                               <div style={{ minWidth: 0, flex: 1 }}>
-                                <h4 style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {referral.referredName || referral.referredEmail}
-                                </h4>
-                                <div style={{ fontSize: '12px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {referral.referredEmail}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                  <h4 style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {referral.referredName || referral.referredEmail}
+                                  </h4>
+                                  <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, fontSize: '9.5px', fontWeight: 700, padding: '2px 6px', borderRadius: '9999px', flexShrink: 0 }}>
+                                    {statusBadge.label}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: '10.5px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {referral.referredEmail} {referral.referredContact ? `• ${referral.referredContact}` : ''}
                                 </div>
                               </div>
                             </div>
-                            <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '9999px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                              {referral.status === 'frozen' && <Snowflake style={{ width: '12px', height: '12px' }} />}
-                              {statusBadge.label}
-                            </span>
-                          </div>
-
-                          {/* Invites Count, Monthly Profit & Subscription Countdown Timer */}
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11px', backgroundColor: '#f0fdf4', padding: '8px 12px', borderRadius: '10px', border: '1px solid #bbf7d0', color: '#166534', flexWrap: 'wrap' }}>
-                            <span><strong>Total Invites:</strong> {joinedReferrals.length} • <strong>Profit:</strong> {formatCurrencyBalance(perReferralProfit, activeCurrency)}/mo</span>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700, color: '#047857' }}>
-                              <Clock style={{ width: '13px', height: '13px' }} /> {getSubscriptionCountdown(referral.createdAt)}
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#475569', flexWrap: 'wrap', gap: '8px', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <MapPin style={{ width: '14px', height: '14px', color: '#7c3aed', flexShrink: 0 }} />
-                              <span>{referral.referredLocation || 'Location pending profile save'}</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '10px', fontWeight: 700, color: '#047857', backgroundColor: '#f0fdf4', padding: '3px 8px', borderRadius: '8px', border: '1px solid #bbf7d0', flexShrink: 0 }}>
+                              <Clock style={{ width: '11px', height: '11px' }} /> {getSubscriptionCountdown(referral.createdAt)}
                             </div>
-                            {referral.referredContact && (
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: '#059669' }}>
-                                <Phone style={{ width: '14px', height: '14px', flexShrink: 0 }} />
-                                <span>{referral.referredContact}</span>
-                              </div>
-                            )}
                           </div>
 
-                          {/* Attached Face Selfie & ID Documents Thumbnail Preview + Download Buttons */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <div
-                              onClick={() => {
-                                playClickSound();
-                                setSelectedReferralReview(referral);
-                                setRejectReasonMode(false);
-                                setFreezeReasonMode(false);
-                                setReferralRejectReason(referral.rejectionReason || '');
-                                setReferralFreezeReason(referral.frozenReason || '');
-                                setFocusedAttachment(null);
-                              }}
-                              style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#ede9fe', color: '#6d28d9', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                            >
-                              <Camera style={{ width: '13px', height: '13px' }} /> Selfie
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                playClickSound();
-                                handleDownloadFile(referral.selfieUrl, `referral_selfie_${referral.referredName || 'user'}.jpg`);
-                              }}
-                              style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                              title="Download Face Selfie"
-                            >
-                              <Download style={{ width: '12px', height: '12px' }} /> Download Selfie
-                            </button>
-
-                            {referral.idDocuments.map((docItem, idx) => (
-                              <React.Fragment key={idx}>
-                                <div
+                          {/* Row 2: Compact Document Downloads & Review Actions */}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', paddingTop: '6px', borderTop: '1px solid #f1f5f9', flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  handleDownloadFile(referral.selfieUrl, `selfie_${referral.referredName || 'user'}.jpg`);
+                                }}
+                                style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 8px', fontSize: '10px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px' }}
+                                title="Download Selfie"
+                              >
+                                <Download style={{ width: '11px', height: '11px' }} /> Selfie
+                              </button>
+                              {referral.idDocuments.map((docItem, idx) => (
+                                <button
+                                  key={idx}
+                                  type="button"
                                   onClick={() => {
                                     playClickSound();
-                                    setSelectedReferralReview(referral);
-                                    setRejectReasonMode(false);
-                                    setFreezeReasonMode(false);
-                                    setReferralRejectReason(referral.rejectionReason || '');
-                                    setReferralFreezeReason(referral.frozenReason || '');
-                                    setFocusedAttachment(null);
+                                    handleDownloadFile(docItem.dataUrl, docItem.name || `id_${idx + 1}.jpg`);
                                   }}
-                                  style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#eff6ff', color: '#1d4ed8', padding: '6px 10px', borderRadius: '10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                                  style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 8px', fontSize: '10px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px' }}
+                                  title={`Download ${docItem.name || 'ID Document'}`}
                                 >
-                                  <FileText style={{ width: '13px', height: '13px' }} /> {docItem.name || `ID ${idx + 1}`}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    playClickSound();
-                                    handleDownloadFile(docItem.dataUrl, docItem.name || `id_document_${idx + 1}.jpg`);
-                                  }}
-                                  style={{ backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                                  title={`Download ${docItem.name}`}
-                                >
-                                  <Download style={{ width: '12px', height: '12px' }} /> Download ID {idx + 1}
+                                  <Download style={{ width: '11px', height: '11px' }} /> ID {idx + 1}
                                 </button>
-                              </React.Fragment>
-                            ))}
-                          </div>
-
-                          {referral.status === 'rejected' && referral.rejectionReason && (
-                            <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#991b1b' }}>
-                              <strong>Rejection Reason:</strong> {referral.rejectionReason}
+                              ))}
                             </div>
-                          )}
-
-                          {referral.status === 'frozen' && (
-                            <div style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '10px', padding: '10px 12px', fontSize: '12px', color: '#0369a1', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <Snowflake style={{ width: '15px', height: '15px', flexShrink: 0 }} />
-                              <div>
-                                <strong>Account Frozen</strong>{referral.frozenReason ? `: ${referral.frozenReason}` : ''}
-                              </div>
-                            </div>
-                          )}
-
-                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                             <button
                               type="button"
                               onClick={() => {
@@ -6738,37 +7459,9 @@ export default function App() {
                                 setReferralFreezeReason(referral.frozenReason || '');
                                 setFocusedAttachment(null);
                               }}
-                              style={{ flex: 2, backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minWidth: '180px' }}
+                              style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 10px', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
                             >
-                              <Maximize2 style={{ width: '15px', height: '15px' }} />
-                              {referral.status === 'pending' ? 'View Selfie & ID Full Screen to Decide' : 'View Full Screen & Attachments'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isSubmittingReferralDecision}
-                              onClick={() => {
-                                playClickSound();
-                                handleToggleFreezeReferral(referral);
-                              }}
-                              style={{
-                                flex: 1,
-                                backgroundColor: referral.status === 'frozen' ? '#ecfeff' : '#e0f2fe',
-                                color: '#0369a1',
-                                border: '1px solid #7dd3fc',
-                                borderRadius: '10px',
-                                padding: '10px 12px',
-                                fontSize: '12px',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '5px',
-                                minWidth: '115px'
-                              }}
-                            >
-                              <Snowflake style={{ width: '14px', height: '14px' }} />
-                              {referral.status === 'frozen' ? 'Unfreeze' : 'Freeze'}
+                              Review Profile
                             </button>
                           </div>
                         </div>
@@ -6868,7 +7561,7 @@ export default function App() {
                           gap: '4px'
                         }}
                       >
-                        <Bell style={{ width: '12px', height: '12px' }} />
+                      <Bell style={{ width: '12px', height: '12px', animation: notificationsEnabled && incomingMarketRequests.some(r => r.status === 'pending') ? 'bellDance 0.9s ease-in-out infinite' : 'none', transformOrigin: 'top center' }} />
                         Requests ({incomingMarketRequests.filter(r => r.status === 'pending').length > 0
                           ? `${incomingMarketRequests.filter(r => r.status === 'pending').length} New`
                           : incomingMarketRequests.length + sentMarketRequests.length})
@@ -7127,6 +7820,64 @@ export default function App() {
                 <Settings style={{ width: '16px', height: '16px' }} />
               </button>
 
+              {(!currentUid || !userProfile.isVerified || userProfile.accountDisabled) && (
+                <div style={{
+                  backgroundColor: userProfile.accountDisabled ? '#fef3c7' : registrationGateNotice ? '#fef2f2' : '#eff6ff',
+                  border: userProfile.accountDisabled ? '1px solid #fcd34d' : registrationGateNotice ? '1px solid #fecaca' : '1px solid #bfdbfe',
+                  color: userProfile.accountDisabled ? '#92400e' : registrationGateNotice ? '#b91c1c' : '#1e40af',
+                  borderRadius: '14px',
+                  padding: '12px 14px',
+                  marginBottom: '18px',
+                  paddingRight: '72px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  lineHeight: 1.4,
+                  textAlign: 'left',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                    {userProfile.accountDisabled
+                      ? <Power style={{ width: '16px', height: '16px', flexShrink: 0, marginTop: '1px', color: '#b45309' }} />
+                      : <ShieldCheck style={{ width: '16px', height: '16px', flexShrink: 0, marginTop: '1px' }} />}
+                    <span>
+                      {userProfile.accountDisabled
+                        ? 'Account Disabled: Your profile and services are paused. Enable your account anytime to resume.'
+                        : (registrationGateNotice || 'Registration required: Please register or sign in and complete verification to unlock all features of NewGiGs.')}
+                    </span>
+                  </div>
+                  {userProfile.accountDisabled && currentUid && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingAccountStatus}
+                      onClick={() => {
+                        playClickSound();
+                        handleToggleAccountDisabled(false);
+                      }}
+                      style={{
+                        alignSelf: 'flex-start',
+                        backgroundColor: '#059669',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '10px',
+                        padding: '7px 14px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: isUpdatingAccountStatus ? 'wait' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 4px 10px rgba(5, 150, 105, 0.28)'
+                      }}
+                    >
+                      <Power style={{ width: '14px', height: '14px' }} />
+                      {isUpdatingAccountStatus ? 'Enabling...' : 'Enable Account Anytime'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* STEP 1: SIGN IN / SIGN UP */}
               {authStep === 'signin' && (
                 <div style={{ textAlign: 'center' }}>
@@ -7139,7 +7890,7 @@ export default function App() {
                   <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 14px 0', lineHeight: 1.5 }}>
                     {authMode === 'signin'
                       ? 'Sign in to access your verified profile and work trade services.'
-                      : 'Register a new account. Verified members will be directed to Sign In.'}
+                      : 'Register a new account to start using NewGiGs. Already registered? Switch to Sign In.'}
                   </p>
 
                   {extractReferrerId(manualReferralInput || invitedByUid) && (
@@ -7520,7 +8271,7 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '10px' }}>
+                      <div>
                         <button
                           type="button"
                           onClick={() => {
@@ -7528,20 +8279,9 @@ export default function App() {
                             setProfileForm(userProfile);
                             setUserProfile(prev => ({ ...prev, isLocked: false }));
                           }}
-                          style={{ flex: 1, padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.3)' }}
+                          style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.3)' }}
                         >
                           <Edit3 style={{ width: '16px', height: '16px' }} /> Edit Profile
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            handleSignOut();
-                          }}
-                          style={{ padding: '12px 16px', backgroundColor: '#fee2e2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                          title="Sign Out"
-                        >
-                          <LogOut style={{ width: '16px', height: '16px' }} />
                         </button>
                       </div>
                     </div>
@@ -8065,60 +8805,119 @@ export default function App() {
         </div>
       )}
 
-      {/* CONGRATULATIONS SUCCESS POPUP ANIMATION */}
-      {successModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '380px', padding: '32px 24px', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.3)', animation: 'bounceIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)', boxSizing: 'border-box' }}>
-            <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto' }}>
-              <CheckCircle2 style={{ width: '36px', height: '36px' }} />
-            </div>
-            <h3 style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-              Congratulations! <Sparkles style={{ width: '20px', height: '20px', color: '#f59e0b' }} />
-            </h3>
-            <p style={{ fontSize: '14px', color: '#475569', margin: '0 0 24px 0', lineHeight: 1.5 }}>
-              {successMessage}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setSuccessModalOpen(false);
-                if (successMessage.includes('Verification complete')) {
-                  setActiveTab('gigs');
-                }
-              }}
-              style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Continue
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* SETTINGS MODAL */}
-      {settingsModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(6px)', zIndex: 2800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '420px', maxHeight: '88vh', overflowY: 'auto', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', position: 'relative', boxSizing: 'border-box' }}>
-            {/* Modal Header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px', borderBottom: '1px solid #f1f5f9', paddingBottom: '14px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div style={{ width: '32px', height: '32px', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Settings style={{ width: '18px', height: '18px' }} />
-                </div>
-                <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Settings</h3>
+      {/* SUCCESS / REJECTION POPUP */}
+      {successModalOpen && (() => {
+        const isRejected = successMessage === 'Rejected';
+        return (
+          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '380px', padding: '32px 24px', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.3)', animation: 'bounceIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)', boxSizing: 'border-box' }}>
+              <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: isRejected ? '#fee2e2' : '#d1fae5', color: isRejected ? '#dc2626' : '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto' }}>
+                {isRejected ? <XCircle style={{ width: '36px', height: '36px' }} /> : <CheckCircle2 style={{ width: '36px', height: '36px' }} />}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <h3 style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+                {isRejected ? 'Rejected' : <>Congratulations! <Sparkles style={{ width: '20px', height: '20px', color: '#f59e0b' }} /></>}
+              </h3>
+              <p style={{ fontSize: '14px', color: '#475569', margin: '0 0 24px 0', lineHeight: 1.5 }}>
+                {isRejected ? 'Referral has been successfully rejected.' : successMessage}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSuccessModalOpen(false);
+                  if (successMessage.includes('Verification complete')) {
+                    setActiveTab('gigs');
+                  }
+                }}
+                style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* SETTINGS 4-DOT PHONE MAIN MENU IN CENTER OF THE APP */}
+      {settingsModalOpen && (
+        <div
+          onClick={() => {
+            playClickSound();
+            setSettingsModalOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.7)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 2800,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+            animation: 'fadeIn 0.2s ease-out'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '330px',
+              backgroundColor: '#f8fafc',
+              maxHeight: '84vh',
+              borderRadius: '22px',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 24px 50px rgba(15, 23, 42, 0.35)',
+              animation: 'bounceIn 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
+              boxSizing: 'border-box',
+              overflow: 'hidden'
+            }}
+          >
+            {/* Phone Menu Header Bar (Centered 4-Dot Launcher) */}
+            <div style={{ padding: '11px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%)', color: '#ffffff', flexShrink: 0 }}>
+              {settingsSubView === 'grid' ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: '#93c5fd' }} aria-hidden="true">
+                      <circle cx="7.5" cy="7.5" r="2.4" />
+                      <circle cx="16.5" cy="7.5" r="2.4" />
+                      <circle cx="7.5" cy="16.5" r="2.4" />
+                      <circle cx="16.5" cy="16.5" r="2.4" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>Settings Hub</div>
+                    <div style={{ fontSize: '10px', color: '#c4b5fd', fontWeight: 600 }}>4-Dot Phone Menu</div>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSettingsSubView('grid');
+                  }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: '6px', padding: '4px 8px', color: '#ffffff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  <ChevronLeft style={{ width: '14px', height: '14px' }} />
+                  Main Menu
+                </button>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <button
                   type="button"
                   onClick={() => {
                     playClickSound();
                     setActiveFeatureInfo('settings');
                   }}
-                  style={{ width: '28px', height: '28px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                  style={{ width: '26px', height: '26px', borderRadius: '8px', border: 'none', backgroundColor: 'rgba(255,255,255,0.15)', color: '#93c5fd', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   title="About Settings"
                   aria-label="About Settings feature"
                 >
-                  <Info style={{ width: '15px', height: '15px' }} />
+                  <Info style={{ width: '14px', height: '14px' }} />
                 </button>
                 <button
                   type="button"
@@ -8126,392 +8925,742 @@ export default function App() {
                     playClickSound();
                     setSettingsModalOpen(false);
                   }}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#64748b' }}
+                  style={{ width: '26px', height: '26px', borderRadius: '8px', border: 'none', backgroundColor: 'rgba(255,255,255,0.15)', color: '#ffffff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   title="Close"
+                  aria-label="Close Settings"
                 >
-                  <X style={{ width: '20px', height: '20px' }} />
+                  <X style={{ width: '14px', height: '14px' }} />
                 </button>
               </div>
             </div>
 
-            {/* Sound Effects Toggle Setting */}
-            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: soundEnabled ? '#dbeafe' : '#f1f5f9', color: soundEnabled ? '#2563eb' : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s' }}>
-                    {soundEnabled ? <Volume2 style={{ width: '20px', height: '20px' }} /> : <VolumeX style={{ width: '20px', height: '20px' }} />}
-                  </div>
-                  <div>
-                    <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Icon Feature Sounds</h4>
-                    <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0' }}>Play audio on clicking icon features and buttons</p>
-                  </div>
-                </div>
-
-                {/* Switch Toggle Button */}
-                <button
-                  type="button"
-                  onClick={handleToggleSound}
-                  style={{
-                    position: 'relative',
-                    width: '50px',
-                    height: '28px',
-                    borderRadius: '9999px',
-                    backgroundColor: soundEnabled ? '#2563eb' : '#cbd5e1',
-                    border: 'none',
-                    cursor: 'pointer',
-                    transition: 'background-color 0.2s',
-                    padding: 0,
-                    outline: 'none',
-                    flexShrink: 0
-                  }}
-                  title={soundEnabled ? 'Turn sound off' : 'Turn sound on'}
-                >
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '3px',
-                      left: soundEnabled ? '25px' : '3px',
-                      width: '22px',
-                      height: '22px',
-                      borderRadius: '50%',
-                      backgroundColor: '#ffffff',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-                      transition: 'left 0.2s'
-                    }}
-                  />
-                </button>
-              </div>
-
-              <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: '#64748b' }}>
-                <span>Current status:</span>
-                <span style={{ fontWeight: 700, color: soundEnabled ? '#059669' : '#64748b' }}>
-                  {soundEnabled ? '🔊 Sound Enabled' : '🔇 Muted'}
-                </span>
-              </div>
-            </div>
-
-            {/* Notifications & Bell Sound Setting */}
-            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: notificationsEnabled ? '#fef3c7' : '#f1f5f9', color: notificationsEnabled ? '#d97706' : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Bell style={{ width: '20px', height: '20px' }} />
-                  </div>
-                  <div>
-                    <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Notifications</h4>
-                    <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0' }}>Receive latest service &amp; market item posts</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    handleToggleNotifications(!notificationsEnabled);
-                  }}
-                  style={{
-                    position: 'relative',
-                    width: '50px',
-                    height: '28px',
-                    borderRadius: '9999px',
-                    backgroundColor: notificationsEnabled ? '#f59e0b' : '#cbd5e1',
-                    border: 'none',
-                    cursor: 'pointer',
-                    transition: 'background-color 0.2s',
-                    padding: 0,
-                    outline: 'none',
-                    flexShrink: 0
-                  }}
-                  title={notificationsEnabled ? 'Turn notifications off' : 'Turn notifications on'}
-                >
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '3px',
-                      left: notificationsEnabled ? '25px' : '3px',
-                      width: '22px',
-                      height: '22px',
-                      borderRadius: '50%',
-                      backgroundColor: '#ffffff',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-                      transition: 'left 0.2s'
-                    }}
-                  />
-                </button>
-              </div>
-
-              {notificationsEnabled && (
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
-                  <button
-                    type="button"
+            {/* Phone Menu Content View */}
+            <div style={{ flex: 1, overflowY: 'auto', boxSizing: 'border-box' }}>
+              {settingsSubView === 'grid' ? (
+                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {/* Top Summary Status Widget */}
+                  <div
                     onClick={() => {
                       playClickSound();
-                      handleToggleNotifyServices(!notifyServicesEnabled);
+                      setSettingsSubView('account');
                     }}
-                    style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      borderRadius: '10px',
-                      border: notifyServicesEnabled ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
-                      backgroundColor: notifyServicesEnabled ? '#eff6ff' : '#ffffff',
-                      color: notifyServicesEnabled ? '#1d4ed8' : '#64748b',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px'
-                    }}
+                    style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #065f46 100%)', borderRadius: '12px', padding: '10px 12px', color: '#ffffff', cursor: 'pointer', boxShadow: '0 4px 14px rgba(15,23,42,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid rgba(255,255,255,0.15)' }}
                   >
-                    <CheckCircle2 style={{ width: '14px', height: '14px', opacity: notifyServicesEnabled ? 1 : 0.35 }} />
-                    Latest Services
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      handleToggleNotifyItems(!notifyItemsEnabled);
-                    }}
-                    style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      borderRadius: '10px',
-                      border: notifyItemsEnabled ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                      backgroundColor: notifyItemsEnabled ? '#ecfdf5' : '#ffffff',
-                      color: notifyItemsEnabled ? '#047857' : '#64748b',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <CheckCircle2 style={{ width: '14px', height: '14px', opacity: notifyItemsEnabled ? 1 : 0.35 }} />
-                    Latest Items
-                  </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(147, 197, 253, 0.22)', color: '#93c5fd', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <UserIcon style={{ width: '15px', height: '15px' }} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '9px', fontWeight: 800, color: userProfile.accountDisabled ? '#fcd34d' : '#a7f3d0', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
+                          {userProfile.accountDisabled ? 'Account Disabled' : userProfile.isVerified ? 'Verified Account' : 'Account Status'}
+                        </div>
+                        <div style={{ fontSize: '12px', fontWeight: 800, color: '#ffffff', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {userProfile.email || auth.currentUser?.email || 'Not Signed In'}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <span style={{ fontSize: '9px', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.18)', padding: '2px 6px', borderRadius: '9999px' }}>
+                        {activeCurrency.code}
+                      </span>
+                      <div style={{ fontSize: '9px', color: '#c4b5fd', marginTop: '3px', fontWeight: 600 }}>Tap to View</div>
+                    </div>
+                  </div>
+
+                  {/* Settings Icon Grid (Phone Main Menu Style) */}
+                  <div>
+                    <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px', paddingLeft: '2px' }}>
+                      Settings Feature Launcher
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px 4px', justifyItems: 'center' }}>
+                      {/* 1. Sounds */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSettingsSubView('sounds');
+                        }}
+                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                      >
+                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: soundEnabled ? 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)' : 'linear-gradient(135deg, #94a3b8 0%, #64748b 100%)', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                          {soundEnabled ? <Volume2 style={{ width: '20px', height: '20px' }} /> : <VolumeX style={{ width: '20px', height: '20px' }} />}
+                        </div>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Sounds</span>
+                        <span style={{ fontSize: '8.5px', color: soundEnabled ? '#2563eb' : '#64748b', fontWeight: 600 }}>{soundEnabled ? 'Enabled' : 'Muted'}</span>
+                      </button>
+
+                      {/* 2. Notifications */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSettingsSubView('notifications');
+                        }}
+                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                      >
+                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: notificationsEnabled ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'linear-gradient(135deg, #94a3b8 0%, #64748b 100%)', boxShadow: '0 4px 12px rgba(217, 119, 6, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                          <Bell style={{ width: '20px', height: '20px', animation: isBellDancing ? 'bellDance 0.9s ease-in-out infinite' : 'none', transformOrigin: 'top center' }} />
+                        </div>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Notifications</span>
+                        <span style={{ fontSize: '8.5px', color: notificationsEnabled ? '#d97706' : '#64748b', fontWeight: 600 }}>{notificationsEnabled ? 'Active' : 'Muted'}</span>
+                      </button>
+
+                      {/* 3. Nearby Distance */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSettingsSubView('distance');
+                        }}
+                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                      >
+                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #06b6d4 0%, #0284c7 100%)', boxShadow: '0 4px 12px rgba(2, 132, 199, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                          <Compass style={{ width: '20px', height: '20px' }} />
+                        </div>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Distance</span>
+                        <span style={{ fontSize: '8.5px', color: '#0284c7', fontWeight: 600 }}>{nearbyMilesRadius} Miles</span>
+                      </button>
+
+                      {/* 4. Country & Currency */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSettingsSubView('currency');
+                        }}
+                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                      >
+                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                          <Coins style={{ width: '20px', height: '20px' }} />
+                        </div>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Currency</span>
+                        <span style={{ fontSize: '8.5px', color: '#059669', fontWeight: 600 }}>{activeCurrency.code} ({activeCurrency.symbol})</span>
+                      </button>
+
+                      {/* 5. Account & Verification */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSettingsSubView('account');
+                        }}
+                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                      >
+                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: userProfile.accountDisabled ? 'linear-gradient(135deg, #f59e0b 0%, #b45309 100%)' : 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                          <UserIcon style={{ width: '20px', height: '20px' }} />
+                        </div>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Account</span>
+                        <span style={{ fontSize: '8.5px', color: userProfile.accountDisabled ? '#b45309' : '#4f46e5', fontWeight: 600 }}>
+                          {userProfile.accountDisabled ? 'Disabled' : userProfile.isVerified ? 'Verified' : 'Status'}
+                        </span>
+                      </button>
+
+                      {/* 6. Self-Funded Trust Board */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setShowTrustBoard(true);
+                        }}
+                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                      >
+                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #22c55e 0%, #15803d 100%)', boxShadow: '0 4px 12px rgba(21, 128, 61, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                          <ShieldCheck style={{ width: '20px', height: '20px' }} />
+                        </div>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Trust Board</span>
+                        <span style={{ fontSize: '8.5px', color: '#15803d', fontWeight: 600 }}>Self-Funded</span>
+                      </button>
+
+                      {/* 7. About Settings */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setActiveFeatureInfo('settings');
+                        }}
+                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                      >
+                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #64748b 0%, #334155 100%)', boxShadow: '0 4px 12px rgba(51, 65, 85, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                          <Info style={{ width: '20px', height: '20px' }} />
+                        </div>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
+                        <span style={{ fontSize: '8.5px', color: '#475569', fontWeight: 600 }}>Guide</span>
+                      </button>
+
+                      {/* 8. Log Out / Sign In */}
+                      {(currentUid || auth.currentUser) ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleSignOut();
+                          }}
+                          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                        >
+                          <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)', boxShadow: '0 4px 12px rgba(220, 38, 38, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                            <LogOut style={{ width: '20px', height: '20px' }} />
+                          </div>
+                          <span style={{ fontSize: '10px', fontWeight: 700, color: '#dc2626', textAlign: 'center', lineHeight: 1.15 }}>Log Out</span>
+                          <span style={{ fontSize: '8.5px', color: '#b91c1c', fontWeight: 600 }}>Sign Out</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setSettingsModalOpen(false);
+                            setActiveTab('profile');
+                          }}
+                          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
+                        >
+                          <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
+                            <Lock style={{ width: '20px', height: '20px' }} />
+                          </div>
+                          <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Sign In</span>
+                          <span style={{ fontSize: '8.5px', color: '#2563eb', fontWeight: 600 }}>Register</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : settingsSubView === 'sounds' ? (
+                /* SOUNDS SUB-VIEW */
+                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#dbeafe', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {soundEnabled ? <Volume2 style={{ width: '14px', height: '14px' }} /> : <VolumeX style={{ width: '14px', height: '14px' }} />}
+                    </div>
+                    <div>
+                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Icon Feature Sounds</h3>
+                      <p style={{ fontSize: '10px', color: '#2563eb', margin: 0 }}>Audio feedback on taps and buttons</p>
+                    </div>
+                  </div>
+
+                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>Click &amp; Tap Audio</div>
+                        <div style={{ fontSize: '10px', color: '#64748b' }}>Play audio on clicking icon features</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleToggleSound}
+                        style={{
+                          position: 'relative',
+                          width: '46px',
+                          height: '26px',
+                          borderRadius: '9999px',
+                          backgroundColor: soundEnabled ? '#2563eb' : '#cbd5e1',
+                          border: 'none',
+                          cursor: 'pointer',
+                          transition: 'background-color 0.2s',
+                          padding: 0,
+                          outline: 'none',
+                          flexShrink: 0
+                        }}
+                        title={soundEnabled ? 'Turn sound off' : 'Turn sound on'}
+                      >
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '3px',
+                            left: soundEnabled ? '23px' : '3px',
+                            width: '20px',
+                            height: '20px',
+                            borderRadius: '50%',
+                            backgroundColor: '#ffffff',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                            transition: 'left 0.2s'
+                          }}
+                        />
+                      </button>
+                    </div>
+                    <div style={{ paddingTop: '8px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#64748b' }}>
+                      <span>Status:</span>
+                      <strong style={{ color: soundEnabled ? '#059669' : '#64748b' }}>
+                        {soundEnabled ? '🔊 Sound Enabled' : '🔇 Muted'}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              ) : settingsSubView === 'notifications' ? (
+                /* NOTIFICATIONS SUB-VIEW */
+                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#fef3c7', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Bell style={{ width: '14px', height: '14px' }} />
+                    </div>
+                    <div>
+                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Notifications</h3>
+                      <p style={{ fontSize: '10px', color: '#d97706', margin: 0 }}>Service &amp; market item post alerts</p>
+                    </div>
+                  </div>
+
+                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>Enable Alerts</div>
+                        <div style={{ fontSize: '10px', color: '#64748b' }}>Receive latest service &amp; item posts</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleToggleNotifications(!notificationsEnabled);
+                        }}
+                        style={{
+                          position: 'relative',
+                          width: '46px',
+                          height: '26px',
+                          borderRadius: '9999px',
+                          backgroundColor: notificationsEnabled ? '#f59e0b' : '#cbd5e1',
+                          border: 'none',
+                          cursor: 'pointer',
+                          transition: 'background-color 0.2s',
+                          padding: 0,
+                          outline: 'none',
+                          flexShrink: 0
+                        }}
+                        title={notificationsEnabled ? 'Turn notifications off' : 'Turn notifications on'}
+                      >
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '3px',
+                            left: notificationsEnabled ? '23px' : '3px',
+                            width: '20px',
+                            height: '20px',
+                            borderRadius: '50%',
+                            backgroundColor: '#ffffff',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                            transition: 'left 0.2s'
+                          }}
+                        />
+                      </button>
+                    </div>
+
+                    {notificationsEnabled && (
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleToggleNotifyServices(!notifyServicesEnabled);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: '7px 6px',
+                            borderRadius: '8px',
+                            border: notifyServicesEnabled ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                            backgroundColor: notifyServicesEnabled ? '#eff6ff' : '#ffffff',
+                            color: notifyServicesEnabled ? '#1d4ed8' : '#64748b',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '4px'
+                          }}
+                        >
+                          <CheckCircle2 style={{ width: '12px', height: '12px', opacity: notifyServicesEnabled ? 1 : 0.35 }} />
+                          Services
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleToggleNotifyItems(!notifyItemsEnabled);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: '7px 6px',
+                            borderRadius: '8px',
+                            border: notifyItemsEnabled ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                            backgroundColor: notifyItemsEnabled ? '#ecfdf5' : '#ffffff',
+                            color: notifyItemsEnabled ? '#047857' : '#64748b',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '4px'
+                          }}
+                        >
+                          <CheckCircle2 style={{ width: '12px', height: '12px', opacity: notifyItemsEnabled ? 1 : 0.35 }} />
+                          Items
+                        </button>
+                      </div>
+                    )}
+
+                    <div style={{ paddingTop: '8px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0f172a' }}>Notification Bell Sound</div>
+                        <div style={{ fontSize: '10px', color: '#64748b' }}>
+                          {notificationSoundEnabled ? '🔔 Chime plays on alerts' : '🔕 Bell sound muted'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleToggleNotificationSound}
+                        style={{
+                          position: 'relative',
+                          width: '44px',
+                          height: '24px',
+                          borderRadius: '9999px',
+                          backgroundColor: notificationSoundEnabled ? '#059669' : '#cbd5e1',
+                          border: 'none',
+                          cursor: 'pointer',
+                          transition: 'background-color 0.2s',
+                          padding: 0,
+                          outline: 'none',
+                          flexShrink: 0
+                        }}
+                      >
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '3px',
+                            left: notificationSoundEnabled ? '22px' : '3px',
+                            width: '18px',
+                            height: '18px',
+                            borderRadius: '50%',
+                            backgroundColor: '#ffffff',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                            transition: 'left 0.2s'
+                          }}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : settingsSubView === 'distance' ? (
+                /* NEARBY DISTANCE SUB-VIEW */
+                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#dbeafe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Compass style={{ width: '14px', height: '14px' }} />
+                    </div>
+                    <div>
+                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Nearby Services Distance</h3>
+                      <p style={{ fontSize: '10px', color: '#0284c7', margin: 0 }}>Within {nearbyMilesRadius} miles</p>
+                    </div>
+                  </div>
+
+                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                      {[2, 5, 10, 25, 50].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleChangeNearbyMiles(m);
+                          }}
+                          style={{
+                            padding: '7px 6px',
+                            borderRadius: '8px',
+                            border: nearbyMilesRadius === m ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                            backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#f8fafc',
+                            color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {m} mi
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                        Custom Radius (Miles)
+                      </label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={500}
+                          step="0.5"
+                          value={customMilesInput}
+                          onChange={(e) => {
+                            setCustomMilesInput(e.target.value);
+                            const val = parseFloat(e.target.value);
+                            if (isFinite(val) && val >= 0.5) {
+                              handleChangeNearbyMiles(val);
+                            }
+                          }}
+                          style={{ flex: 1, padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', fontWeight: 700, backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none' }}
+                        />
+                        <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700 }}>miles</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : settingsSubView === 'currency' ? (
+                /* COUNTRY & CURRENCY SUB-VIEW */
+                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Coins style={{ width: '14px', height: '14px' }} />
+                    </div>
+                    <div>
+                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Country &amp; Currency</h3>
+                      <p style={{ fontSize: '10px', color: '#059669', margin: 0 }}>Active: {activeCurrency.code} ({activeCurrency.symbol})</p>
+                    </div>
+                  </div>
+
+                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ fontSize: '11px', color: '#475569' }}>
+                      Selected: <strong style={{ color: '#0f172a' }}>{activeCurrency.countryName}</strong> ({activeCurrency.name})
+                    </div>
+                    <select
+                      value={activeCurrency.countryCode}
+                      onChange={(e) => {
+                        playClickSound();
+                        const chosen = COUNTRY_CURRENCY_MAP[e.target.value];
+                        if (chosen) {
+                          applyDetectedCountry(chosen.countryCode, chosen.countryName, true);
+                        }
+                      }}
+                      aria-label="Select country currency"
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: 600, backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                    >
+                      {Object.values(COUNTRY_CURRENCY_MAP)
+                        .slice()
+                        .sort((a, b) => a.countryName.localeCompare(b.countryName))
+                        .map((c) => (
+                          <option key={c.countryCode} value={c.countryCode}>
+                            {c.countryName} — {c.code} ({c.symbol})
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={isDetectingCountry}
+                      onClick={() => {
+                        playClickSound();
+                        handleAutoDetectCountryCurrency();
+                      }}
+                      style={{ width: '100%', backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '8px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                    >
+                      {isDetectingCountry ? <Loader2 style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} /> : <Compass style={{ width: '13px', height: '13px' }} />}
+                      Auto-Detect via GPS
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* ACCOUNT & VERIFICATION SUB-VIEW */
+                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#e0e7ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <UserIcon style={{ width: '14px', height: '14px' }} />
+                    </div>
+                    <div>
+                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Account &amp; Verification</h3>
+                      <p style={{ fontSize: '10px', color: '#4f46e5', margin: 0 }}>Identity &amp; session management</p>
+                    </div>
+                  </div>
+
+                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                      <span style={{ color: '#64748b', fontSize: '10px' }}>Account Email</span>
+                      <strong style={{ color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {userProfile.email || auth.currentUser?.email || 'Not signed in'}
+                      </strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid #f1f5f9' }}>
+                      <span style={{ color: '#64748b', fontSize: '11px' }}>Status:</span>
+                      <span style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '9999px',
+                        backgroundColor: userProfile.accountDisabled ? '#fef3c7' : userProfile.isVerified ? '#d1fae5' : '#fef3c7',
+                        color: userProfile.accountDisabled ? '#b45309' : userProfile.isVerified ? '#059669' : '#b45309'
+                      }}>
+                        {userProfile.accountDisabled
+                          ? '⏸ Account Disabled'
+                          : userProfile.isVerified
+                            ? '✓ Verified Account'
+                            : 'Pending Verification'}
+                      </span>
+                    </div>
+                    {userProfile.isVerified && !userProfile.accountDisabled && (
+                      <p style={{ margin: '2px 0 0 0', fontSize: '10px', color: '#64748b', lineHeight: 1.4 }}>
+                        Your verified profile is active. You can disable or re-enable your account anytime.
+                      </p>
+                    )}
+
+                    {(currentUid || auth.currentUser) && (
+                      <div style={{ marginTop: '6px', paddingTop: '8px', borderTop: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {userProfile.accountDisabled ? (
+                          <button
+                            type="button"
+                            disabled={isUpdatingAccountStatus}
+                            onClick={() => {
+                              playClickSound();
+                              handleToggleAccountDisabled(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '9px 12px',
+                              backgroundColor: '#059669',
+                              color: '#ffffff',
+                              border: 'none',
+                              borderRadius: '10px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: isUpdatingAccountStatus ? 'wait' : 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <Power style={{ width: '14px', height: '14px' }} />
+                            {isUpdatingAccountStatus ? 'Enabling...' : 'Enable Account'}
+                          </button>
+                        ) : confirmDisableAccount ? (
+                          <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '10px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#92400e', lineHeight: 1.35 }}>
+                              Disable your account? Your services will pause until you re-enable anytime.
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setConfirmDisableAccount(false);
+                                }}
+                                style={{ flex: 1, padding: '6px', backgroundColor: '#ffffff', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isUpdatingAccountStatus}
+                                onClick={() => {
+                                  playClickSound();
+                                  handleToggleAccountDisabled(true);
+                                }}
+                                style={{ flex: 1, padding: '6px', backgroundColor: '#d97706', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: isUpdatingAccountStatus ? 'wait' : 'pointer' }}
+                              >
+                                {isUpdatingAccountStatus ? 'Saving...' : 'Confirm'}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setConfirmDisableAccount(true);
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '9px 12px',
+                              backgroundColor: '#fef3c7',
+                              color: '#b45309',
+                              border: '1px solid #fcd34d',
+                              borderRadius: '10px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <Power style={{ width: '14px', height: '14px' }} /> Disable Account
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {(currentUid || auth.currentUser) ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleSignOut();
+                        }}
+                        style={{
+                          marginTop: '4px',
+                          width: '100%',
+                          padding: '9px 12px',
+                          backgroundColor: '#fee2e2',
+                          color: '#dc2626',
+                          border: '1px solid #fecaca',
+                          borderRadius: '10px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <LogOut style={{ width: '15px', height: '15px' }} /> Log Out
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSettingsModalOpen(false);
+                          setActiveTab('profile');
+                        }}
+                        style={{
+                          marginTop: '6px',
+                          width: '100%',
+                          padding: '9px 12px',
+                          backgroundColor: '#eff6ff',
+                          color: '#2563eb',
+                          border: '1px solid #bfdbfe',
+                          borderRadius: '10px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <Lock style={{ width: '14px', height: '14px' }} /> Register / Sign In
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
-
-              {/* Notification Bell Sound Toggle */}
-              <div style={{ paddingTop: '10px', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                <div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>Notification Bell Sound</div>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>
-                    {notificationSoundEnabled ? '🔔 Bell chime plays on new messages' : '🔕 Bell sound is turned off'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggleNotificationSound}
-                  style={{
-                    position: 'relative',
-                    width: '46px',
-                    height: '26px',
-                    borderRadius: '9999px',
-                    backgroundColor: notificationSoundEnabled ? '#059669' : '#cbd5e1',
-                    border: 'none',
-                    cursor: 'pointer',
-                    transition: 'background-color 0.2s',
-                    padding: 0,
-                    outline: 'none',
-                    flexShrink: 0
-                  }}
-                  title={notificationSoundEnabled ? 'Turn bell sound off' : 'Turn bell sound on'}
-                >
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '3px',
-                      left: notificationSoundEnabled ? '23px' : '3px',
-                      width: '20px',
-                      height: '20px',
-                      borderRadius: '50%',
-                      backgroundColor: '#ffffff',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-                      transition: 'left 0.2s'
-                    }}
-                  />
-                </button>
-              </div>
             </div>
 
-            {/* Nearby Services Miles Radius Setting */}
-            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#dbeafe', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Compass style={{ width: '20px', height: '20px' }} />
-                  </div>
-                  <div>
-                    <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Nearby Services Distance</h4>
-                    <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
-                      Show services within <strong>{nearbyMilesRadius} miles</strong>
-                    </p>
-                  </div>
-                </div>
+            {/* Settings Phone Menu Footer */}
+            <div style={{ padding: '10px 14px', borderTop: '1px solid #e2e8f0', backgroundColor: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#059669', fontWeight: 700 }}>
+                <ShieldCheck style={{ width: '13px', height: '13px' }} />
+                Safe &amp; Trusted Platform
               </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                {[2, 5, 10, 25, 50].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      handleChangeNearbyMiles(m);
-                    }}
-                    style={{
-                      padding: '5px 10px',
-                      borderRadius: '9999px',
-                      border: nearbyMilesRadius === m ? '1px solid #2563eb' : '1px solid #cbd5e1',
-                      backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#ffffff',
-                      color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {m} mi
-                  </button>
-                ))}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
-                  <input
-                    type="number"
-                    min={0.5}
-                    max={500}
-                    step="0.5"
-                    value={customMilesInput}
-                    onChange={(e) => {
-                      setCustomMilesInput(e.target.value);
-                      const val = parseFloat(e.target.value);
-                      if (isFinite(val) && val >= 0.5) {
-                        handleChangeNearbyMiles(val);
-                      }
-                    }}
-                    style={{ width: '58px', padding: '5px 6px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', fontWeight: 700, textAlign: 'center', backgroundColor: '#ffffff', color: '#0f172a', outline: 'none' }}
-                  />
-                  <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>mi</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Country & Currency Setting */}
-            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Coins style={{ width: '20px', height: '20px' }} />
-                  </div>
-                  <div>
-                    <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>Country &amp; Currency</h4>
-                    <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
-                      Active: <strong>{activeCurrency.code} ({activeCurrency.symbol})</strong> — {activeCurrency.name}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={isDetectingCountry}
-                  onClick={() => {
-                    playClickSound();
-                    handleAutoDetectCountryCurrency();
-                  }}
-                  style={{ backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '8px', padding: '6px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
-                >
-                  {isDetectingCountry ? <Loader2 style={{ width: '12px', height: '12px', animation: 'spin 1s linear infinite' }} /> : <Compass style={{ width: '12px', height: '12px' }} />}
-                  Auto-Detect
-                </button>
-              </div>
-              <select
-                value={activeCurrency.countryCode}
-                onChange={(e) => {
+              <button
+                type="button"
+                onClick={() => {
                   playClickSound();
-                  const chosen = COUNTRY_CURRENCY_MAP[e.target.value];
-                  if (chosen) {
-                    applyDetectedCountry(chosen.countryCode, chosen.countryName, true);
-                  }
+                  setSettingsModalOpen(false);
                 }}
-                aria-label="Select country currency"
-                style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 600, backgroundColor: '#ffffff', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                style={{ padding: '5px 12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
               >
-                {Object.values(COUNTRY_CURRENCY_MAP)
-                  .slice()
-                  .sort((a, b) => a.countryName.localeCompare(b.countryName))
-                  .map((c) => (
-                    <option key={c.countryCode} value={c.countryCode}>
-                      {c.countryName} — {c.code} ({c.symbol})
-                    </option>
-                  ))}
-              </select>
+                Done
+              </button>
             </div>
-
-            {/* Account & Verification Status */}
-            <div style={{ backgroundColor: '#f8fafc', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
-              <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: '0 0 10px 0' }}>Account & Verification</h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: '#64748b' }}>Account Email:</span>
-                  <span style={{ fontWeight: 600, color: '#0f172a' }}>{userProfile.email || 'Not signed in'}</span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ color: '#64748b' }}>Status:</span>
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    padding: '2px 8px',
-                    borderRadius: '9999px',
-                    backgroundColor: userProfile.isVerified ? '#d1fae5' : '#fef3c7',
-                    color: userProfile.isVerified ? '#059669' : '#b45309'
-                  }}>
-                    {userProfile.isVerified ? '✓ Verified Account' : 'Pending Verification'}
-                  </span>
-                </div>
-                {userProfile.isVerified && (
-                  <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#64748b', lineHeight: 1.4 }}>
-                    Your verified profile is remembered. Live selfie is attached as your profile logo.
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* App Trust & Self-Funded Tile in Settings */}
-            <div style={{ backgroundColor: '#f0fdf4', borderRadius: '16px', padding: '14px 16px', border: '1px solid #bbf7d0', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                  <ShieldCheck style={{ width: '22px', height: '22px', color: '#059669', flexShrink: 0 }} />
-                  <div style={{ minWidth: 0 }}>
-                    <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#14532d', margin: 0 }}>Self-Funded &amp; Trusted App</h4>
-                    <p style={{ fontSize: '11px', color: '#166534', margin: '2px 0 0 0' }}>Learn how NewGiGs protects your privacy &amp; safety</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    setShowTrustBoard(true);
-                  }}
-                  style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '6px 12px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
-                >
-                  View
-                </button>
-              </div>
-            </div>
-
-            {/* Done Button */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setSettingsModalOpen(false);
-              }}
-              style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.2)' }}
-            >
-              Done
-            </button>
           </div>
         </div>
       )}
@@ -11042,7 +12191,7 @@ export default function App() {
             playClickSound();
             setSubscriptionFeeModalOpen(false);
           }}
-          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(6px)', zIndex: 3250, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(6px)', zIndex: 3650, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -11117,7 +12266,7 @@ export default function App() {
               playClickSound();
               setActiveFeatureInfo(null);
             }}
-            style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', backdropFilter: 'blur(6px)', zIndex: 3200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+            style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.58)', backdropFilter: 'blur(6px)', zIndex: 3650, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -11178,72 +12327,79 @@ export default function App() {
       })()}
 
       {/* FIXED SMALL WHITE BOTTOM NAVIGATION BAR WITH BLACK ICONS (GiGs strictly in the middle) */}
-      <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, height: '56px', backgroundColor: '#ffffff', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-around', zIndex: 1000, boxShadow: '0 -4px 20px rgba(0,0,0,0.08)' }}>
-        {/* Seekers Tab */}
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
-            setActiveTab('seekers');
-          }}
-          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'seekers' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
-        >
-          <Users style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: activeTab === 'seekers' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Seekers</span>
-        </button>
-
-        {/* Referrals Tab */}
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
-            setActiveTab('referrals');
-          }}
-          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'referrals' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
-        >
-          <Share2 style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: activeTab === 'referrals' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Referrals</span>
-        </button>
-
-        {/* GiGs Tab (Map Icon - strictly in the middle) */}
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
-            setActiveTab('gigs');
-          }}
-          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'gigs' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
-        >
-          <Map style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: activeTab === 'gigs' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>GiGs</span>
-        </button>
-
-        {/* Market Tab */}
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
-            setActiveTab('market');
-          }}
-          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'market' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
-        >
-          <Store style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: activeTab === 'market' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Market</span>
-        </button>
-
-        {/* Profile Tab */}
-        <button
-          type="button"
-          onClick={() => {
-            playClickSound();
+      {(() => {
+        const isRegisteredMember = Boolean(currentUid && userProfile.isVerified && !userProfile.accountDisabled);
+        const handleNavClick = (tab: 'seekers' | 'referrals' | 'gigs' | 'market' | 'profile') => {
+          playClickSound();
+          if (tab !== 'profile' && !isRegisteredMember) {
+            setRegistrationGateNotice(
+              userProfile.accountDisabled
+                ? 'Your account is currently disabled. You can re-enable it anytime below or in Settings.'
+                : 'Registration required: Please register or sign in and complete verification before using the app.'
+            );
             setActiveTab('profile');
-          }}
-          style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'profile' ? '#000000' : '#475569', transition: 'color 0.2s', padding: '4px 2px' }}
-        >
-          <UserIcon style={{ width: '18px', height: '18px', color: '#000000' }} />
-          <span style={{ fontSize: '10px', fontWeight: activeTab === 'profile' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Profile</span>
-        </button>
-      </nav>
+            return;
+          }
+          setActiveTab(tab);
+        };
+        return (
+          <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, height: '56px', backgroundColor: '#ffffff', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-around', zIndex: 1000, boxShadow: '0 -4px 20px rgba(0,0,0,0.08)' }}>
+            {/* Seekers Tab */}
+            <button
+              type="button"
+              onClick={() => handleNavClick('seekers')}
+              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'seekers' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
+              title={isRegisteredMember ? 'Seekers' : 'Register & verify to unlock Seekers'}
+            >
+              <Users style={{ width: '18px', height: '18px', color: '#000000' }} />
+              <span style={{ fontSize: '10px', fontWeight: activeTab === 'seekers' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Seekers</span>
+            </button>
+
+            {/* Referrals Tab */}
+            <button
+              type="button"
+              onClick={() => handleNavClick('referrals')}
+              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'referrals' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
+              title={isRegisteredMember ? 'Referrals' : 'Register & verify to unlock Referrals'}
+            >
+              <Share2 style={{ width: '18px', height: '18px', color: '#000000' }} />
+              <span style={{ fontSize: '10px', fontWeight: activeTab === 'referrals' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Referrals</span>
+            </button>
+
+            {/* GiGs Tab (Map Icon - strictly in the middle) */}
+            <button
+              type="button"
+              onClick={() => handleNavClick('gigs')}
+              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'gigs' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
+              title={isRegisteredMember ? 'GiGs' : 'Register & verify to unlock GiGs'}
+            >
+              <Map style={{ width: '18px', height: '18px', color: '#000000' }} />
+              <span style={{ fontSize: '10px', fontWeight: activeTab === 'gigs' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>GiGs</span>
+            </button>
+
+            {/* Market Tab */}
+            <button
+              type="button"
+              onClick={() => handleNavClick('market')}
+              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'market' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
+              title={isRegisteredMember ? 'Market' : 'Register & verify to unlock Market'}
+            >
+              <Store style={{ width: '18px', height: '18px', color: '#000000' }} />
+              <span style={{ fontSize: '10px', fontWeight: activeTab === 'market' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Market</span>
+            </button>
+
+            {/* Profile Tab */}
+            <button
+              type="button"
+              onClick={() => handleNavClick('profile')}
+              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'profile' ? '#000000' : '#475569', transition: 'all 0.2s', padding: '4px 2px' }}
+            >
+              <UserIcon style={{ width: '18px', height: '18px', color: '#000000' }} />
+              <span style={{ fontSize: '10px', fontWeight: activeTab === 'profile' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Profile</span>
+            </button>
+          </nav>
+        );
+      })()}
     </div>
   );
 }
