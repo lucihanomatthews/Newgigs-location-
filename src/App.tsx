@@ -1225,7 +1225,7 @@ export default function App() {
     }
   };
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-  const [settingsSubView, setSettingsSubView] = useState<'grid' | 'sounds' | 'notifications' | 'currency' | 'account' | 'terms'>('grid');
+  const [settingsSubView, setSettingsSubView] = useState<'grid' | 'sounds' | 'notifications' | 'currency' | 'account'>('grid');
   const [confirmDisableAccount, setConfirmDisableAccount] = useState(false);
   const [isUpdatingAccountStatus, setIsUpdatingAccountStatus] = useState(false);
   const [seekersMilesOpen, setSeekersMilesOpen] = useState(false);
@@ -1796,6 +1796,7 @@ export default function App() {
   const [frozenUsersList, setFrozenUsersList] = useState<Array<UserProfile & { uid: string }>>([]);
   const [isUnfreezingUserUid, setIsUnfreezingUserUid] = useState<string | null>(null);
   const [termsModalOpen, setTermsModalOpen] = useState(false);
+  const [registerAgreedTerms, setRegisterAgreedTerms] = useState(true);
   const [referralSlaWarningModalOpen, setReferralSlaWarningModalOpen] = useState(false);
   const [referralSlaForfeitModalData, setReferralSlaForfeitModalData] = useState<{
     lostReferrals: string[];
@@ -2941,6 +2942,9 @@ export default function App() {
         idDocumentUploaded: false,
         isVerified: false,
         isLocked: false,
+        warningCount: 0,
+        isFrozen: false,
+        acceptedTermsAt: new Date().toISOString(),
         ...(validReferrer ? { referredBy: validReferrer } : {})
       };
       setUserProfile(baseProfile);
@@ -2985,6 +2989,10 @@ export default function App() {
     if (!emailInput || !passwordInput) return;
 
     if (authMode === 'register') {
+      if (!registerAgreedTerms) {
+        alert('Please review and agree to the Terms & Conditions to register your account.');
+        return;
+      }
       try {
         const userCredential = await createUserWithEmailAndPassword(auth, emailInput, passwordInput);
         const activeRefUid = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
@@ -3000,6 +3008,9 @@ export default function App() {
           idDocumentUploaded: false,
           isVerified: false,
           isLocked: false,
+          warningCount: 0,
+          isFrozen: false,
+          acceptedTermsAt: new Date().toISOString(),
           ...(validReferrer ? { referredBy: validReferrer } : {})
         };
         setUserProfile(newProfile);
@@ -7604,16 +7615,6 @@ export default function App() {
                                 <span>24h referral response rule (+5h warning grace; 3 warnings freeze account).</span>
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                playClickSound();
-                                setTermsModalOpen(true);
-                              }}
-                              style={{ marginTop: '4px', padding: '7px 10px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
-                            >
-                              <FileText style={{ width: '12px', height: '12px' }} /> Read Full Terms &amp; Conditions
-                            </button>
                           </div>
                         </div>
                       )}
@@ -7762,16 +7763,6 @@ export default function App() {
                             Main Account Hub · {MAIN_ADMIN_DISPLAY_EMAIL}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            setTermsModalOpen(true);
-                          }}
-                          style={{ background: 'none', border: 'none', color: '#0f172a', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
-                        >
-                          SLA Rules
-                        </button>
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', paddingTop: '8px', borderTop: '1px solid #f1f5f9', fontVariantNumeric: 'tabular-nums' }}>
                         <div>
@@ -8575,6 +8566,33 @@ export default function App() {
                       style={{ width: '100%', padding: '8px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
                     />
                   </div>
+
+                  {authMode === 'register' && (
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '11px', color: '#475569', cursor: 'pointer', marginTop: '2px', lineHeight: 1.45 }}>
+                      <input
+                        type="checkbox"
+                        checked={registerAgreedTerms}
+                        onChange={(e) => setRegisterAgreedTerms(e.target.checked)}
+                        required
+                        style={{ marginTop: '2px', accentColor: '#2563eb', cursor: 'pointer', flexShrink: 0 }}
+                      />
+                      <span>
+                        I agree to the{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setTermsModalOpen(true);
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px' }}
+                        >
+                          Terms &amp; Conditions
+                        </button>{' '}
+                        (24h referral response requirement, 5h grace window, and account freeze at 3 warnings).
+                      </span>
+                    </label>
+                  )}
+
                   <button
                     type="submit"
                     style={{ width: '100%', padding: '10px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer', marginTop: '4px', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.35)' }}
@@ -8587,20 +8605,6 @@ export default function App() {
                     ) : (
                       <>Already registered? <button type="button" onClick={() => { playClickSound(); setAuthMode('signin'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Sign In</button></>
                     )}
-                  </p>
-                  <p style={{ textAlign: 'center', fontSize: '11px', color: '#64748b', margin: '6px 0 0 0', lineHeight: 1.4 }}>
-                    By continuing, you agree to the{' '}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setTermsModalOpen(true);
-                      }}
-                      style={{ background: 'none', border: 'none', color: '#0f172a', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px' }}
-                    >
-                      Terms &amp; Conditions
-                    </button>
-                    .
                   </p>
                 </form>
               </div>
@@ -8674,30 +8678,6 @@ export default function App() {
 
                     {/* Top-right Header Actions */}
                     <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setTermsModalOpen(true);
-                        }}
-                        style={{
-                          width: '40px',
-                          height: '40px',
-                          borderRadius: '10px',
-                          backgroundColor: '#ffffff',
-                          border: '1px solid #e2e8f0',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          color: '#475569',
-                          transition: 'background-color 0.15s ease, border-color 0.15s ease'
-                        }}
-                        title="Terms & Conditions"
-                        aria-label="Terms and Conditions"
-                      >
-                        <FileText style={{ width: '17px', height: '17px' }} />
-                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -8825,18 +8805,7 @@ export default function App() {
                       {userProfile.frozenReason || 'Your account has been frozen after receiving 3 warnings for not responding to referrals within the 24-hour + 5-hour window.'}
                     </div>
                     <div style={{ fontSize: '12px', color: '#7f1d1d' }}>
-                      Contact the main account ({MAIN_ADMIN_DISPLAY_EMAIL}) for review, or read the{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setTermsModalOpen(true);
-                        }}
-                        style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '12px' }}
-                      >
-                        Terms &amp; Conditions
-                      </button>
-                      .
+                      Contact the main account ({MAIN_ADMIN_DISPLAY_EMAIL}) for review and account reinstatement.
                     </div>
                   </div>
                 )}
@@ -10527,16 +10496,6 @@ export default function App() {
               >
                 Respond to Referrals Now
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setTermsModalOpen(true);
-                }}
-                style={{ width: '100%', minHeight: '40px', padding: '8px 14px', backgroundColor: '#f8fafc', color: '#334155', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
-              >
-                Read Terms &amp; Conditions
-              </button>
             </div>
           </div>
         </div>
@@ -10639,12 +10598,9 @@ export default function App() {
             }}
           >
             <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FileText style={{ width: '18px', height: '18px', color: '#0f172a' }} />
-                <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                  Terms &amp; Conditions
-                </h3>
-              </div>
+              <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                Terms &amp; Conditions
+              </h3>
               <button
                 type="button"
                 onClick={() => {
@@ -10941,26 +10897,7 @@ export default function App() {
                     <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
                   </button>
 
-                  {/* 7. Terms & Conditions */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      setSettingsSubView('terms');
-                    }}
-                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
-                      <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
-                        <path d="M6 3.5h8.5L19 8v12.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20.5v-15.5A1.5 1.5 0 0 1 6.5 3.5z" fill="#d4d4d8" />
-                        <path d="M14.5 3.5V8H19" fill="#000000" />
-                        <path d="M8.5 12h7M8.5 15.5h5" stroke="#000000" strokeWidth="2" strokeLinecap="round" />
-                      </svg>
-                    </div>
-                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Terms</span>
-                  </button>
-
-                  {/* 8. Log Out / Sign In */}
+                  {/* 7. Log Out / Sign In */}
                   {(currentUid || auth.currentUser) ? (
                     <button
                       type="button"
@@ -11260,34 +11197,6 @@ export default function App() {
                     >
                       {isDetectingCountry ? <Loader2 style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} /> : <Compass style={{ width: '13px', height: '13px' }} />}
                       Auto-Detect via GPS
-                    </button>
-                  </div>
-                </div>
-              ) : settingsSubView === 'terms' ? (
-                /* TERMS & CONDITIONS SUB-VIEW */
-                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#f1f5f9', color: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <FileText style={{ width: '14px', height: '14px' }} />
-                    </div>
-                    <div>
-                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Terms &amp; Conditions</h3>
-                      <p style={{ fontSize: '10px', color: '#64748b', margin: 0 }}>Referral response rules &amp; warnings</p>
-                    </div>
-                  </div>
-                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', fontSize: '10.5px', color: '#334155', lineHeight: 1.45, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div><strong>Main Account:</strong> {MAIN_ADMIN_DISPLAY_EMAIL} receives and oversees referrals invited by users&apos; links.</div>
-                    <div><strong>24h + 5h Rule:</strong> Referrals require a response within 24 hours. After 24h, the app warns you and gives 5 hours to respond.</div>
-                    <div><strong>Loss &amp; Freeze:</strong> Failing to respond forfeits those referrals to {MAIN_ADMIN_DISPLAY_EMAIL} and adds 1 warning. 3 warnings freeze your account.</div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setTermsModalOpen(true);
-                      }}
-                      style={{ marginTop: '4px', padding: '7px 10px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      Open Full Terms &amp; Conditions
                     </button>
                   </div>
                 </div>
