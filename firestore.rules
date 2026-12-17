@@ -10,6 +10,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isMainAdmin() {
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'lucihanomatthews@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -20,8 +27,29 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isOwner(userId) && request.resource.data.email is string;
-      allow delete: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 128
+        && (!('isFrozen' in request.resource.data) || request.resource.data.isFrozen == false);
+      allow update: if isMainAdmin() || (
+        isOwner(userId)
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 128
+        && (!('isFrozen' in resource.data) || resource.data.isFrozen == false || request.resource.data.isFrozen == true)
+      );
+      allow delete: if isOwner(userId) || isMainAdmin();
+    }
+
+    match /platform/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list: if false;
+      allow create, update: if isMainAdmin()
+        && isValidId(docId)
+        && request.resource.data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'updatedAt'])
+        && isValidId(request.resource.data.uid)
+        && request.resource.data.email is string && request.resource.data.email.size() <= 128
+        && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 64;
     }
 
     match /services/{serviceId} {
@@ -29,7 +57,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       // Allow service owner to edit/delete, or signed-in client to update rating
       allow update: if isSignedIn();
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isMainAdmin());
     }
 
     match /hireRequests/{hireRequestId} {
@@ -40,11 +68,20 @@ service cloud.firestore {
 
     function isValidReferral(data) {
       return data.keys().hasAll(['referrerId', 'referredUserId', 'referredEmail', 'selfieUrl', 'idDocuments', 'status', 'createdAt'])
-        && data.keys().hasOnly(['referrerId', 'referrerName', 'referredUserId', 'referredName', 'referredEmail', 'referredLocation', 'referredContact', 'selfieUrl', 'idDocuments', 'status', 'rejectionReason', 'frozenReason', 'reviewedAt', 'createdAt'])
+        && data.keys().hasOnly([
+          'referrerId', 'referrerName', 'originalReferrerId', 'originalReferrerEmail', 'originalReferrerName',
+          'referredUserId', 'referredName', 'referredEmail', 'referredLocation', 'referredContact',
+          'selfieUrl', 'idDocuments', 'status', 'rejectionReason', 'frozenReason', 'reviewedAt',
+          'warnedAt', 'warningDeadlineAt', 'routedToMainAdmin', 'routedToMainAdminAt',
+          'forfeitedFromReferrerId', 'forfeitReason', 'slaPenalizedAt', 'createdAt'
+        ])
         && isValidId(data.referrerId)
         && isValidId(data.referredUserId)
         && data.referrerId != data.referredUserId
         && (!('referrerName' in data) || (data.referrerName is string && data.referrerName.size() <= 128))
+        && (!('originalReferrerId' in data) || isValidId(data.originalReferrerId))
+        && (!('originalReferrerEmail' in data) || (data.originalReferrerEmail is string && data.originalReferrerEmail.size() <= 128))
+        && (!('originalReferrerName' in data) || (data.originalReferrerName is string && data.originalReferrerName.size() <= 128))
         && (!('referredName' in data) || (data.referredName is string && data.referredName.size() <= 128))
         && data.referredEmail is string && data.referredEmail.size() <= 128
         && (!('referredLocation' in data) || (data.referredLocation is string && data.referredLocation.size() <= 256))
@@ -61,6 +98,13 @@ service cloud.firestore {
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500))
         && (!('frozenReason' in data) || (data.frozenReason is string && data.frozenReason.size() <= 500))
         && (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
+        && (!('warnedAt' in data) || (data.warnedAt is string && data.warnedAt.size() <= 64))
+        && (!('warningDeadlineAt' in data) || (data.warningDeadlineAt is string && data.warningDeadlineAt.size() <= 64))
+        && (!('routedToMainAdmin' in data) || data.routedToMainAdmin is bool)
+        && (!('routedToMainAdminAt' in data) || (data.routedToMainAdminAt is string && data.routedToMainAdminAt.size() <= 64))
+        && (!('forfeitedFromReferrerId' in data) || isValidId(data.forfeitedFromReferrerId))
+        && (!('forfeitReason' in data) || (data.forfeitReason is string && data.forfeitReason.size() <= 500))
+        && (!('slaPenalizedAt' in data) || (data.slaPenalizedAt is string && data.slaPenalizedAt.size() <= 64))
         && data.createdAt is string && data.createdAt.size() <= 64;
     }
 
@@ -93,15 +137,15 @@ service cloud.firestore {
         && isValidMarketImagesAndCoords(request.resource.data);
       allow delete: if isSignedIn()
         && isValidId(listingId)
-        && resource.data.userId == request.auth.uid;
+        && (resource.data.userId == request.auth.uid || isMainAdmin());
     }
 
     match /referrals/{referralId} {
       allow get: if isSignedIn()
         && isValidId(referralId)
-        && (referralId == request.auth.uid || (resource != null && resource.data.referrerId == request.auth.uid));
+        && (isMainAdmin() || referralId == request.auth.uid || (resource != null && (resource.data.referrerId == request.auth.uid || resource.data.originalReferrerId == request.auth.uid)));
       allow list: if isSignedIn()
-        && (resource.data.referrerId == request.auth.uid || resource.data.referredUserId == request.auth.uid);
+        && (isMainAdmin() || resource.data.referrerId == request.auth.uid || resource.data.referredUserId == request.auth.uid || resource.data.originalReferrerId == request.auth.uid);
       allow create: if isSignedIn()
         && isValidId(referralId)
         && referralId == request.auth.uid
@@ -111,26 +155,46 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(referralId)
         && isValidReferral(request.resource.data)
-        && request.resource.data.referrerId == resource.data.referrerId
         && request.resource.data.referredUserId == resource.data.referredUserId
         && request.resource.data.createdAt == resource.data.createdAt
         && (
           (
-            resource.data.referrerId == request.auth.uid
+            isMainAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referrerId', 'status', 'rejectionReason', 'frozenReason', 'reviewedAt', 'routedToMainAdmin', 'routedToMainAdminAt'])
+          )
+          ||
+          (
+            request.resource.data.referrerId == resource.data.referrerId
+            && resource.data.referrerId == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'rejectionReason', 'frozenReason', 'reviewedAt'])
             && request.resource.data.status in ['approved', 'rejected', 'frozen']
             && (request.resource.data.status != 'rejected' || (request.resource.data.rejectionReason is string && request.resource.data.rejectionReason.size() > 0))
           )
           ||
           (
-            resource.data.referredUserId == request.auth.uid
+            request.resource.data.referrerId == resource.data.referrerId
+            && resource.data.referrerId == request.auth.uid
+            && resource.data.status == 'pending'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['warnedAt', 'warningDeadlineAt'])
+          )
+          ||
+          (
+            resource.data.referrerId == request.auth.uid
+            && resource.data.status == 'pending'
+            && request.resource.data.routedToMainAdmin == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referrerId', 'originalReferrerId', 'originalReferrerEmail', 'originalReferrerName', 'warnedAt', 'warningDeadlineAt', 'routedToMainAdmin', 'routedToMainAdminAt', 'forfeitedFromReferrerId', 'forfeitReason', 'slaPenalizedAt'])
+          )
+          ||
+          (
+            request.resource.data.referrerId == resource.data.referrerId
+            && resource.data.referredUserId == request.auth.uid
             && request.resource.data.status == resource.data.status
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['referredName', 'referredLocation', 'referredContact', 'selfieUrl', 'idDocuments'])
           )
         );
       allow delete: if isSignedIn()
         && isValidId(referralId)
-        && (resource.data.referrerId == request.auth.uid || resource.data.referredUserId == request.auth.uid);
+        && (isMainAdmin() || resource.data.referrerId == request.auth.uid || resource.data.referredUserId == request.auth.uid);
     }
 
     function isValidMarketRequest(data) {

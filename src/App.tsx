@@ -679,6 +679,9 @@ interface ReferralJoin {
   id: string;
   referrerId: string;
   referrerName?: string;
+  originalReferrerId?: string;
+  originalReferrerEmail?: string;
+  originalReferrerName?: string;
   referredUserId: string;
   referredName?: string;
   referredEmail: string;
@@ -690,7 +693,34 @@ interface ReferralJoin {
   rejectionReason?: string;
   frozenReason?: string;
   reviewedAt?: string;
+  warnedAt?: string;
+  warningDeadlineAt?: string;
+  routedToMainAdmin?: boolean;
+  routedToMainAdminAt?: string;
+  forfeitedFromReferrerId?: string;
+  forfeitReason?: string;
+  slaPenalizedAt?: string;
   createdAt: string;
+}
+
+const MAIN_ADMIN_EMAIL = 'lucihanomatthews@gmail.com';
+const MAIN_ADMIN_DISPLAY_EMAIL = 'Lucihanomatthews@gmail.com';
+const MAIN_ADMIN_FALLBACK_REFERRER_ID = 'MAIN_ADMIN_LUCIHANOMATTHEWS';
+const REFERRAL_RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours to respond
+const REFERRAL_WARNING_GRACE_MS = 5 * 60 * 60 * 1000; // 5 hours grace period after warning
+const MAX_REFERRAL_WARNINGS = 3;
+
+function isMainAdminEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === MAIN_ADMIN_EMAIL;
+}
+
+function formatSlaRemaining(ms: number): string {
+  if (ms <= 0) return 'Expired';
+  const totalMinutes = Math.ceil(ms / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours <= 0) return `${mins}m`;
+  return `${hours}h ${mins}m`;
 }
 
 const REFERRAL_REJECT_SUGGESTIONS = [
@@ -792,6 +822,14 @@ function loadCachedBankDetails(uid?: string | null): BankTransferDetails {
   return { ...EMPTY_BANK_DETAILS };
 }
 
+interface UserWarningRecord {
+  id: string;
+  referralId: string;
+  referredName: string;
+  reason: string;
+  issuedAt: string;
+}
+
 interface UserProfile {
   email: string;
   name: string;
@@ -813,6 +851,12 @@ interface UserProfile {
   nearbyMilesRadius?: number;
   accountDisabled?: boolean;
   accountDisabledAt?: string;
+  warningCount?: number;
+  warningsHistory?: UserWarningRecord[];
+  isFrozen?: boolean;
+  frozenAt?: string;
+  frozenReason?: string;
+  acceptedTermsAt?: string;
   bankTransferDetails?: BankTransferDetails;
 }
 
@@ -1019,7 +1063,7 @@ export default function App() {
   });
   const [joinedReferrals, setJoinedReferrals] = useState<ReferralJoin[]>([]);
   const [myReferralRecord, setMyReferralRecord] = useState<ReferralJoin | null>(null);
-  const [referralStatusFilter, setReferralStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'frozen'>('all');
+  const [referralStatusFilter, setReferralStatusFilter] = useState<'all' | 'escalated' | 'pending' | 'approved' | 'rejected' | 'frozen'>('all');
   const [copiedInviteLink, setCopiedInviteLink] = useState(false);
   const [customSubMonthlyFee, setCustomSubMonthlyFee] = useState<number>(() => {
     const saved = localStorage.getItem('osm_custom_sub_fee');
@@ -1181,7 +1225,7 @@ export default function App() {
     }
   };
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-  const [settingsSubView, setSettingsSubView] = useState<'grid' | 'sounds' | 'notifications' | 'currency' | 'account'>('grid');
+  const [settingsSubView, setSettingsSubView] = useState<'grid' | 'sounds' | 'notifications' | 'currency' | 'account' | 'terms'>('grid');
   const [confirmDisableAccount, setConfirmDisableAccount] = useState(false);
   const [isUpdatingAccountStatus, setIsUpdatingAccountStatus] = useState(false);
   const [seekersMilesOpen, setSeekersMilesOpen] = useState(false);
@@ -1735,6 +1779,41 @@ export default function App() {
   const [welcomeBackUser, setWelcomeBackUser] = useState<{ name: string; selfieUrl?: string | null } | null>(null);
   const welcomeBackShownForSessionRef = useRef(false);
 
+  // Logout Passive Income & Referral Link Pop-Up State
+  const [logoutSharePopupOpen, setLogoutSharePopupOpen] = useState(false);
+  const [logoutShareStep, setLogoutShareStep] = useState<'ask' | 'steps'>('ask');
+  const [logoutShareUrl, setLogoutShareUrl] = useState('');
+  const [logoutShareCopied, setLogoutShareCopied] = useState(false);
+
+  // Main Admin (Lucihanomatthews@gmail.com), SLA Warning & Terms State
+  const [mainAdminUid, setMainAdminUid] = useState<string>(() => {
+    try {
+      return localStorage.getItem('osm_main_admin_uid') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [frozenUsersList, setFrozenUsersList] = useState<Array<UserProfile & { uid: string }>>([]);
+  const [isUnfreezingUserUid, setIsUnfreezingUserUid] = useState<string | null>(null);
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
+  const [referralSlaWarningModalOpen, setReferralSlaWarningModalOpen] = useState(false);
+  const [referralSlaForfeitModalData, setReferralSlaForfeitModalData] = useState<{
+    lostReferrals: string[];
+    warningCount: number;
+    isNowFrozen: boolean;
+  } | null>(null);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+  const processingSlaReferralIdsRef = useRef<Set<string>>(new Set());
+  const shownSlaWarningSessionRef = useRef<string>('');
+  const isMainAdmin = isMainAdminEmail(auth.currentUser?.email || userProfile.email);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setNowTickMs(Date.now());
+    }, 30000);
+    return () => clearInterval(id);
+  }, []);
+
   // Trigger Welcome Back Pop-Up for returning signed-in verified users after splash & trust board
   useEffect(() => {
     if (showLaunchSplash || showTrustBoard) return;
@@ -2157,18 +2236,29 @@ export default function App() {
       return;
     }
 
-    const referralsQueryRef = query(
-      collection(db, 'referrals'),
-      where('referrerId', '==', currentUid),
-      limit(50)
-    );
+    const isAdminUser = isMainAdminEmail(auth.currentUser?.email || userProfile.email);
+    const referralsQueryRef = isAdminUser
+      ? query(collection(db, 'referrals'), limit(100))
+      : query(
+          collection(db, 'referrals'),
+          where('referrerId', '==', currentUid),
+          limit(50)
+        );
     const unsubReferrals = onSnapshot(referralsQueryRef, (snapshot) => {
       const list: ReferralJoin[] = [];
       snapshot.forEach(docSnap => {
+        const data = docSnap.data() as Omit<ReferralJoin, 'id'>;
         list.push({
           id: docSnap.id,
-          ...(docSnap.data() as Omit<ReferralJoin, 'id'>)
+          ...data
         });
+        if (isAdminUser && data.referrerId === MAIN_ADMIN_FALLBACK_REFERRER_ID && currentUid) {
+          updateDoc(doc(db, 'referrals', docSnap.id), {
+            referrerId: currentUid,
+            routedToMainAdmin: true,
+            routedToMainAdminAt: data.routedToMainAdminAt || new Date().toISOString()
+          }).catch(() => {});
+        }
       });
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setJoinedReferrals(list);
@@ -2406,7 +2496,10 @@ export default function App() {
           }
           if (mergedData.isVerified) {
             setAuthStep('verified_profile');
-            if (mergedData.accountDisabled) {
+            if (mergedData.isFrozen && !isMainAdminEmail(firebaseUser.email)) {
+              setRegistrationGateNotice('Your account is frozen after receiving 3 referral response warnings. Please contact Lucihanomatthews@gmail.com for review.');
+              setActiveTab('profile');
+            } else if (mergedData.accountDisabled) {
               setRegistrationGateNotice('Your account is currently disabled. You can re-enable it anytime below or in Settings.');
               setActiveTab('profile');
             } else {
@@ -2431,6 +2524,8 @@ export default function App() {
             idDocumentUploaded: false,
             isVerified: false,
             isLocked: false,
+            warningCount: 0,
+            isFrozen: false,
             ...(validReferrer ? { referredBy: validReferrer } : {})
           };
           setUserProfile(initialProfile);
@@ -2446,8 +2541,45 @@ export default function App() {
         console.warn('Non-blocking onAuthStateChanged Firestore profile sync skipped:', err);
       }
 
-      // Bring user's services back online on login only if account is active (non-blocking)
-      if (!isAccountCurrentlyDisabled) {
+      // Register or resolve main admin UID (Lucihanomatthews@gmail.com)
+      try {
+        if (isMainAdminEmail(firebaseUser.email)) {
+          setMainAdminUid(firebaseUser.uid);
+          try {
+            localStorage.setItem('osm_main_admin_uid', firebaseUser.uid);
+          } catch {}
+          await setDoc(doc(db, 'platform', 'mainAccount'), {
+            uid: firebaseUser.uid,
+            email: MAIN_ADMIN_EMAIL,
+            updatedAt: new Date().toISOString()
+          }).catch(() => {});
+        } else {
+          const mainDoc = await getDoc(doc(db, 'platform', 'mainAccount')).catch(() => null);
+          if (mainDoc && mainDoc.exists()) {
+            const resolvedUid = String(mainDoc.data()?.uid || '');
+            if (resolvedUid) {
+              setMainAdminUid(resolvedUid);
+              try {
+                localStorage.setItem('osm_main_admin_uid', resolvedUid);
+              } catch {}
+            }
+          } else {
+            const adminUserSnap = await getDocs(
+              query(collection(db, 'users'), where('email', 'in', [MAIN_ADMIN_EMAIL, MAIN_ADMIN_DISPLAY_EMAIL]), limit(1))
+            ).catch(() => null);
+            if (adminUserSnap && !adminUserSnap.empty) {
+              const resolvedUid = adminUserSnap.docs[0].id;
+              setMainAdminUid(resolvedUid);
+              try {
+                localStorage.setItem('osm_main_admin_uid', resolvedUid);
+              } catch {}
+            }
+          }
+        }
+      } catch {}
+
+      // Bring user's services back online on login only if account is active and not frozen
+      if (!isAccountCurrentlyDisabled && !userProfile.isFrozen) {
         try {
           const userServicesSnap = await getDocs(
             query(collection(db, 'services'), where('userId', '==', firebaseUser.uid))
@@ -2470,15 +2602,174 @@ export default function App() {
     return () => unsubAuth();
   }, []);
 
-  // Enforce registration & enabled-account gate across all tabs
+  // Load frozen accounts list when main admin (Lucihanomatthews@gmail.com) views Referrals
+  useEffect(() => {
+    if (!currentUid || !isMainAdmin || activeTab !== 'referrals') return;
+    let cancelled = false;
+    getDocs(query(collection(db, 'users'), where('isFrozen', '==', true), limit(25)))
+      .then((snap) => {
+        if (cancelled) return;
+        const rows: Array<UserProfile & { uid: string }> = [];
+        snap.forEach((d) => {
+          rows.push({ uid: d.id, ...(d.data() as UserProfile) });
+        });
+        setFrozenUsersList(rows);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUid, isMainAdmin, activeTab]);
+
+  // Enforce 24-hour referral response rule, 5-hour warning grace, forfeiture to Lucihanomatthews@gmail.com, and 3-warning freeze
+  useEffect(() => {
+    if (!authResolved || !currentUid || isMainAdmin) return;
+    const myPending = joinedReferrals.filter(
+      (r) => r.referrerId === currentUid && r.status === 'pending' && !r.routedToMainAdmin && Boolean(r.createdAt)
+    );
+    if (myPending.length === 0) return;
+
+    const warningCandidates: ReferralJoin[] = [];
+    const expiredCandidates: ReferralJoin[] = [];
+
+    for (const refItem of myPending) {
+      const createdMs = new Date(refItem.createdAt).getTime();
+      if (!isFinite(createdMs)) continue;
+      const warnStartMs = createdMs + REFERRAL_RESPONSE_WINDOW_MS;
+      const deadlineMs = refItem.warningDeadlineAt
+        ? new Date(refItem.warningDeadlineAt).getTime()
+        : warnStartMs + REFERRAL_WARNING_GRACE_MS;
+
+      if (nowTickMs >= deadlineMs && !refItem.slaPenalizedAt && !processingSlaReferralIdsRef.current.has(refItem.id)) {
+        expiredCandidates.push(refItem);
+      } else if (nowTickMs >= warnStartMs && nowTickMs < deadlineMs) {
+        warningCandidates.push(refItem);
+        if (!refItem.warnedAt && !processingSlaReferralIdsRef.current.has(`warn_${refItem.id}`)) {
+          processingSlaReferralIdsRef.current.add(`warn_${refItem.id}`);
+          updateDoc(doc(db, 'referrals', refItem.id), {
+            warnedAt: new Date(warnStartMs).toISOString(),
+            warningDeadlineAt: new Date(deadlineMs).toISOString()
+          }).catch(() => {
+            processingSlaReferralIdsRef.current.delete(`warn_${refItem.id}`);
+          });
+        }
+      }
+    }
+
+    if (warningCandidates.length > 0 && expiredCandidates.length === 0) {
+      const sig = warningCandidates.map((w) => w.id).sort().join(',');
+      if (shownSlaWarningSessionRef.current !== sig) {
+        shownSlaWarningSessionRef.current = sig;
+        setReferralSlaWarningModalOpen(true);
+      }
+    }
+
+    if (expiredCandidates.length > 0) {
+      expiredCandidates.forEach((r) => processingSlaReferralIdsRef.current.add(r.id));
+      (async () => {
+        const nowIso = new Date().toISOString();
+        const existingHistory: UserWarningRecord[] = Array.isArray(userProfile.warningsHistory) ? [...userProfile.warningsHistory] : [];
+        const existingIds = new Set(existingHistory.map((h) => h.referralId));
+        const newlyLostNames: string[] = [];
+        const targetMainId = mainAdminUid && mainAdminUid !== currentUid ? mainAdminUid : MAIN_ADMIN_FALLBACK_REFERRER_ID;
+
+        for (const r of expiredCandidates) {
+          const createdMs = new Date(r.createdAt).getTime();
+          const warnIso = r.warnedAt || new Date(createdMs + REFERRAL_RESPONSE_WINDOW_MS).toISOString();
+          const deadlineIso = r.warningDeadlineAt || new Date(createdMs + REFERRAL_RESPONSE_WINDOW_MS + REFERRAL_WARNING_GRACE_MS).toISOString();
+          try {
+            await updateDoc(doc(db, 'referrals', r.id), {
+              referrerId: targetMainId,
+              originalReferrerId: r.originalReferrerId || currentUid,
+              originalReferrerEmail: (r.originalReferrerEmail || userProfile.email || auth.currentUser?.email || '').slice(0, 128),
+              originalReferrerName: (r.originalReferrerName || `${userProfile.name} ${userProfile.surname}`.trim() || 'Referrer').slice(0, 128),
+              warnedAt: warnIso,
+              warningDeadlineAt: deadlineIso,
+              routedToMainAdmin: true,
+              routedToMainAdminAt: nowIso,
+              forfeitedFromReferrerId: currentUid,
+              forfeitReason: 'Missed 24h response window + 5h final warning grace period',
+              slaPenalizedAt: nowIso
+            });
+            const label = r.referredName || r.referredEmail || 'Referral';
+            newlyLostNames.push(label);
+            if (!existingIds.has(r.id)) {
+              existingIds.add(r.id);
+              existingHistory.push({
+                id: `warn_${r.id}`,
+                referralId: r.id,
+                referredName: label.slice(0, 128),
+                reason: 'Failed to respond within 24h + 5h warning period; referral transferred to Lucihanomatthews@gmail.com.',
+                issuedAt: nowIso
+              });
+            }
+          } catch (err) {
+            console.warn('SLA forfeiture update error:', err);
+            processingSlaReferralIdsRef.current.delete(r.id);
+          }
+        }
+
+        if (newlyLostNames.length > 0) {
+          const nextWarningCount = Math.max(
+            (userProfile.warningCount || 0) + newlyLostNames.length,
+            existingHistory.length
+          );
+          const cappedWarnings = Math.min(nextWarningCount, MAX_REFERRAL_WARNINGS);
+          const shouldFreeze = nextWarningCount >= MAX_REFERRAL_WARNINGS;
+          const nextHistory = existingHistory.slice(-10);
+          const frozenReasonMsg = `Account frozen after ${nextWarningCount} warnings for failing to respond to referrals within the 24h + 5h window.`;
+
+          setUserProfile((prev) => ({
+            ...prev,
+            warningCount: nextWarningCount,
+            warningsHistory: nextHistory,
+            ...(shouldFreeze ? { isFrozen: true, isLocked: true, frozenAt: nowIso, frozenReason: frozenReasonMsg } : {})
+          }));
+
+          if (auth.currentUser) {
+            await setDoc(
+              doc(db, 'users', currentUid),
+              {
+                email: userProfile.email || auth.currentUser.email || '',
+                warningCount: nextWarningCount,
+                warningsHistory: nextHistory,
+                ...(shouldFreeze ? { isFrozen: true, isLocked: true, frozenAt: nowIso, frozenReason: frozenReasonMsg } : {})
+              },
+              { merge: true }
+            ).catch(() => {});
+
+            if (shouldFreeze) {
+              try {
+                const svcSnap = await getDocs(query(collection(db, 'services'), where('userId', '==', currentUid)));
+                const offlineOps: Promise<void>[] = [];
+                svcSnap.forEach((s) => {
+                  offlineOps.push(updateDoc(doc(db, 'services', s.id), { isOnline: false, manuallyOffline: true }));
+                });
+                if (offlineOps.length > 0) await Promise.all(offlineOps);
+              } catch {}
+            }
+          }
+
+          setReferralSlaWarningModalOpen(false);
+          setReferralSlaForfeitModalData({
+            lostReferrals: newlyLostNames,
+            warningCount: cappedWarnings,
+            isNowFrozen: shouldFreeze
+          });
+        }
+      })();
+    }
+  }, [authResolved, currentUid, isMainAdmin, joinedReferrals, userProfile.warningCount, userProfile.warningsHistory, userProfile.isFrozen, mainAdminUid, nowTickMs]);
+
+  // Enforce registration, enabled-account & frozen-account gate across all tabs
   useEffect(() => {
     if (!authResolved) return;
-    if (!currentUid || !userProfile.isVerified || userProfile.accountDisabled) {
+    if (!currentUid || !userProfile.isVerified || userProfile.accountDisabled || (userProfile.isFrozen && !isMainAdmin)) {
       if (activeTab !== 'profile') {
         setActiveTab('profile');
       }
     }
-  }, [authResolved, currentUid, userProfile.isVerified, userProfile.accountDisabled, activeTab]);
+  }, [authResolved, currentUid, userProfile.isVerified, userProfile.accountDisabled, userProfile.isFrozen, isMainAdmin, activeTab]);
 
   // Load referrer bank transfer details when viewing My Standing
   useEffect(() => {
@@ -2907,15 +3198,28 @@ export default function App() {
         handleFirestoreError(err, OperationType.WRITE, `users/${auth.currentUser.uid}`);
       }
 
-      // Attach referral face selfie & ID documents so the referrer can view full-screen and approve/reject
+      // Attach referral face selfie & ID documents so the referrer (and main account Lucihanomatthews@gmail.com) can review
       if (validReferrerId && uploadedIdDocs.length > 0) {
         let attachedSelfie = tempSelfie || updated.selfieUrl || '';
         if (attachedSelfie.length > 340000) {
           attachedSelfie = await compressImageDataUrl(attachedSelfie, 420, 0.7);
         }
+        let origRefEmail = '';
+        let origRefName = '';
+        try {
+          const refOwnerSnap = await getDoc(doc(db, 'users', validReferrerId));
+          if (refOwnerSnap.exists()) {
+            const refOwnerData = refOwnerSnap.data() as UserProfile;
+            origRefEmail = (refOwnerData.email || '').slice(0, 128);
+            origRefName = `${refOwnerData.name || ''} ${refOwnerData.surname || ''}`.trim().slice(0, 128);
+          }
+        } catch {}
         const safeSelfie = attachedSelfie || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
         const referralPayload: Omit<ReferralJoin, 'id'> = {
           referrerId: validReferrerId,
+          originalReferrerId: validReferrerId,
+          ...(origRefEmail ? { originalReferrerEmail: origRefEmail } : {}),
+          ...(origRefName ? { originalReferrerName: origRefName } : {}),
           referredUserId: auth.currentUser.uid,
           referredName: `${updated.name} ${updated.surname}`.trim() || (updated.email ? updated.email.split('@')[0] : 'New Referral'),
           referredEmail: (updated.email || auth.currentUser.email || 'unknown@user').slice(0, 128),
@@ -3631,6 +3935,10 @@ export default function App() {
       alert('Please complete sign-in and face selfie verification first.');
       return;
     }
+    if (userProfile.isFrozen && !isMainAdmin) {
+      alert(userProfile.frozenReason || 'Your account is frozen after receiving 3 warnings. Please contact Lucihanomatthews@gmail.com.');
+      return;
+    }
     if (myReferralRecord?.status === 'frozen') {
       alert(`Your referral account is currently frozen${myReferralRecord.frozenReason ? `: ${myReferralRecord.frozenReason}` : '. Please contact your referrer.'}`);
       return;
@@ -3877,6 +4185,10 @@ export default function App() {
   const handleToggleServiceOnline = async (service: ServiceItem) => {
     const activeUid = currentUid || auth.currentUser?.uid;
     if (!activeUid || service.userId !== activeUid) return;
+    if (userProfile.isFrozen && !isMainAdmin) {
+      alert(userProfile.frozenReason || 'Your account is frozen after 3 warnings. Services cannot go online until reviewed by Lucihanomatthews@gmail.com.');
+      return;
+    }
     const isCurrentlyOnline = service.isOnline !== false;
     const nextOnline = !isCurrentlyOnline;
     try {
@@ -3892,6 +4204,10 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       const uid = auth.currentUser?.uid || currentUid;
+      const signedOutInviteUrl = uid && typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}?ref=${uid}`
+        : '';
+
       if (uid) {
         try {
           const userServicesSnap = await getDocs(
@@ -3945,8 +4261,10 @@ export default function App() {
       setAuthMode('signin');
       setAuthStep('signin');
       setActiveTab('profile');
-      setSuccessMessage('Successfully signed out. Your services are now offline.');
-      setSuccessModalOpen(true);
+      setLogoutShareUrl(signedOutInviteUrl);
+      setLogoutShareStep('ask');
+      setLogoutShareCopied(false);
+      setLogoutSharePopupOpen(true);
     } catch (err) {
       console.warn('Sign out error:', err);
     }
@@ -3955,6 +4273,11 @@ export default function App() {
   const handleHireService = async (service: ServiceItem) => {
     if (service.isOnline === false) {
       alert('This service is currently offline and unavailable for hire.');
+      return;
+    }
+    if (userProfile.isFrozen && !isMainAdmin) {
+      setActiveTab('profile');
+      alert(userProfile.frozenReason || 'Your account is frozen after receiving 3 warnings. Contact Lucihanomatthews@gmail.com to review.');
       return;
     }
     if (!userProfile.isVerified) {
@@ -4344,6 +4667,10 @@ export default function App() {
     if (!userProfile.isVerified) {
       setActiveTab('profile');
       alert('Please complete sign-in and face selfie verification first.');
+      return;
+    }
+    if (userProfile.isFrozen && !isMainAdmin) {
+      alert(userProfile.frozenReason || 'Your account is frozen after receiving 3 warnings. Please contact Lucihanomatthews@gmail.com.');
       return;
     }
     if (myReferralRecord?.status === 'frozen') {
@@ -4861,8 +5188,43 @@ export default function App() {
     handleCopyInviteLink();
   };
 
+  const handleCopyLogoutShareLink = async () => {
+    if (!logoutShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(logoutShareUrl);
+      setLogoutShareCopied(true);
+      setTimeout(() => setLogoutShareCopied(false), 2500);
+    } catch {
+      const temp = document.createElement('input');
+      temp.value = logoutShareUrl;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      setLogoutShareCopied(true);
+      setTimeout(() => setLogoutShareCopied(false), 2500);
+    }
+  };
+
+  const handleNativeShareLogoutLink = async () => {
+    if (!logoutShareUrl) return;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Join my network & earn monthly',
+          text: 'Register and verify your profile using my referral link:',
+          url: logoutShareUrl
+        });
+        return;
+      } catch {
+        // Fallback to copy if share is dismissed or unsupported
+      }
+    }
+    handleCopyLogoutShareLink();
+  };
+
   const handleApproveReferral = async (referral: ReferralJoin) => {
-    if (!auth.currentUser || referral.referrerId !== auth.currentUser.uid) return;
+    if (!auth.currentUser || (referral.referrerId !== auth.currentUser.uid && !isMainAdmin)) return;
     setIsSubmittingReferralDecision(true);
     try {
       const reviewedAt = new Date().toISOString();
@@ -4889,7 +5251,7 @@ export default function App() {
 
   const handleRejectReferralSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedReferralReview || !auth.currentUser) return;
+    if (!selectedReferralReview || !auth.currentUser || (selectedReferralReview.referrerId !== auth.currentUser.uid && !isMainAdmin)) return;
     const trimmedReason = referralRejectReason.trim();
     if (!trimmedReason) {
       alert('Please enter or select a reason for rejection.');
@@ -4904,7 +5266,6 @@ export default function App() {
         frozenReason: '',
         reviewedAt
       });
-      const targetName = selectedReferralReview.referredName || selectedReferralReview.referredEmail;
       setSelectedReferralReview(null);
       setRejectReasonMode(false);
       setFreezeReasonMode(false);
@@ -4921,7 +5282,7 @@ export default function App() {
   };
 
   const handleToggleFreezeReferral = async (referral: ReferralJoin, customFreezeReason?: string) => {
-    if (!auth.currentUser || referral.referrerId !== auth.currentUser.uid) return;
+    if (!auth.currentUser || (referral.referrerId !== auth.currentUser.uid && !isMainAdmin)) return;
     const isCurrentlyFrozen = referral.status === 'frozen';
     setIsSubmittingReferralDecision(true);
     try {
@@ -4953,10 +5314,33 @@ export default function App() {
     }
   };
 
+  const handleMainAdminUnfreezeUser = async (targetUid: string) => {
+    if (!auth.currentUser || !isMainAdmin) return;
+    setIsUnfreezingUserUid(targetUid);
+    try {
+      await updateDoc(doc(db, 'users', targetUid), {
+        isFrozen: false,
+        frozenReason: '',
+        warningCount: 0
+      });
+      setFrozenUsersList((prev) => prev.filter((u) => u.uid !== targetUid));
+      setSuccessMessage('User account unfrozen and warnings reset to 0.');
+      setSuccessModalOpen(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+    } finally {
+      setIsUnfreezingUserUid(null);
+    }
+  };
+
   const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : getSubscriptionProfitPerReferral(activeCurrency);
 
   const filteredJoinedReferrals = joinedReferrals.filter(ref => {
-    if (referralStatusFilter !== 'all' && ref.status !== referralStatusFilter) return false;
+    if (referralStatusFilter === 'escalated') {
+      if (!ref.routedToMainAdmin) return false;
+    } else if (referralStatusFilter !== 'all' && ref.status !== referralStatusFilter) {
+      return false;
+    }
     const q = referralsQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -4964,6 +5348,8 @@ export default function App() {
       (ref.referredEmail || '').toLowerCase().includes(q) ||
       (ref.referredLocation || '').toLowerCase().includes(q) ||
       (ref.referredContact || '').toLowerCase().includes(q) ||
+      (ref.originalReferrerEmail || '').toLowerCase().includes(q) ||
+      (ref.originalReferrerName || '').toLowerCase().includes(q) ||
       ref.status.toLowerCase().includes(q) ||
       (ref.rejectionReason || '').toLowerCase().includes(q) ||
       (ref.frozenReason || '').toLowerCase().includes(q)
@@ -7213,7 +7599,21 @@ export default function App() {
                                 <Check style={{ width: '12px', height: '12px', color: '#059669', flexShrink: 0 }} />
                                 <span>Direct referrer freeze and unfreeze protection keeps the network genuine.</span>
                               </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                <Clock style={{ width: '12px', height: '12px', color: '#b45309', flexShrink: 0 }} />
+                                <span>24h referral response rule (+5h warning grace; 3 warnings freeze account).</span>
+                              </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setTermsModalOpen(true);
+                              }}
+                              style={{ marginTop: '4px', padding: '7px 10px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+                            >
+                              <FileText style={{ width: '12px', height: '12px' }} /> Read Full Terms &amp; Conditions
+                            </button>
                           </div>
                         </div>
                       )}
@@ -7312,12 +7712,15 @@ export default function App() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Users style={{ width: '15px', height: '15px', color: '#2563eb' }} />
                       <h3 style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                        Referrals ({filteredJoinedReferrals.length})
+                        {isMainAdmin ? `All Link Referrals (${filteredJoinedReferrals.length})` : `Referrals (${filteredJoinedReferrals.length})`}
                       </h3>
                     </div>
 
                     <div style={{ display: 'flex', backgroundColor: '#e2e8f0', borderRadius: '10px', padding: '3px', gap: '3px', flexWrap: 'wrap' }}>
-                      {(['all', 'pending', 'approved', 'rejected', 'frozen'] as const).map((statusKey) => (
+                      {(isMainAdmin
+                        ? (['all', 'escalated', 'pending', 'approved', 'rejected', 'frozen'] as const)
+                        : (['all', 'pending', 'approved', 'rejected', 'frozen'] as const)
+                      ).map((statusKey) => (
                         <button
                           key={statusKey}
                           type="button"
@@ -7350,6 +7753,93 @@ export default function App() {
               {/* SCROLLABLE VIEW: SHOW ONLY REFERRALS UNDER SEARCH BAR */}
               <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '16px', boxSizing: 'border-box' }}>
                 <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', boxSizing: 'border-box', paddingBottom: '32px' }}>
+                  {currentUid && isMainAdmin && (
+                    <div style={{ backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '14px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                          <ShieldCheck style={{ width: '17px', height: '17px', color: '#059669' }} />
+                          <span style={{ fontFamily: "'Outfit', sans-serif", fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+                            Main Account Hub · {MAIN_ADMIN_DISPLAY_EMAIL}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setTermsModalOpen(true);
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#0f172a', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                        >
+                          SLA Rules
+                        </button>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', paddingTop: '8px', borderTop: '1px solid #f1f5f9', fontVariantNumeric: 'tabular-nums' }}>
+                        <div>
+                          <div style={{ fontSize: '10.5px', color: '#64748b' }}>Total Link Referrals</div>
+                          <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>{joinedReferrals.length}</div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '10.5px', color: '#64748b' }}>In 5h Warning</div>
+                          <div style={{ fontSize: '16px', fontWeight: 800, color: '#b45309' }}>
+                            {joinedReferrals.filter(r => {
+                              if (r.status !== 'pending' || r.routedToMainAdmin || !r.createdAt) return false;
+                              const elapsed = nowTickMs - new Date(r.createdAt).getTime();
+                              return elapsed >= REFERRAL_RESPONSE_WINDOW_MS && elapsed < REFERRAL_RESPONSE_WINDOW_MS + REFERRAL_WARNING_GRACE_MS;
+                            }).length}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '10.5px', color: '#64748b' }}>Escalated to Admin</div>
+                          <div style={{ fontSize: '16px', fontWeight: 800, color: '#059669' }}>
+                            {joinedReferrals.filter(r => Boolean(r.routedToMainAdmin)).length}
+                          </div>
+                        </div>
+                      </div>
+                      {frozenUsersList.length > 0 && (
+                        <div style={{ paddingTop: '10px', borderTop: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#b91c1c' }}>
+                            Frozen Accounts ({frozenUsersList.length}) · 3 Warnings Reached
+                          </div>
+                          {frozenUsersList.map((fu) => (
+                            <div key={fu.uid} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '8px 10px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px' }}>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {fu.name || fu.surname ? `${fu.name} ${fu.surname}`.trim() : fu.email}
+                                </div>
+                                <div style={{ fontSize: '10.5px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {fu.email} · {fu.warningCount || 3}/3 Warnings
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isUnfreezingUserUid === fu.uid}
+                                onClick={() => {
+                                  playClickSound();
+                                  handleMainAdminUnfreezeUser(fu.uid);
+                                }}
+                                style={{ padding: '6px 10px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                              >
+                                {isUnfreezingUserUid === fu.uid ? 'Unfreezing...' : 'Unfreeze'}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {currentUid && !isMainAdmin && ((userProfile.warningCount || 0) > 0 || joinedReferrals.some(r => r.status === 'pending' && r.createdAt && (nowTickMs - new Date(r.createdAt).getTime() >= REFERRAL_RESPONSE_WINDOW_MS))) && (
+                    <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '14px', padding: '12px 14px', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                        <AlertCircle style={{ width: '17px', height: '17px', color: '#b45309', flexShrink: 0, marginTop: '1px' }} />
+                        <div style={{ fontSize: '12px', color: '#78350f', lineHeight: 1.45 }}>
+                          <strong style={{ color: '#92400e' }}>Response Warning ({userProfile.warningCount || 0}/{MAX_REFERRAL_WARNINGS} Warnings):</strong>{' '}
+                          Respond to pending referrals within 24 hours (or inside the 5-hour final grace window) or they transfer to {MAIN_ADMIN_DISPLAY_EMAIL} with +1 warning. 3 warnings freeze your account.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {!currentUid ? (
                     <div style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(12px)', borderRadius: '16px', color: '#64748b' }}>
                       <Lock style={{ width: '36px', height: '36px', color: '#94a3b8', margin: '0 auto 10px auto' }} />
@@ -7398,8 +7888,15 @@ export default function App() {
                             : referral.status === 'frozen'
                               ? { bg: '#e0f2fe', color: '#0284c7', label: 'Frozen' }
                               : { bg: '#fef3c7', color: '#b45309', label: 'Pending Review' };
+                      const createdMs = referral.createdAt ? new Date(referral.createdAt).getTime() : nowTickMs;
+                      const warnAtMs = createdMs + REFERRAL_RESPONSE_WINDOW_MS;
+                      const deadlineAtMs = referral.warningDeadlineAt
+                        ? new Date(referral.warningDeadlineAt).getTime()
+                        : warnAtMs + REFERRAL_WARNING_GRACE_MS;
+                      const isInFiveHourGrace = referral.status === 'pending' && !referral.routedToMainAdmin && nowTickMs >= warnAtMs && nowTickMs < deadlineAtMs;
+                      const isWithin24h = referral.status === 'pending' && !referral.routedToMainAdmin && nowTickMs < warnAtMs;
                       return (
-                        <div key={referral.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.98)', backdropFilter: 'blur(10px)', borderRadius: '12px', padding: '10px 14px', border: referral.status === 'frozen' ? '1.5px solid #7dd3fc' : '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', gap: '8px', boxSizing: 'border-box', width: '100%' }}>
+                        <div key={referral.id} style={{ backgroundColor: 'rgba(255, 255, 255, 0.98)', backdropFilter: 'blur(10px)', borderRadius: '12px', padding: '10px 14px', border: isInFiveHourGrace ? '1.5px solid #f59e0b' : referral.status === 'frozen' ? '1.5px solid #7dd3fc' : '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', gap: '8px', boxSizing: 'border-box', width: '100%' }}>
                           {/* Row 1: Avatar, Name/Email, Status, Countdown */}
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
@@ -7418,21 +7915,47 @@ export default function App() {
                                 style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: `2px solid ${statusBadge.color}`, cursor: 'pointer', flexShrink: 0 }}
                               />
                               <div style={{ minWidth: 0, flex: 1 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <h4 style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {referral.referredName || referral.referredEmail}
                                   </h4>
-                                  <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, fontSize: '9.5px', fontWeight: 700, padding: '2px 6px', borderRadius: '9999px', flexShrink: 0 }}>
-                                    {statusBadge.label}
+                                  <span style={{ fontSize: '11px', fontWeight: 700, color: statusBadge.color }}>
+                                    · {statusBadge.label}
                                   </span>
+                                  {referral.routedToMainAdmin && (
+                                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#059669' }}>
+                                      · Escalated to Admin
+                                    </span>
+                                  )}
                                 </div>
                                 <div style={{ fontSize: '10.5px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {referral.referredEmail} {referral.referredContact ? `• ${referral.referredContact}` : ''}
+                                  {referral.referredEmail} {referral.referredContact ? `· ${referral.referredContact}` : ''}
+                                  {isMainAdmin && (referral.originalReferrerName || referral.originalReferrerEmail)
+                                    ? ` · Link by: ${referral.originalReferrerName || referral.originalReferrerEmail}`
+                                    : ''}
                                 </div>
                               </div>
                             </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '10px', fontWeight: 700, color: '#047857', backgroundColor: '#f0fdf4', padding: '3px 8px', borderRadius: '8px', border: '1px solid #bbf7d0', flexShrink: 0 }}>
-                              <Clock style={{ width: '11px', height: '11px' }} /> {getSubscriptionCountdown(referral.createdAt)}
+                            <div style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              color: isInFiveHourGrace ? '#b45309' : '#047857',
+                              backgroundColor: isInFiveHourGrace ? '#fffbeb' : '#f0fdf4',
+                              padding: '3px 8px',
+                              borderRadius: '8px',
+                              border: isInFiveHourGrace ? '1px solid #fcd34d' : '1px solid #bbf7d0',
+                              flexShrink: 0,
+                              fontVariantNumeric: 'tabular-nums'
+                            }}>
+                              <Clock style={{ width: '11px', height: '11px' }} />
+                              {isInFiveHourGrace
+                                ? `5h Grace: ${formatSlaRemaining(deadlineAtMs - nowTickMs)}`
+                                : isWithin24h
+                                  ? `Respond in ${formatSlaRemaining(warnAtMs - nowTickMs)}`
+                                  : getSubscriptionCountdown(referral.createdAt)}
                             </div>
                           </div>
 
@@ -8065,6 +8588,20 @@ export default function App() {
                       <>Already registered? <button type="button" onClick={() => { playClickSound(); setAuthMode('signin'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Sign In</button></>
                     )}
                   </p>
+                  <p style={{ textAlign: 'center', fontSize: '11px', color: '#64748b', margin: '6px 0 0 0', lineHeight: 1.4 }}>
+                    By continuing, you agree to the{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setTermsModalOpen(true);
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#0f172a', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px' }}
+                    >
+                      Terms &amp; Conditions
+                    </button>
+                    .
+                  </p>
                 </form>
               </div>
             </div>
@@ -8141,6 +8678,30 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           playClickSound();
+                          setTermsModalOpen(true);
+                        }}
+                        style={{
+                          width: '40px',
+                          height: '40px',
+                          borderRadius: '10px',
+                          backgroundColor: '#ffffff',
+                          border: '1px solid #e2e8f0',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          color: '#475569',
+                          transition: 'background-color 0.15s ease, border-color 0.15s ease'
+                        }}
+                        title="Terms & Conditions"
+                        aria-label="Terms and Conditions"
+                      >
+                        <FileText style={{ width: '17px', height: '17px' }} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
                           setActiveFeatureInfo('profile');
                         }}
                         style={{
@@ -8212,8 +8773,13 @@ export default function App() {
                       </div>
                       <div>
                         <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Account State</div>
-                        <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '3px', color: userProfile.accountDisabled ? '#b45309' : userProfile.isLocked ? '#047857' : '#1d4ed8', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          {userProfile.accountDisabled ? (
+                        <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '3px', color: userProfile.isFrozen ? '#dc2626' : userProfile.accountDisabled ? '#b45309' : userProfile.isLocked ? '#047857' : '#1d4ed8', display: 'flex', alignItems: 'center', gap: '5px', fontVariantNumeric: 'tabular-nums' }}>
+                          {userProfile.isFrozen ? (
+                            <>
+                              <Snowflake style={{ width: '14px', height: '14px' }} />
+                              Frozen ({userProfile.warningCount || 3}/3)
+                            </>
+                          ) : userProfile.accountDisabled ? (
                             <>
                               <Power style={{ width: '14px', height: '14px' }} />
                               Paused
@@ -8221,7 +8787,7 @@ export default function App() {
                           ) : userProfile.isLocked ? (
                             <>
                               <Lock style={{ width: '14px', height: '14px' }} />
-                              Verified
+                              Verified{(userProfile.warningCount || 0) > 0 ? ` · ${userProfile.warningCount}/3 Warn` : ''}
                             </>
                           ) : (
                             <>
@@ -8238,6 +8804,43 @@ export default function App() {
 
               {/* Main Profile Workspace */}
               <div className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-8 flex-1 flex flex-col gap-6" style={{ boxSizing: 'border-box' }}>
+                {userProfile.isFrozen && !isMainAdmin && (
+                  <div style={{
+                    backgroundColor: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#991b1b',
+                    borderRadius: '14px',
+                    padding: '16px 18px',
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, fontSize: '14px', color: '#dc2626' }}>
+                      <Snowflake style={{ width: '17px', height: '17px', flexShrink: 0 }} />
+                      Account Frozen · {userProfile.warningCount || 3} / {MAX_REFERRAL_WARNINGS} Warnings Reached
+                    </div>
+                    <div>
+                      {userProfile.frozenReason || 'Your account has been frozen after receiving 3 warnings for not responding to referrals within the 24-hour + 5-hour window.'}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#7f1d1d' }}>
+                      Contact the main account ({MAIN_ADMIN_DISPLAY_EMAIL}) for review, or read the{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setTermsModalOpen(true);
+                        }}
+                        style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '12px' }}
+                      >
+                        Terms &amp; Conditions
+                      </button>
+                      .
+                    </div>
+                  </div>
+                )}
+
                 {(!currentUid || !userProfile.isVerified || userProfile.accountDisabled) && (
                   <div style={{
                     backgroundColor: '#ffffff',
@@ -9382,6 +9985,744 @@ export default function App() {
         </div>
       )}
 
+      {/* LOGOUT PASSIVE INCOME & SHARE LINK POP-UP */}
+      {logoutSharePopupOpen && (
+        <div
+          onClick={() => {
+            playClickSound();
+            setLogoutSharePopupOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(10px)',
+            zIndex: 9996,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            animation: 'welcomeOverlayFade 0.25s ease-out both'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '400px',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              backgroundColor: '#ffffff',
+              borderRadius: '20px',
+              padding: '24px 20px 20px',
+              boxShadow: '0 24px 56px rgba(15, 23, 42, 0.34)',
+              border: '1px solid #e2e8f0',
+              position: 'relative',
+              animation: 'welcomePopCard 0.42s cubic-bezier(0.22, 1, 0.36, 1) both'
+            }}
+          >
+            {/* Top Bar: Status / Back + Skip Button */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', gap: '8px' }}>
+              {logoutShareStep === 'steps' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setLogoutShareStep('ask');
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #e2e8f0',
+                    backgroundColor: '#f8fafc',
+                    color: '#0f172a',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <ChevronLeft style={{ width: '14px', height: '14px' }} />
+                  Back
+                </button>
+              ) : (
+                <span
+                  style={{
+                    fontFamily: "'Plus Jakarta Sans', sans-serif",
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    letterSpacing: '0.06em',
+                    textTransform: 'uppercase',
+                    color: '#059669'
+                  }}
+                >
+                  Signed Out · Offline
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setLogoutSharePopupOpen(false);
+                }}
+                aria-label="Skip pop-up"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '6px 12px',
+                  minHeight: '32px',
+                  borderRadius: '8px',
+                  border: '1px solid #e2e8f0',
+                  backgroundColor: '#f8fafc',
+                  color: '#475569',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Skip
+                <X style={{ width: '14px', height: '14px' }} />
+              </button>
+            </div>
+
+            {logoutShareStep === 'ask' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+                <div
+                  style={{
+                    width: '60px',
+                    height: '60px',
+                    borderRadius: '16px',
+                    backgroundColor: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: '16px'
+                  }}
+                >
+                  <Coins style={{ width: '28px', height: '28px', color: '#059669' }} />
+                </div>
+
+                <h3
+                  style={{
+                    margin: '0 0 8px',
+                    fontFamily: "'Outfit', sans-serif",
+                    fontSize: '22px',
+                    fontWeight: 800,
+                    color: '#0f172a',
+                    letterSpacing: '-0.02em',
+                    lineHeight: 1.2
+                  }}
+                >
+                  Want to Earn a Passive Monthly Income?
+                </h3>
+
+                <p
+                  style={{
+                    margin: '0 0 18px',
+                    fontFamily: "'Plus Jakarta Sans', sans-serif",
+                    fontSize: '13.5px',
+                    lineHeight: 1.55,
+                    color: '#475569'
+                  }}
+                >
+                  Share your personal referral link before you go and earn a recurring{' '}
+                  <strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                    {formatCurrencyBalance(perReferralProfit, activeCurrency)}/month
+                  </strong>{' '}
+                  subscription for every verified member who joins through you.
+                </p>
+
+                <div
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '12px',
+                    marginBottom: '18px',
+                    textAlign: 'left',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px'
+                  }}
+                >
+                  <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#059669' }}>
+                    Monthly Subscription Program
+                  </span>
+                  <span style={{ fontSize: '12.5px', color: '#334155', lineHeight: 1.45 }}>
+                    Tap below to get your referral link and exact step-by-step instructions, or skip to return to sign-in.
+                  </span>
+                </div>
+
+                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setLogoutShareStep('steps');
+                    }}
+                    style={{
+                      width: '100%',
+                      minHeight: '46px',
+                      padding: '12px 16px',
+                      backgroundColor: '#0f172a',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '12px',
+                      fontFamily: "'Plus Jakarta Sans', sans-serif",
+                      fontSize: '14px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      boxShadow: '0 8px 20px rgba(15, 23, 42, 0.22)'
+                    }}
+                  >
+                    Continue to Earn Passive Guide
+                    <ChevronRight style={{ width: '16px', height: '16px' }} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setLogoutSharePopupOpen(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      minHeight: '44px',
+                      padding: '10px 16px',
+                      backgroundColor: '#f1f5f9',
+                      color: '#334155',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '12px',
+                      fontFamily: "'Plus Jakarta Sans', sans-serif",
+                      fontSize: '13.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Skip Guide
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <h3
+                  style={{
+                    margin: '0 0 4px',
+                    fontFamily: "'Outfit', sans-serif",
+                    fontSize: '20px',
+                    fontWeight: 800,
+                    color: '#0f172a',
+                    letterSpacing: '-0.02em'
+                  }}
+                >
+                  Exact Steps to Earn Monthly
+                </h3>
+                <p
+                  style={{
+                    margin: '0 0 14px',
+                    fontFamily: "'Plus Jakarta Sans', sans-serif",
+                    fontSize: '12.5px',
+                    color: '#64748b',
+                    lineHeight: 1.45
+                  }}
+                >
+                  Follow these 4 steps to turn referrals into recurring monthly subscription payouts:
+                </p>
+
+                {/* Numbered Steps */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '14px' }}>
+                  {[
+                    {
+                      step: '1',
+                      title: 'Copy or Share Your Referral Link',
+                      desc: 'Use the Copy Link or Share Link buttons below to send your unique invite link to friends, tradespeople, or sellers.'
+                    },
+                    {
+                      step: '2',
+                      title: 'Referrals Register & Verify Identity',
+                      desc: 'When someone signs up via your link, they upload a selfie and ID so you can confirm they are real.'
+                    },
+                    {
+                      step: '3',
+                      title: 'Approve & Configure Payouts',
+                      desc: `Sign back in, approve them in the Referrals tab, and open the 3-dot menu to set your monthly fee (${formatCurrencyBalance(perReferralProfit, activeCurrency)}/mo), ${referralTrialDays}-day trial, and bank transfer details.`
+                    },
+                    {
+                      step: '4',
+                      title: 'Collect Passive Monthly Subscriptions',
+                      desc: 'Once their trial completes, each approved member pays your monthly subscription rate every month.'
+                    }
+                  ].map((item) => (
+                    <div
+                      key={item.step}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '10px',
+                        padding: '10px 12px',
+                        backgroundColor: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '12px'
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '24px',
+                          height: '24px',
+                          borderRadius: '8px',
+                          backgroundColor: '#0f172a',
+                          color: '#ffffff',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          fontVariantNumeric: 'tabular-nums'
+                        }}
+                      >
+                        {item.step}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', marginBottom: '2px' }}>
+                          {item.title}
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
+                          {item.desc}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Personal Referral Link & Share Controls */}
+                {logoutShareUrl && (
+                  <div
+                    style={{
+                      padding: '12px',
+                      backgroundColor: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                      borderRadius: '12px',
+                      marginBottom: '12px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
+                      <Link2 style={{ width: '14px', height: '14px', color: '#059669' }} />
+                      <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#065f46', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Your Personal Referral Link
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        backgroundColor: '#ffffff',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '8px',
+                        padding: '8px 10px',
+                        fontSize: '11.5px',
+                        color: '#0f172a',
+                        fontFamily: 'monospace',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        marginBottom: '10px'
+                      }}
+                      title={logoutShareUrl}
+                    >
+                      {logoutShareUrl}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleCopyLogoutShareLink();
+                        }}
+                        style={{
+                          minHeight: '44px',
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          border: '1px solid #059669',
+                          backgroundColor: logoutShareCopied ? '#059669' : '#ffffff',
+                          color: logoutShareCopied ? '#ffffff' : '#065f46',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        {logoutShareCopied ? <Check style={{ width: '15px', height: '15px' }} /> : <Copy style={{ width: '15px', height: '15px' }} />}
+                        {logoutShareCopied ? 'Copied' : 'Copy Link'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleNativeShareLogoutLink();
+                        }}
+                        style={{
+                          minHeight: '44px',
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          backgroundColor: '#0f172a',
+                          color: '#ffffff',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <Share2 style={{ width: '15px', height: '15px' }} />
+                        Share Link
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* How to Skip Instruction + Skip Action */}
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    marginBottom: '12px',
+                    fontSize: '11.5px',
+                    color: '#475569',
+                    lineHeight: 1.45
+                  }}
+                >
+                  <strong style={{ color: '#0f172a' }}>How to skip:</strong> Tap <strong>Skip / Done</strong> below, tap <strong>Skip</strong> at the top right, or tap outside this card anytime.
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setLogoutSharePopupOpen(false);
+                  }}
+                  style={{
+                    width: '100%',
+                    minHeight: '44px',
+                    padding: '11px 16px',
+                    backgroundColor: '#f1f5f9',
+                    color: '#0f172a',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '12px',
+                    fontFamily: "'Plus Jakarta Sans', sans-serif",
+                    fontSize: '13.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Skip / Done
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* REFERRAL 24H OVERDUE / 5-HOUR GRACE WARNING MODAL */}
+      {referralSlaWarningModalOpen && (
+        <div
+          onClick={() => {
+            playClickSound();
+            setReferralSlaWarningModalOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 9997,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '400px',
+              backgroundColor: '#ffffff',
+              borderRadius: '20px',
+              padding: '24px 20px',
+              border: '1px solid #fcd34d',
+              boxShadow: '0 24px 56px rgba(15, 23, 42, 0.32)'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#b45309' }}>
+                Urgent Referral Action · {userProfile.warningCount || 0}/{MAX_REFERRAL_WARNINGS} Warnings
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setReferralSlaWarningModalOpen(false);
+                }}
+                style={{ width: '32px', height: '32px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc', color: '#475569', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                aria-label="Close warning"
+              >
+                <X style={{ width: '15px', height: '15px' }} />
+              </button>
+            </div>
+            <div style={{ width: '52px', height: '52px', borderRadius: '14px', backgroundColor: '#fffbeb', border: '1px solid #fcd34d', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '14px' }}>
+              <AlertCircle style={{ width: '26px', height: '26px', color: '#b45309' }} />
+            </div>
+            <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '20px', fontWeight: 800, color: '#0f172a', margin: '0 0 8px' }}>
+              Respond Within 5 Hours to Keep Your Referrals
+            </h3>
+            <p style={{ fontSize: '13px', color: '#475569', lineHeight: 1.55, margin: '0 0 14px' }}>
+              You have pending referral(s) waiting over <strong>24 hours</strong>. You now have a final <strong>5 hours</strong> to approve, reject, or freeze them. If you fail to respond in time, you will lose those referrals to <strong>{MAIN_ADMIN_DISPLAY_EMAIL}</strong> and receive a warning. <strong>3 warnings freeze your account.</strong>
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+              {joinedReferrals
+                .filter((r) => {
+                  if (r.status !== 'pending' || r.routedToMainAdmin || !r.createdAt) return false;
+                  const elapsed = nowTickMs - new Date(r.createdAt).getTime();
+                  return elapsed >= REFERRAL_RESPONSE_WINDOW_MS && elapsed < REFERRAL_RESPONSE_WINDOW_MS + REFERRAL_WARNING_GRACE_MS;
+                })
+                .map((r) => {
+                  const deadlineMs = r.warningDeadlineAt
+                    ? new Date(r.warningDeadlineAt).getTime()
+                    : new Date(r.createdAt).getTime() + REFERRAL_RESPONSE_WINDOW_MS + REFERRAL_WARNING_GRACE_MS;
+                  return (
+                    <div key={r.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 12px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '10px', fontSize: '12px' }}>
+                      <span style={{ fontWeight: 700, color: '#0f172a' }}>{r.referredName || r.referredEmail}</span>
+                      <span style={{ fontWeight: 700, color: '#b45309', fontVariantNumeric: 'tabular-nums' }}>{formatSlaRemaining(deadlineMs - nowTickMs)} left</span>
+                    </div>
+                  );
+                })}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setReferralSlaWarningModalOpen(false);
+                  setActiveTab('referrals');
+                }}
+                style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Respond to Referrals Now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setTermsModalOpen(true);
+                }}
+                style={{ width: '100%', minHeight: '40px', padding: '8px 14px', backgroundColor: '#f8fafc', color: '#334155', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Read Terms &amp; Conditions
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REFERRAL FORFEITED & WARNING / ACCOUNT FROZEN MODAL */}
+      {referralSlaForfeitModalData && (
+        <div
+          onClick={() => {
+            playClickSound();
+            setReferralSlaForfeitModalData(null);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.76)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 9998,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '400px',
+              backgroundColor: '#ffffff',
+              borderRadius: '20px',
+              padding: '24px 20px',
+              border: '1px solid #fecaca',
+              boxShadow: '0 24px 56px rgba(15, 23, 42, 0.35)'
+            }}
+          >
+            <div style={{ width: '52px', height: '52px', borderRadius: '14px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '14px' }}>
+              {referralSlaForfeitModalData.isNowFrozen
+                ? <Snowflake style={{ width: '26px', height: '26px', color: '#dc2626' }} />
+                : <AlertCircle style={{ width: '26px', height: '26px', color: '#dc2626' }} />}
+            </div>
+            <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '20px', fontWeight: 800, color: '#0f172a', margin: '0 0 8px' }}>
+              {referralSlaForfeitModalData.isNowFrozen ? 'Account Frozen (3/3 Warnings)' : 'Referral Lost & Warning Issued'}
+            </h3>
+            <p style={{ fontSize: '13px', color: '#475569', lineHeight: 1.55, margin: '0 0 12px' }}>
+              You failed to respond within 24 hours plus the 5-hour warning grace period. Your referral(s) ({referralSlaForfeitModalData.lostReferrals.join(', ')}) have been transferred to <strong>{MAIN_ADMIN_DISPLAY_EMAIL}</strong>.
+            </p>
+            <div style={{ padding: '12px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '12px', fontSize: '12.5px', color: '#991b1b', marginBottom: '16px', fontVariantNumeric: 'tabular-nums' }}>
+              <strong>Warning Status:</strong> {referralSlaForfeitModalData.warningCount} / {MAX_REFERRAL_WARNINGS} Warnings
+              {referralSlaForfeitModalData.isNowFrozen
+                ? ' — Your account is now frozen and services have been taken offline until reviewed by Lucihanomatthews@gmail.com.'
+                : ' — Reaching 3 warnings will automatically freeze your account.'}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setReferralSlaForfeitModalData(null);
+              }}
+              style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Understood
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TERMS & CONDITIONS MODAL */}
+      {termsModalOpen && (
+        <div
+          onClick={() => {
+            playClickSound();
+            setTermsModalOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.74)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '480px',
+              maxHeight: '88vh',
+              backgroundColor: '#ffffff',
+              borderRadius: '20px',
+              border: '1px solid #e2e8f0',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 24px 56px rgba(15, 23, 42, 0.34)'
+            }}
+          >
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FileText style={{ width: '18px', height: '18px', color: '#0f172a' }} />
+                <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                  Terms &amp; Conditions
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setTermsModalOpen(false);
+                }}
+                style={{ width: '32px', height: '32px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc', color: '#475569', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                aria-label="Close Terms and Conditions"
+              >
+                <X style={{ width: '16px', height: '16px' }} />
+              </button>
+            </div>
+            <div style={{ padding: '18px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '13px', color: '#334155', lineHeight: 1.55 }}>
+              <div>
+                <h4 style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
+                  1. Main Administrative Account
+                </h4>
+                <p style={{ margin: 0 }}>
+                  <strong>{MAIN_ADMIN_DISPLAY_EMAIL}</strong> is the main administrative account for NewGiGs and receives and oversees referrals invited through users&apos; invite links across the platform.
+                </p>
+              </div>
+              <div>
+                <h4 style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
+                  2. 24-Hour Referral Response Requirement
+                </h4>
+                <p style={{ margin: 0 }}>
+                  When a new user registers and submits identity verification via your referral link, you must respond within <strong>24 hours</strong> by reviewing their documents and approving, rejecting, or freezing the referral.
+                </p>
+              </div>
+              <div>
+                <h4 style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
+                  3. 5-Hour Warning &amp; Final Grace Period
+                </h4>
+                <p style={{ margin: 0 }}>
+                  If you take longer than <strong>24 hours</strong> to respond to pending referrals, the app will warn you immediately and grant a final <strong>5 hours</strong> to respond.
+                </p>
+              </div>
+              <div>
+                <h4 style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
+                  4. Referral Loss &amp; Warning Penalty
+                </h4>
+                <p style={{ margin: 0 }}>
+                  If you fail to respond within the 5-hour grace window, you will automatically <strong>lose those referrals</strong>—which are reassigned directly to <strong>{MAIN_ADMIN_DISPLAY_EMAIL}</strong>—and you will receive an official <strong>warning</strong> on your account.
+                </p>
+              </div>
+              <div>
+                <h4 style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
+                  5. Account Freeze at 3 Warnings
+                </h4>
+                <p style={{ margin: 0 }}>
+                  If your account receives <strong>3 warnings</strong>, your account automatically <strong>freezes</strong>, pausing your profile and taking your services offline until reviewed and reinstated by <strong>{MAIN_ADMIN_DISPLAY_EMAIL}</strong>.
+                </p>
+              </div>
+              <div>
+                <h4 style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px' }}>
+                  6. Identity Verification &amp; Community Conduct
+                </h4>
+                <p style={{ margin: 0 }}>
+                  All members must submit genuine live face selfies and valid identification. NewGiGs is 100% self-funded and takes zero commission from valid referral monthly subscriptions.
+                </p>
+              </div>
+            </div>
+            <div style={{ padding: '14px 20px', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc', flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setTermsModalOpen(false);
+                }}
+                style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SETTINGS 4-DOT PHONE MAIN MENU IN CENTER OF THE APP */}
       {settingsModalOpen && (
         <div
@@ -9600,7 +10941,26 @@ export default function App() {
                     <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
                   </button>
 
-                  {/* 7. Log Out / Sign In */}
+                  {/* 7. Terms & Conditions */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setSettingsSubView('terms');
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                      <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                        <path d="M6 3.5h8.5L19 8v12.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20.5v-15.5A1.5 1.5 0 0 1 6.5 3.5z" fill="#d4d4d8" />
+                        <path d="M14.5 3.5V8H19" fill="#000000" />
+                        <path d="M8.5 12h7M8.5 15.5h5" stroke="#000000" strokeWidth="2" strokeLinecap="round" />
+                      </svg>
+                    </div>
+                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Terms</span>
+                  </button>
+
+                  {/* 8. Log Out / Sign In */}
                   {(currentUid || auth.currentUser) ? (
                     <button
                       type="button"
@@ -9900,6 +11260,34 @@ export default function App() {
                     >
                       {isDetectingCountry ? <Loader2 style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} /> : <Compass style={{ width: '13px', height: '13px' }} />}
                       Auto-Detect via GPS
+                    </button>
+                  </div>
+                </div>
+              ) : settingsSubView === 'terms' ? (
+                /* TERMS & CONDITIONS SUB-VIEW */
+                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#f1f5f9', color: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <FileText style={{ width: '14px', height: '14px' }} />
+                    </div>
+                    <div>
+                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Terms &amp; Conditions</h3>
+                      <p style={{ fontSize: '10px', color: '#64748b', margin: 0 }}>Referral response rules &amp; warnings</p>
+                    </div>
+                  </div>
+                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', fontSize: '10.5px', color: '#334155', lineHeight: 1.45, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div><strong>Main Account:</strong> {MAIN_ADMIN_DISPLAY_EMAIL} receives and oversees referrals invited by users&apos; links.</div>
+                    <div><strong>24h + 5h Rule:</strong> Referrals require a response within 24 hours. After 24h, the app warns you and gives 5 hours to respond.</div>
+                    <div><strong>Loss &amp; Freeze:</strong> Failing to respond forfeits those referrals to {MAIN_ADMIN_DISPLAY_EMAIL} and adds 1 warning. 3 warnings freeze your account.</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setTermsModalOpen(true);
+                      }}
+                      style={{ marginTop: '4px', padding: '7px 10px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Open Full Terms &amp; Conditions
                     </button>
                   </div>
                 </div>

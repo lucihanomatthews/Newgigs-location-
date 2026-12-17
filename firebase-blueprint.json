@@ -25,6 +25,24 @@
         "nearbyMilesRadius": { "type": "number" },
         "accountDisabled": { "type": "boolean" },
         "accountDisabledAt": { "type": "string", "maxLength": 64 },
+        "warningCount": { "type": "number" },
+        "warningsHistory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 128 },
+              "referralId": { "type": "string", "maxLength": 128 },
+              "referredName": { "type": "string", "maxLength": 128 },
+              "reason": { "type": "string", "maxLength": 300 },
+              "issuedAt": { "type": "string", "maxLength": 64 }
+            }
+          }
+        },
+        "isFrozen": { "type": "boolean" },
+        "frozenAt": { "type": "string", "maxLength": 64 },
+        "frozenReason": { "type": "string", "maxLength": 500 },
+        "acceptedTermsAt": { "type": "string", "maxLength": 64 },
         "bankTransferDetails": {
           "type": "object",
           "properties": {
@@ -125,11 +143,14 @@
     },
     "referralJoin": {
       "title": "Referral Join Request",
-      "description": "User who joined via a referrer invite link with attached face selfie and ID documents for full-screen approval, rejection, or freezing",
+      "description": "User who joined via a referrer invite link with attached face selfie and ID documents for review, 24h+5h SLA tracking, and main account escalation",
       "type": "object",
       "properties": {
         "referrerId": { "type": "string", "maxLength": 128 },
         "referrerName": { "type": "string", "maxLength": 128 },
+        "originalReferrerId": { "type": "string", "maxLength": 128 },
+        "originalReferrerEmail": { "type": "string", "maxLength": 128 },
+        "originalReferrerName": { "type": "string", "maxLength": 128 },
         "referredUserId": { "type": "string", "maxLength": 128 },
         "referredName": { "type": "string", "maxLength": 128 },
         "referredEmail": { "type": "string", "maxLength": 128 },
@@ -151,6 +172,13 @@
         "rejectionReason": { "type": "string", "maxLength": 500 },
         "frozenReason": { "type": "string", "maxLength": 500 },
         "reviewedAt": { "type": "string", "maxLength": 64 },
+        "warnedAt": { "type": "string", "maxLength": 64 },
+        "warningDeadlineAt": { "type": "string", "maxLength": 64 },
+        "routedToMainAdmin": { "type": "boolean" },
+        "routedToMainAdminAt": { "type": "string", "maxLength": 64 },
+        "forfeitedFromReferrerId": { "type": "string", "maxLength": 128 },
+        "forfeitReason": { "type": "string", "maxLength": 500 },
+        "slaPenalizedAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["referrerId", "referredUserId", "referredEmail", "selfieUrl", "idDocuments", "status", "createdAt"]
@@ -184,6 +212,17 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["listingId", "listingTitle", "ownerId", "buyerId", "buyerName", "buyerEmail", "requestType", "status", "createdAt", "updatedAt"]
+    },
+    "platformMainAccount": {
+      "title": "Platform Main Admin Account",
+      "description": "Stores the resolved UID for the main administrative account Lucihanomatthews@gmail.com",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "updatedAt"]
     }
   },
   "firestore": {
@@ -210,6 +249,10 @@
     "/marketRequests/{requestId}": {
       "schema": { "$ref": "#/entities/marketRequest" },
       "description": "Viewing and buy requests sent to Market item owners"
+    },
+    "/platform/{docId}": {
+      "schema": { "$ref": "#/entities/platformMainAccount" },
+      "description": "Platform main account configuration document"
     }
   }
 }
