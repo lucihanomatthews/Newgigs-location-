@@ -1730,6 +1730,35 @@ export default function App() {
   const [serviceCongratModalOpen, setServiceCongratModalOpen] = useState(false);
   const [serviceCongratData, setServiceCongratData] = useState<{ requestId?: string; rating: number; clientName: string; newRating: string; comment?: string } | null>(null);
 
+  // Welcome Back Pop-Up Animation State
+  const [welcomeBackModalOpen, setWelcomeBackModalOpen] = useState(false);
+  const [welcomeBackUser, setWelcomeBackUser] = useState<{ name: string; selfieUrl?: string | null } | null>(null);
+  const welcomeBackShownForSessionRef = useRef(false);
+
+  // Trigger Welcome Back Pop-Up for returning signed-in verified users after splash & trust board
+  useEffect(() => {
+    if (showLaunchSplash || showTrustBoard) return;
+    if (!authResolved || !currentUid || !userProfile.isVerified) return;
+    if (welcomeBackShownForSessionRef.current) return;
+
+    welcomeBackShownForSessionRef.current = true;
+    const displayName = userProfile.name?.trim() || auth.currentUser?.displayName?.split(' ')[0] || 'Friend';
+    setWelcomeBackUser({
+      name: displayName,
+      selfieUrl: userProfile.selfieUrl || auth.currentUser?.photoURL || null
+    });
+    setWelcomeBackModalOpen(true);
+  }, [showLaunchSplash, showTrustBoard, authResolved, currentUid, userProfile.isVerified, userProfile.name, userProfile.selfieUrl]);
+
+  // Auto-dismiss Welcome Back Pop-Up smoothly after 5 seconds if not manually closed
+  useEffect(() => {
+    if (!welcomeBackModalOpen) return;
+    const timer = setTimeout(() => {
+      setWelcomeBackModalOpen(false);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [welcomeBackModalOpen]);
+
   const defaultCenter: [number, number] = [51.505, -0.09];
   const defaultZoom = 13;
 
@@ -2639,8 +2668,13 @@ export default function App() {
             setAuthStep('verified_profile');
             setRegistrationGateNotice('');
             hasAutoRoutedRegisteredRef.current = true;
-            setSuccessMessage(`Welcome back, ${data.name || 'User'}! You are signed in.`);
-            setSuccessModalOpen(true);
+            welcomeBackShownForSessionRef.current = true;
+            setShowTrustBoard(false);
+            setWelcomeBackUser({
+              name: data.name?.trim() || user.displayName?.split(' ')[0] || 'Friend',
+              selfieUrl: data.selfieUrl || user.photoURL || null
+            });
+            setWelcomeBackModalOpen(true);
             setActiveTab('gigs');
           }
         }
@@ -2704,8 +2738,13 @@ export default function App() {
             setAuthStep('verified_profile');
             setRegistrationGateNotice('');
             hasAutoRoutedRegisteredRef.current = true;
-            setSuccessMessage(`Welcome back, ${data.name || 'User'}!`);
-            setSuccessModalOpen(true);
+            welcomeBackShownForSessionRef.current = true;
+            setShowTrustBoard(false);
+            setWelcomeBackUser({
+              name: data.name?.trim() || 'Friend',
+              selfieUrl: data.selfieUrl || null
+            });
+            setWelcomeBackModalOpen(true);
             setActiveTab('gigs');
             return;
           }
@@ -3878,6 +3917,8 @@ export default function App() {
 
       await signOut(auth);
       hasAutoRoutedRegisteredRef.current = false;
+      welcomeBackShownForSessionRef.current = false;
+      setWelcomeBackModalOpen(false);
       setUserProfile({
         email: '',
         name: '',
@@ -6367,34 +6408,32 @@ export default function App() {
                     onClick={(e) => e.stopPropagation()}
                     style={{
                       width: '100%',
-                      maxWidth: '330px',
-                      backgroundColor: '#f8fafc',
+                      maxWidth: '340px',
+                      backgroundColor: '#ffffff',
                       maxHeight: '84vh',
                       borderRadius: '22px',
+                      border: '1px solid #e5e7eb',
                       display: 'flex',
                       flexDirection: 'column',
-                      boxShadow: '0 24px 50px rgba(15, 23, 42, 0.35)',
+                      boxShadow: '0 24px 50px rgba(15, 23, 42, 0.25)',
                       animation: 'bounceIn 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
                       boxSizing: 'border-box',
                       overflow: 'hidden'
                     }}
                   >
-                    {/* Phone Menu Header Bar (Centered 4-Dot Launcher) */}
-                    <div style={{ padding: '11px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%)', color: '#ffffff', flexShrink: 0 }}>
+                    {/* Menu Header Bar */}
+                    <div style={{ padding: '12px 16px', borderBottom: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#ffffff', color: '#000000', flexShrink: 0 }}>
                       {referralsPhoneSubView === 'grid' ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: '#a7f3d0' }} aria-hidden="true">
-                              <circle cx="7.5" cy="7.5" r="2.4" />
-                              <circle cx="16.5" cy="7.5" r="2.4" />
-                              <circle cx="7.5" cy="16.5" r="2.4" />
-                              <circle cx="16.5" cy="16.5" r="2.4" />
-                            </svg>
-                          </div>
-                          <div>
-                            <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>Features Hub</div>
-                            <div style={{ fontSize: '10px', color: '#c4b5fd', fontWeight: 600 }}>4-Dot Phone Menu</div>
-                          </div>
+                          <svg viewBox="0 0 24 24" style={{ width: '18px', height: '18px', fill: '#000000' }} aria-hidden="true">
+                            <circle cx="7.5" cy="7.5" r="2.4" />
+                            <circle cx="16.5" cy="7.5" r="2.4" />
+                            <circle cx="7.5" cy="16.5" r="2.4" />
+                            <circle cx="16.5" cy="16.5" r="2.4" />
+                          </svg>
+                          <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '13.5px', fontWeight: 700, color: '#000000' }}>
+                            Features
+                          </span>
                         </div>
                       ) : (
                         <button
@@ -6403,10 +6442,10 @@ export default function App() {
                             playClickSound();
                             setReferralsPhoneSubView('grid');
                           }}
-                          style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: '6px', padding: '4px 8px', color: '#ffffff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                          style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#f1f5f9', border: 'none', borderRadius: '8px', padding: '5px 10px', color: '#000000', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                         >
                           <ChevronLeft style={{ width: '14px', height: '14px' }} />
-                          Main Menu
+                          Back
                         </button>
                       )}
 
@@ -6416,271 +6455,247 @@ export default function App() {
                           playClickSound();
                           setReferralsMenuOpen(false);
                         }}
-                        style={{ width: '26px', height: '26px', borderRadius: '8px', border: 'none', backgroundColor: 'rgba(255,255,255,0.15)', color: '#ffffff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        style={{ width: '30px', height: '30px', borderRadius: '8px', border: 'none', backgroundColor: '#f1f5f9', color: '#000000', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                         title="Close menu"
                         aria-label="Close menu"
                       >
-                        <X style={{ width: '14px', height: '14px' }} />
+                        <X style={{ width: '15px', height: '15px' }} />
                       </button>
                     </div>
 
-                    {/* Phone Menu Content View (Compact) */}
-                    <div style={{ flex: 1, overflowY: 'auto', boxSizing: 'border-box' }}>
+                    {/* Menu Content View */}
+                    <div style={{ flex: 1, overflowY: 'auto', boxSizing: 'border-box', backgroundColor: '#ffffff' }}>
                       {referralsPhoneSubView === 'grid' ? (
-                        /* PHONE MAIN MENU APP LAUNCHER GRID (COMPACT) */
-                        <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          {/* Mini Status & Total Profit Widget */}
-                          <div
+                        /* ONLY ICON FEATURES WITH 2D BOLT-STYLE BLACK ICONS */
+                        <div style={{ padding: '18px 14px 20px 14px', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px 8px', justifyItems: 'center' }}>
+                          {/* 1. Invite & Share */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setReferralsPhoneSubView('invite');
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <path d="M8.5 11.1L15.4 7.3M8.5 12.9l6.9 3.8" stroke="#000000" strokeWidth="2.2" strokeLinecap="round" />
+                                <circle cx="17.2" cy="6.2" r="3.1" fill="#000000" />
+                                <circle cx="17.2" cy="17.8" r="3.1" fill="#000000" />
+                                <circle cx="6.5" cy="12" r="3.4" fill="#000000" />
+                                <circle cx="6.5" cy="12" r="1.2" fill="#ffffff" />
+                              </svg>
+                            </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Invite &amp; Share</span>
+                          </button>
+
+                          {/* 2. Total Profit */}
+                          <button
+                            type="button"
                             onClick={() => {
                               playClickSound();
                               setReferralsPhoneSubView('profit');
                             }}
-                            style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #065f46 100%)', borderRadius: '12px', padding: '10px 12px', color: '#ffffff', cursor: 'pointer', boxShadow: '0 4px 14px rgba(15,23,42,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid rgba(255,255,255,0.15)' }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(16, 185, 129, 0.25)', color: '#6ee7b7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                <Wallet style={{ width: '15px', height: '15px' }} />
-                              </div>
-                              <div>
-                                <div style={{ fontSize: '9px', fontWeight: 800, color: '#a7f3d0', textTransform: 'uppercase', letterSpacing: '0.02em' }}>Subscription Profit</div>
-                                <div style={{ fontSize: '15px', fontWeight: 800, color: '#ffffff', marginTop: '1px' }}>
-                                  {formatCurrencyBalance(totalProfitBalance, activeCurrency)}
-                                </div>
-                              </div>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <rect x="3" y="6" width="18" height="13" rx="3" fill="#d4d4d8" />
+                                <path d="M3 8.5C3 7.1 4.1 6 5.5 6H19c1.1 0 2 .9 2 2v1.5H3V8.5z" fill="#000000" />
+                                <rect x="13.5" y="10.8" width="8" height="5" rx="1.6" fill="#000000" />
+                                <circle cx="16.2" cy="13.3" r="1.1" fill="#ffffff" />
+                              </svg>
                             </div>
-                            <div style={{ textAlign: 'right' }}>
-                              <span style={{ fontSize: '9px', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.18)', padding: '2px 6px', borderRadius: '9999px' }}>
-                                {activeCurrency.code}
-                              </span>
-                              <div style={{ fontSize: '9px', color: '#c4b5fd', marginTop: '3px', fontWeight: 600 }}>Tap to View</div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Total Profit</span>
+                          </button>
+
+                          {/* 3. Referrals */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setReferralsMenuOpen(false);
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9', position: 'relative' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <circle cx="16.5" cy="8.5" r="3" fill="#3f3f46" />
+                                <path d="M14.2 18.5c.3-2.5 2-4.2 4.3-4.2 1.8 0 3.2 1 3.5 3.1.1.6-.4 1.1-1 1.1h-6.8z" fill="#3f3f46" />
+                                <circle cx="9.2" cy="8" r="3.4" fill="#000000" />
+                                <path d="M3 18.2c.2-3.1 2.7-5.1 6.2-5.1s6 2 6.2 5.1c0 .7-.5 1.3-1.2 1.3H4.2c-.7 0-1.2-.6-1.2-1.3z" fill="#000000" />
+                              </svg>
                             </div>
-                          </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Referrals ({joinedReferrals.length})</span>
+                          </button>
 
-                          {/* App Icon Grid (Phone Main Menu Style - Smaller) */}
-                          <div>
-                            <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px', paddingLeft: '2px' }}>
-                              App Feature Launcher
+                          {/* 4. My Standing */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setReferralsPhoneSubView('standing');
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <path d="M12 2.8l7.5 3v5.4c0 4.8-3.2 8.7-7.5 10-4.3-1.3-7.5-5.2-7.5-10V5.8l7.5-3z" fill="#d4d4d8" />
+                                <path d="M12 2.8v18.4c-4.3-1.3-7.5-5.2-7.5-10V5.8l7.5-3z" fill="#000000" />
+                                <path d="M9 12.2l2 2 4-4.2" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                              </svg>
                             </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>My Standing</span>
+                          </button>
 
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px 4px', justifyItems: 'center' }}>
-                              {/* 1. Invite & Share App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setReferralsPhoneSubView('invite');
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #a855f7 0%, #7c3aed 100%)', boxShadow: '0 4px 12px rgba(124, 58, 237, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Share2 style={{ width: '20px', height: '20px' }} />
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Invite &amp; Share</span>
-                                <span style={{ fontSize: '8.5px', color: '#6d28d9', fontWeight: 600 }}>Social Link</span>
-                              </button>
-
-                              {/* 2. Total Profit App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setReferralsPhoneSubView('profit');
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Wallet style={{ width: '20px', height: '20px' }} />
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Total Profit</span>
-                                <span style={{ fontSize: '8.5px', color: '#059669', fontWeight: 600 }}>Earnings</span>
-                              </button>
-
-                              {/* 3. Referrals Directory App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setReferralsMenuOpen(false);
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Users style={{ width: '20px', height: '20px' }} />
-                                  <span style={{ position: 'absolute', top: '-3px', right: '-3px', backgroundColor: '#ef4444', color: '#ffffff', fontSize: '8.5px', fontWeight: 800, padding: '1px 5px', borderRadius: '9999px', border: '1.5px solid #ffffff' }}>
-                                    {joinedReferrals.length}
-                                  </span>
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Referrals</span>
-                                <span style={{ fontSize: '8.5px', color: '#2563eb', fontWeight: 600 }}>Directory</span>
-                              </button>
-
-                              {/* 4. My Standing App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setReferralsPhoneSubView('standing');
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', boxShadow: '0 4px 12px rgba(217, 119, 6, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <ShieldCheck style={{ width: '20px', height: '20px' }} />
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>My Standing</span>
-                                <span style={{ fontSize: '8.5px', color: '#d97706', fontWeight: 600 }}>Verified</span>
-                              </button>
-
-                              {/* 5. Safety & Trust App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setReferralsPhoneSubView('safety');
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Award style={{ width: '20px', height: '20px' }} />
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Safety &amp; Trust</span>
-                                <span style={{ fontSize: '8.5px', color: '#4f46e5', fontWeight: 600 }}>Self-Funded</span>
-                              </button>
-
-                              {/* 6. Edit Sub Fee App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setTempFeeInput(String(perReferralProfit));
-                                  setSubscriptionFeeModalOpen(true);
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)', boxShadow: '0 4px 12px rgba(8, 145, 178, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Coins style={{ width: '20px', height: '20px' }} />
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Set Sub Fee</span>
-                                <span style={{ fontSize: '8.5px', color: '#0891b2', fontWeight: 600 }}>Monthly Rate</span>
-                              </button>
-
-                              {/* 7. Set Referral Trial Days App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setTempTrialDaysInput(String(referralTrialDays));
-                                  setTrialDaysSavedFeedback(false);
-                                  setReferralsPhoneSubView('trial');
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)', boxShadow: '0 4px 12px rgba(234, 88, 12, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Calendar style={{ width: '20px', height: '20px' }} />
-                                  <span style={{ position: 'absolute', top: '-3px', right: '-3px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '8px', fontWeight: 800, padding: '1px 5px', borderRadius: '9999px', border: '1.5px solid #ffffff' }}>
-                                    {referralTrialDays}d
-                                  </span>
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Trial Days</span>
-                                <span style={{ fontSize: '8.5px', color: '#ea580c', fontWeight: 600 }}>{referralTrialDays} Days</span>
-                              </button>
-
-                              {/* 8. Bank Transfer Payout Details App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setBankForm({ ...bankTransferDetails });
-                                  setBankSavedFeedback(false);
-                                  setReferralsPhoneSubView('bank');
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #14b8a6 0%, #0f766e 100%)', boxShadow: '0 4px 12px rgba(15, 118, 110, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Landmark style={{ width: '20px', height: '20px' }} />
-                                  {bankTransferDetails.accountNumber && (
-                                    <span style={{ position: 'absolute', top: '-3px', right: '-3px', backgroundColor: '#10b981', color: '#ffffff', fontSize: '8px', fontWeight: 800, width: '15px', height: '15px', borderRadius: '9999px', border: '1.5px solid #ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                      ✓
-                                    </span>
-                                  )}
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Bank Details</span>
-                                <span style={{ fontSize: '8.5px', color: '#0f766e', fontWeight: 600 }}>
-                                  {bankTransferDetails.accountNumber ? 'Saved' : 'Payouts'}
-                                </span>
-                              </button>
-
-                              {/* 9. Copy Invite Link App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  handleCopyInviteLink();
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: copiedInviteLink ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'linear-gradient(135deg, #ec4899 0%, #db2777 100%)', boxShadow: '0 4px 12px rgba(219, 39, 119, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  {copiedInviteLink ? <Check style={{ width: '20px', height: '20px' }} /> : <Copy style={{ width: '20px', height: '20px' }} />}
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>{copiedInviteLink ? 'Copied!' : 'Copy Link'}</span>
-                                <span style={{ fontSize: '8.5px', color: '#db2777', fontWeight: 600 }}>1-Tap</span>
-                              </button>
-
-                              {/* 10. Quick Share App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  handleNativeShareInviteLink();
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', boxShadow: '0 4px 12px rgba(22, 163, 74, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Link2 style={{ width: '20px', height: '20px' }} />
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Quick Share</span>
-                                <span style={{ fontSize: '8.5px', color: '#16a34a', fontWeight: 600 }}>Socials</span>
-                              </button>
-
-                              {/* 11. Platform Safety & Info App */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playClickSound();
-                                  setActiveFeatureInfo('referrals');
-                                }}
-                                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                              >
-                                <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #64748b 0%, #334155 100%)', boxShadow: '0 4px 12px rgba(51, 65, 85, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                                  <Info style={{ width: '20px', height: '20px' }} />
-                                </div>
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
-                                <span style={{ fontSize: '8.5px', color: '#475569', fontWeight: 600 }}>Safety</span>
-                              </button>
+                          {/* 5. Safety & Trust */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setReferralsPhoneSubView('safety');
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <path d="M8.5 13.5L7 21l5-2.4L17 21l-1.5-7.5H8.5z" fill="#d4d4d8" />
+                                <circle cx="12" cy="9.2" r="6" fill="#000000" />
+                                <path d="M12 5.8l1 2.1 2.3.3-1.7 1.6.4 2.3-2-1.1-2 1.1.4-2.3-1.7-1.6 2.3-.3 1-2.1z" fill="#ffffff" />
+                              </svg>
                             </div>
-                          </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Safety &amp; Trust</span>
+                          </button>
 
-                          {/* Quick Bottom Card: Referrals Directory Direct Link (Compact) */}
-                          <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '10px 12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>Joined Members</div>
-                              <span style={{ fontSize: '9px', fontWeight: 800, backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '1px 6px', borderRadius: '9999px' }}>
-                                {joinedReferrals.length} Total
-                              </span>
+                          {/* 6. Set Sub Fee */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setTempFeeInput(String(perReferralProfit));
+                              setSubscriptionFeeModalOpen(true);
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <circle cx="14.5" cy="9.5" r="5.5" fill="#d4d4d8" />
+                                <circle cx="9.5" cy="14" r="5.8" fill="#000000" />
+                                <circle cx="9.5" cy="14" r="2.2" fill="#ffffff" />
+                              </svg>
                             </div>
-                            <p style={{ fontSize: '10px', color: '#64748b', margin: 0, lineHeight: 1.35 }}>
-                              Review face selfies &amp; government ID documents, check subscription countdown timers, and freeze/unfreeze accounts under the search bar.
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                playClickSound();
-                                setReferralsMenuOpen(false);
-                              }}
-                              style={{ width: '100%', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '7px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
-                            >
-                              <Users style={{ width: '13px', height: '13px' }} /> View Referrals Under Search Bar
-                            </button>
-                          </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Set Sub Fee</span>
+                          </button>
+
+                          {/* 7. Trial Days */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setTempTrialDaysInput(String(referralTrialDays));
+                              setTrialDaysSavedFeedback(false);
+                              setReferralsPhoneSubView('trial');
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <rect x="4" y="5.5" width="16" height="14.5" rx="2.5" fill="#d4d4d8" />
+                                <path d="M4 8c0-1.4 1.1-2.5 2.5-2.5h11C18.9 5.5 20 6.6 20 8v2H4V8z" fill="#000000" />
+                                <rect x="7.5" y="3.5" width="2.2" height="3.8" rx="1" fill="#000000" />
+                                <rect x="14.3" y="3.5" width="2.2" height="3.8" rx="1" fill="#000000" />
+                                <rect x="8.5" y="12.5" width="7" height="4.2" rx="1" fill="#000000" />
+                              </svg>
+                            </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Trial ({referralTrialDays}d)</span>
+                          </button>
+
+                          {/* 8. Bank Details */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setBankForm({ ...bankTransferDetails });
+                              setBankSavedFeedback(false);
+                              setReferralsPhoneSubView('bank');
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <path d="M12 3.5L3.5 8.2v1.6h17V8.2L12 3.5z" fill="#000000" />
+                                <rect x="5.5" y="10.5" width="2.5" height="6.8" fill="#d4d4d8" />
+                                <rect x="10.75" y="10.5" width="2.5" height="6.8" fill="#3f3f46" />
+                                <rect x="16" y="10.5" width="2.5" height="6.8" fill="#d4d4d8" />
+                                <rect x="3.5" y="18" width="17" height="2.4" rx="1" fill="#000000" />
+                              </svg>
+                            </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Bank Details</span>
+                          </button>
+
+                          {/* 9. Copy Link */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              handleCopyInviteLink();
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              {copiedInviteLink ? (
+                                <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                  <circle cx="12" cy="12" r="9" fill="#000000" />
+                                  <path d="M8 12.2l2.6 2.7 5.4-5.6" stroke="#ffffff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                                </svg>
+                              ) : (
+                                <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                  <rect x="4.5" y="4.5" width="10.5" height="12" rx="2.2" fill="#d4d4d8" />
+                                  <rect x="9" y="7.5" width="10.5" height="12" rx="2.2" fill="#000000" />
+                                  <path d="M11.8 11.5h5M11.8 14.5h3.4" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+                                </svg>
+                              )}
+                            </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>{copiedInviteLink ? 'Copied!' : 'Copy Link'}</span>
+                          </button>
+
+                          {/* 10. Quick Share */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              handleNativeShareInviteLink();
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <rect x="3.5" y="9" width="10.5" height="6" rx="3" fill="none" stroke="#d4d4d8" strokeWidth="2.6" />
+                                <rect x="10" y="9" width="10.5" height="6" rx="3" fill="none" stroke="#000000" strokeWidth="2.6" />
+                              </svg>
+                            </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Quick Share</span>
+                          </button>
+
+                          {/* 11. About App */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setActiveFeatureInfo('referrals');
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                                <circle cx="12" cy="12" r="9.5" fill="#d4d4d8" />
+                                <circle cx="12" cy="12" r="7.2" fill="#000000" />
+                                <circle cx="12" cy="8.4" r="1.15" fill="#ffffff" />
+                                <rect x="11" y="10.8" width="2" height="5.2" rx="1" fill="#ffffff" />
+                              </svg>
+                            </div>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
+                          </button>
                         </div>
                       ) : referralsPhoneSubView === 'invite' ? (
                         /* INVITE LINK & SOCIAL SHARING SUB-VIEW (INSIDE PHONE MENU - COMPACT) */
@@ -8054,585 +8069,796 @@ export default function App() {
         )}
 
         {activeTab === 'profile' && authStep !== 'signin' && (
-          <div style={{ width: '100%', height: '100%', position: 'relative', overflowY: 'auto', backgroundColor: '#f1f5f9', padding: '24px 16px 96px 16px', boxSizing: 'border-box' }}>
-            {/* Background Wallpaper & Blurred Tools */}
-            <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #cbd5e1 0%, #94a3b8 50%, #64748b 100%)', zIndex: 0, pointerEvents: 'none' }} />
-            <div style={{ position: 'absolute', top: '15%', right: '20%', filter: 'blur(8px)', opacity: '0.35', transform: 'rotate(20deg)', zIndex: 1, pointerEvents: 'none' }}>
-              <MapPin style={{ width: '100px', height: '100px', color: '#ffffff' }} />
-            </div>
-            <div style={{ position: 'absolute', bottom: '20%', left: '15%', filter: 'blur(10px)', opacity: '0.3', transform: 'rotate(-20deg)', zIndex: 1, pointerEvents: 'none' }}>
-              <Settings style={{ width: '90px', height: '90px', color: '#ffffff' }} />
-            </div>
-
-            {/* Profile Card Container */}
-            <div style={{ position: 'relative', zIndex: 2, maxWidth: '520px', margin: '0 auto', backgroundColor: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(16px)', borderRadius: '24px', padding: '32px', boxShadow: '0 20px 40px rgba(0,0,0,0.12)', border: '1px solid rgba(255, 255, 255, 0.9)', boxSizing: 'border-box' }}>
-              
-              {/* Small Info & Settings Icons in Profile at Top Corner */}
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setActiveFeatureInfo('profile');
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '16px',
-                  right: '56px',
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '50%',
-                  backgroundColor: '#eff6ff',
-                  border: '1px solid #bfdbfe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  color: '#2563eb',
-                  boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
-                  transition: 'background-color 0.2s',
-                  zIndex: 10
-                }}
-                title="About Profile"
-                aria-label="About Profile feature"
-              >
-                <Info style={{ width: '16px', height: '16px' }} />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  setSettingsModalOpen(true);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: '16px',
-                  right: '16px',
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '50%',
-                  backgroundColor: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  color: '#475569',
-                  boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
-                  transition: 'background-color 0.2s',
-                  zIndex: 10
-                }}
-                title="Settings"
-              >
-                <Settings style={{ width: '16px', height: '16px' }} />
-              </button>
-
-              {(!currentUid || !userProfile.isVerified || userProfile.accountDisabled) && (
-                <div style={{
-                  backgroundColor: userProfile.accountDisabled ? '#fef3c7' : registrationGateNotice ? '#fef2f2' : '#eff6ff',
-                  border: userProfile.accountDisabled ? '1px solid #fcd34d' : registrationGateNotice ? '1px solid #fecaca' : '1px solid #bfdbfe',
-                  color: userProfile.accountDisabled ? '#92400e' : registrationGateNotice ? '#b91c1c' : '#1e40af',
-                  borderRadius: '14px',
-                  padding: '12px 14px',
-                  marginBottom: '18px',
-                  paddingRight: '72px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  lineHeight: 1.4,
-                  textAlign: 'left',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px'
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    {userProfile.accountDisabled
-                      ? <Power style={{ width: '16px', height: '16px', flexShrink: 0, marginTop: '1px', color: '#b45309' }} />
-                      : <ShieldCheck style={{ width: '16px', height: '16px', flexShrink: 0, marginTop: '1px' }} />}
-                    <span>
-                      {userProfile.accountDisabled
-                        ? 'Account Disabled: Your profile and services are paused. Enable your account anytime to resume.'
-                        : (registrationGateNotice || 'Registration required: Please register or sign in and complete verification to unlock all features of NewGiGs.')}
-                    </span>
-                  </div>
-                  {userProfile.accountDisabled && currentUid && (
-                    <button
-                      type="button"
-                      disabled={isUpdatingAccountStatus}
-                      onClick={() => {
-                        playClickSound();
-                        handleToggleAccountDisabled(false);
-                      }}
-                      style={{
-                        alignSelf: 'flex-start',
-                        backgroundColor: '#059669',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: '10px',
-                        padding: '7px 14px',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: isUpdatingAccountStatus ? 'wait' : 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        boxShadow: '0 4px 10px rgba(5, 150, 105, 0.28)'
-                      }}
-                    >
-                      <Power style={{ width: '14px', height: '14px' }} />
-                      {isUpdatingAccountStatus ? 'Enabling...' : 'Enable Account Anytime'}
-                    </button>
-                  )}
-                </div>
-              )}
-
-
-              {/* STEP 2: VERIFY FACE SELFIE */}
-              {authStep === 'verify_selfie' && (
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px auto' }}>
-                    <Camera style={{ width: '28px', height: '28px' }} />
-                  </div>
-                  <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>Identity Verification</h3>
-                  <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 20px 0' }}>
-                    Please capture a live face selfie to attach to your verified profile.
-                  </p>
-
-                  <div style={{ position: 'relative', width: '100%', maxWidth: '280px', height: '210px', margin: '0 auto 16px auto', borderRadius: '16px', overflow: 'hidden', backgroundColor: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 20px rgba(0,0,0,0.2)' }}>
-                    {tempSelfie ? (
-                      <img src={tempSelfie} alt="Selfie preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : cameraError ? (
-                      <div style={{ padding: '16px', color: '#cbd5e1', fontSize: '12px', textAlign: 'center' }}>
-                        <Camera style={{ width: '28px', height: '28px', margin: '0 auto 8px auto', color: '#94a3b8' }} />
-                        <div>Camera unavailable. Use the upload button below to attach your face selfie.</div>
-                      </div>
-                    ) : (
-                      <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
-                    )}
-                    <canvas ref={canvasRef} style={{ display: 'none' }} />
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '10px', flexDirection: 'column' }}>
-                    {!tempSelfie ? (
-                      <>
-                        {!cameraError && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playClickSound();
-                              captureSelfie();
-                            }}
-                            style={{ width: '100%', padding: '12px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)' }}
-                          >
-                            Capture Selfie
-                          </button>
+          <div style={{ width: '100%', height: '100%', position: 'relative', overflowY: 'auto', backgroundColor: '#f8fafc', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" }}>
+            <div style={{ position: 'relative', width: '100%', minHeight: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+              {/* Executive Profile Header */}
+              <header style={{ width: '100%', backgroundColor: '#ffffff', borderBottom: '1px solid #e2e8f0', boxSizing: 'border-box' }}>
+                <div className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6 pb-5">
+                  <div className="flex items-start justify-between gap-4">
+                    {authStep === 'verified_profile' ? (
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5 min-w-0 flex-1">
+                        {userProfile.selfieUrl ? (
+                          <img
+                            src={userProfile.selfieUrl}
+                            alt={`${userProfile.name || 'Member'} profile portrait`}
+                            referrerPolicy="no-referrer"
+                            style={{ width: '76px', height: '76px', borderRadius: '18px', objectFit: 'cover', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)', flexShrink: 0 }}
+                          />
+                        ) : (
+                          <div style={{ width: '76px', height: '76px', borderRadius: '18px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '24px', fontWeight: 700, fontFamily: "'Outfit', sans-serif", display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #0f172a', flexShrink: 0 }}>
+                            {initials}
+                          </div>
                         )}
-                        <input
-                          type="file"
-                          id="selfie-fallback-upload"
-                          accept="image/*"
-                          capture="user"
-                          onChange={handleSelfieFallbackFile}
-                          style={{ display: 'none' }}
-                        />
-                        <label
-                          htmlFor="selfie-fallback-upload"
-                          style={{ width: '100%', padding: '10px', backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', boxSizing: 'border-box', textAlign: 'center' }}
-                        >
-                          {cameraError ? 'Take / Upload Face Selfie' : 'Or Upload Selfie Photo'}
-                        </label>
-                      </>
-                    ) : (
-                      <div style={{ display: 'flex', gap: '10px' }}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            setTempSelfie(null);
-                            startCamera();
-                          }}
-                          style={{ flex: 1, padding: '12px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                        >
-                          Retake
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            handleSelfieSubmit();
-                          }}
-                          style={{ flex: 1, padding: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)' }}
-                        >
-                          Confirm &amp; Next
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 3: UPLOAD ID DOCUMENT */}
-              {authStep === 'verify_id' && (
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px auto' }}>
-                    <Upload style={{ width: '28px', height: '28px' }} />
-                  </div>
-                  <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>Attach ID Documents</h3>
-                  <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 16px 0' }}>
-                    Upload clear images or PDF of your government-issued ID (up to 3 files, e.g. Front &amp; Back).
-                  </p>
-
-                  <div style={{ border: '2px dashed #cbd5e1', borderRadius: '16px', padding: '20px', backgroundColor: '#f8fafc', marginBottom: '14px', textAlign: 'center' }}>
-                    <input
-                      type="file"
-                      id="id-upload"
-                      multiple
-                      onChange={handleIdUpload}
-                      accept="image/*,.pdf"
-                      style={{ display: 'none' }}
-                    />
-                    <label htmlFor="id-upload" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                      <Upload style={{ width: '26px', height: '26px', color: '#2563eb' }} />
-                      <span style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b' }}>
-                        {uploadedIdDocs.length > 0 ? 'Add another ID document (up to 3)' : 'Click to select ID document(s)'}
-                      </span>
-                      <span style={{ fontSize: '11px', color: '#64748b' }}>Supports PNG, JPG, PDF</span>
-                    </label>
-                  </div>
-
-                  {uploadedIdDocs.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px', textAlign: 'left' }}>
-                      {uploadedIdDocs.map((docItem, idx) => (
-                        <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '8px 10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                            {docItem.fileType.startsWith('image/') ? (
-                              <img src={docItem.dataUrl} alt={docItem.name} style={{ width: '36px', height: '36px', borderRadius: '6px', objectFit: 'cover', border: '1px solid #cbd5e1', flexShrink: 0 }} />
-                            ) : (
-                              <FileText style={{ width: '24px', height: '24px', color: '#2563eb', flexShrink: 0 }} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            <h1 style={{ fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif", fontSize: 'clamp(1.375rem, 2.4vw, 1.75rem)', fontWeight: 700, color: '#0f172a', margin: 0, letterSpacing: '-0.025em', lineHeight: 1.2 }}>
+                              {userProfile.name || 'Member'} {userProfile.surname}
+                            </h1>
+                            {userProfile.isLocked && (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold" style={{ color: '#047857' }}>
+                                <ShieldCheck style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                                Verified Account
+                              </span>
                             )}
-                            <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{docItem.name}</span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playClickSound();
-                              handleRemoveIdDoc(idx);
-                            }}
-                            style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '4px', flexShrink: 0 }}
-                            title="Remove document"
-                          >
-                            <X style={{ width: '16px', height: '16px' }} />
-                          </button>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs sm:text-[13px]" style={{ color: '#64748b' }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{userProfile.email}</span>
+                            {userProfile.location && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '280px' }}>{userProfile.location}</span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span style={{ fontWeight: 600, color: '#334155' }}>
+                              {activeCurrency.countryName} ({activeCurrency.code} {activeCurrency.symbol})
+                            </span>
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      handleFinalVerificationSubmit();
-                    }}
-                    disabled={uploadedIdDocs.length === 0}
-                    style={{ width: '100%', padding: '12px', backgroundColor: uploadedIdDocs.length > 0 ? '#2563eb' : '#94a3b8', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: uploadedIdDocs.length > 0 ? 'pointer' : 'not-allowed', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)' }}
-                  >
-                    Submit Verification
-                  </button>
-                </div>
-              )}
-
-              {/* STEP 4: VERIFIED PROFILE VIEW / EDIT */}
-              {authStep === 'verified_profile' && (
-                <>
-                  {/* Profile Picture Logo at Top Center */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '20px' }}>
-                    {userProfile.selfieUrl ? (
-                      <img src={userProfile.selfieUrl} alt="Face Selfie Logo" style={{ width: '84px', height: '84px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb', boxShadow: '0 8px 25px rgba(37, 99, 235, 0.4)', marginBottom: '12px' }} />
+                      </div>
                     ) : (
-                      <div style={{ width: '84px', height: '84px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', fontSize: '28px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 25px rgba(37, 99, 235, 0.4)', border: '3px solid #ffffff', marginBottom: '12px' }}>
-                        {initials}
+                      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                        <div style={{ width: '44px', height: '44px', borderRadius: '12px', backgroundColor: '#0f172a', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <ShieldCheck style={{ width: '20px', height: '20px' }} />
+                        </div>
+                        <div className="min-w-0">
+                          <h1 style={{ fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif", fontSize: '19px', fontWeight: 700, color: '#0f172a', margin: 0, letterSpacing: '-0.02em' }}>
+                            Identity Verification
+                          </h1>
+                          <p style={{ fontSize: '13px', color: '#64748b', margin: '2px 0 0 0' }}>
+                            Complete account verification to activate your NewGiGs provider profile
+                          </p>
+                        </div>
                       </div>
                     )}
-                    <h2 style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                      {userProfile.name} {userProfile.surname}
-                    </h2>
-                    <p style={{ fontSize: '13px', color: '#64748b', margin: '4px 0 0 0' }}>{userProfile.email}</p>
-                    {userProfile.isLocked && (
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(5, 150, 105, 0.1)', color: '#059669', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '9999px', marginTop: '8px' }}>
-                        <ShieldCheck style={{ width: '12px', height: '12px' }} /> Profile Verified &amp; Locked
-                      </div>
-                    )}
-                    {myReferralRecord && (
-                      <div style={{
-                        marginTop: '10px',
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '10px',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        textAlign: 'center',
-                        backgroundColor: myReferralRecord.status === 'approved'
-                          ? '#d1fae5'
-                          : myReferralRecord.status === 'rejected'
-                            ? '#fee2e2'
-                            : myReferralRecord.status === 'frozen'
-                              ? '#e0f2fe'
-                              : '#fef3c7',
-                        color: myReferralRecord.status === 'approved'
-                          ? '#047857'
-                          : myReferralRecord.status === 'rejected'
-                            ? '#dc2626'
-                            : myReferralRecord.status === 'frozen'
-                              ? '#0369a1'
-                              : '#b45309'
-                      }}>
-                        Referral Status: <span style={{ textTransform: 'uppercase' }}>{myReferralRecord.status}</span>
-                        {myReferralRecord.status === 'rejected' && myReferralRecord.rejectionReason && (
-                          <div style={{ marginTop: '4px', fontSize: '11px', fontWeight: 500 }}>Reason: {myReferralRecord.rejectionReason}</div>
-                        )}
-                        {myReferralRecord.status === 'frozen' && (
-                          <div style={{ marginTop: '4px', fontSize: '11px', fontWeight: 500 }}>
-                            {myReferralRecord.frozenReason ? `Account Frozen: ${myReferralRecord.frozenReason}` : 'Your referral account has been frozen by your referrer.'}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
 
-                  {userProfile.isLocked ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                      <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '16px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                          <span style={{ color: '#64748b' }}>Full Name:</span>
-                          <span style={{ fontWeight: 600, color: '#0f172a' }}>{userProfile.name} {userProfile.surname}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                          <span style={{ color: '#64748b' }}>Location:</span>
-                          <span style={{ fontWeight: 600, color: '#0f172a' }}>{userProfile.location}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                          <span style={{ color: '#64748b' }}>Contact Number:</span>
-                          <span style={{ fontWeight: 600, color: '#0f172a' }}>{userProfile.contact}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                          <span style={{ color: '#64748b' }}>Email Address:</span>
-                          <span style={{ fontWeight: 600, color: '#0f172a' }}>{userProfile.email}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                          <span style={{ color: '#64748b' }}>Country &amp; Currency:</span>
-                          <span style={{ fontWeight: 700, color: '#059669' }}>{activeCurrency.countryName} ({activeCurrency.code} • {activeCurrency.symbol})</span>
-                        </div>
-                      </div>
-
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            setProfileForm(userProfile);
-                            setUserProfile(prev => ({ ...prev, isLocked: false }));
-                          }}
-                          style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.3)' }}
-                        >
-                          <Edit3 style={{ width: '16px', height: '16px' }} /> Edit Profile
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <form onSubmit={handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Name</label>
-                          <input
-                            type="text"
-                            required
-                            value={profileForm.name}
-                            onChange={(e) => setProfileForm(prev => ({ ...prev, name: e.target.value }))}
-                            placeholder="Name"
-                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Surname</label>
-                          <input
-                            type="text"
-                            required
-                            value={profileForm.surname}
-                            onChange={(e) => setProfileForm(prev => ({ ...prev, surname: e.target.value }))}
-                            placeholder="Surname"
-                            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                          />
-                        </div>
-                      </div>
-
-                      <div style={{ position: 'relative' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                          <label style={{ fontSize: '11px', fontWeight: 600, color: '#475569' }}>Location (Choose 1 or Auto-Detect)</label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playClickSound();
-                              handleAutoDetectLocation();
-                            }}
-                            disabled={isAutoDetecting}
-                            style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '3px' }}
-                          >
-                            {isAutoDetecting ? <Loader2 style={{ width: '12px', height: '12px', animation: 'spin 1s linear infinite' }} /> : <Navigation style={{ width: '12px', height: '12px' }} />} Auto-Set Location
-                          </button>
-                        </div>
-                        <input
-                          type="text"
-                          required
-                          value={profileForm.location}
-                          onChange={(e) => handleProfileLocationInputChange(e.target.value)}
-                          placeholder="Type location or click Auto-Set..."
-                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                        />
-                        {profileLocationSuggestions.length > 0 && (
-                          <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '10px', marginTop: '4px', zIndex: 10, boxShadow: '0 10px 25px rgba(0,0,0,0.1)', overflow: 'hidden' }}>
-                            {profileLocationSuggestions.map((s, idx) => (
-                              <div
-                                key={idx}
-                                onClick={() => {
-                                  playClickSound();
-                                  const sCode = s?.address?.country_code ? String(s.address.country_code).toUpperCase() : undefined;
-                                  const sCountry = s?.address?.country || undefined;
-                                  if (sCode && localStorage.getItem('osm_currency_manual') !== 'true') {
-                                    applyDetectedCountry(sCode, sCountry, false);
-                                  }
-                                  setProfileForm(prev => ({
-                                    ...prev,
-                                    location: s.display_name,
-                                    ...(sCode ? { countryCode: sCode, countryName: sCountry || '' } : {})
-                                  }));
-                                  setProfileLocationSuggestions([]);
-                                }}
-                                style={{ padding: '8px 12px', fontSize: '12px', color: '#1e293b', cursor: 'pointer', borderBottom: idx < profileLocationSuggestions.length - 1 ? '1px solid #f1f5f9' : 'none' }}
-                              >
-                                📍 {s.display_name}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Contact Information</label>
-                        <input
-                          type="text"
-                          required
-                          value={profileForm.contact}
-                          onChange={(e) => setProfileForm(prev => ({ ...prev, contact: e.target.value }))}
-                          placeholder="Phone or WhatsApp"
-                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                        />
-                      </div>
-
-                      <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Email Information</label>
-                        <input
-                          type="email"
-                          required
-                          value={profileForm.email}
-                          onChange={(e) => setProfileForm(prev => ({ ...prev, email: e.target.value }))}
-                          placeholder="Email address"
-                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                        />
-                      </div>
-
-                      <button
-                        type="submit"
-                        onClick={() => playClickSound()}
-                        style={{ width: '100%', padding: '12px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', marginTop: '6px', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)' }}
-                      >
-                        Save Profile & Lock
-                      </button>
-                    </form>
-                  )}
-
-                  {/* MY SERVICES ONLINE / OFFLINE CONTROLS */}
-                  <div style={{ marginTop: '20px', borderTop: '1px solid #e2e8f0', paddingTop: '16px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                      <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Briefcase style={{ width: '15px', height: '15px', color: '#2563eb' }} /> My Services ({myServices.length})
-                      </span>
+                    {/* Top-right Header Actions */}
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
                           playClickSound();
-                          handleCreateService();
+                          setActiveFeatureInfo('profile');
                         }}
-                        style={{ backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '4px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                        style={{
+                          width: '40px',
+                          height: '40px',
+                          borderRadius: '10px',
+                          backgroundColor: '#ffffff',
+                          border: '1px solid #e2e8f0',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          color: '#475569',
+                          transition: 'background-color 0.15s ease, border-color 0.15s ease'
+                        }}
+                        title="About Profile"
+                        aria-label="About Profile feature"
                       >
-                        <PlusCircle style={{ width: '12px', height: '12px' }} /> Add
+                        <Info style={{ width: '17px', height: '17px' }} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setSettingsModalOpen(true);
+                        }}
+                        style={{
+                          width: '40px',
+                          height: '40px',
+                          borderRadius: '10px',
+                          backgroundColor: '#ffffff',
+                          border: '1px solid #e2e8f0',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          color: '#0f172a',
+                          transition: 'background-color 0.15s ease, border-color 0.15s ease'
+                        }}
+                        title="Settings"
+                        aria-label="Profile Settings"
+                      >
+                        <Settings style={{ width: '17px', height: '17px' }} />
                       </button>
                     </div>
-                    {myServices.length === 0 ? (
-                      <p style={{ fontSize: '12px', color: '#64748b', margin: 0, textAlign: 'center', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                        No services listed yet. Create a service to appear on the map and Seekers feed.
-                      </p>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {myServices.map(srv => {
-                          const isOnline = srv.isOnline !== false;
-                          return (
-                            <div key={srv.id} style={{ backgroundColor: isOnline ? '#f0fdf4' : '#f8fafc', border: isOnline ? '1px solid #bbf7d0' : '1px solid #e2e8f0', borderRadius: '12px', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{srv.name}</span>
-                                  <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '9999px', backgroundColor: '#dbeafe', color: '#1d4ed8', flexShrink: 0 }}>{srv.trade}</span>
-                                </div>
-                                {srv.description && (
-                                  <p style={{ fontSize: '11px', color: '#475569', margin: '4px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{srv.description}</p>
-                                )}
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: isOnline ? '#15803d' : '#64748b', marginTop: '4px' }}>
-                                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: isOnline ? '#16a34a' : '#94a3b8' }} />
-                                  {isOnline ? 'Online (Visible on Map & Seekers)' : 'Offline (Hidden from Map & Seekers)'}
-                                </span>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playClickSound();
-                                    handleOpenEditService(srv);
-                                  }}
-                                  style={{ backgroundColor: '#ffffff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                  title="Edit Service"
-                                >
-                                  <Edit3 style={{ width: '14px', height: '14px' }} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playClickSound();
-                                    setServiceToDelete(srv);
-                                  }}
-                                  style={{ backgroundColor: '#ffffff', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '8px', padding: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                  title="Delete Service"
-                                >
-                                  <Trash2 style={{ width: '14px', height: '14px' }} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playClickSound();
-                                    handleToggleServiceOnline(srv);
-                                  }}
-                                  aria-label={isOnline ? 'Turn service off' : 'Turn service on'}
-                                  style={{ width: '46px', height: '26px', borderRadius: '9999px', backgroundColor: isOnline ? '#16a34a' : '#94a3b8', border: 'none', padding: '2px', cursor: 'pointer', position: 'relative', flexShrink: 0, transition: 'background-color 0.2s' }}
-                                >
-                                  <div style={{ width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#ffffff', transform: isOnline ? 'translateX(20px)' : 'translateX(0)', transition: 'transform 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
+                  </div>
+
+                  {/* Verified Account Key Metrics Strip */}
+                  {authStep === 'verified_profile' && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 pt-4" style={{ borderTop: '1px solid #f1f5f9' }}>
+                      <div>
+                        <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Active Services</div>
+                        <div style={{ fontSize: '17px', fontWeight: 700, color: '#0f172a', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                          {myServices.filter(s => s.isOnline !== false).length}{' '}
+                          <span style={{ fontSize: '13px', fontWeight: 500, color: '#64748b' }}>/ {myServices.length}</span>
+                        </div>
                       </div>
+                      <div>
+                        <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Completed GiGs</div>
+                        <div style={{ fontSize: '17px', fontWeight: 700, color: '#0f172a', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                          {myServices.reduce((sum, s) => sum + (s.completedGigs || 0), 0)}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Billing Currency</div>
+                        <div style={{ fontSize: '17px', fontWeight: 700, color: '#0f172a', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                          {activeCurrency.code} <span style={{ fontSize: '13px', fontWeight: 500, color: '#64748b' }}>({activeCurrency.symbol})</span>
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 500 }}>Account State</div>
+                        <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '3px', color: userProfile.accountDisabled ? '#b45309' : userProfile.isLocked ? '#047857' : '#1d4ed8', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                          {userProfile.accountDisabled ? (
+                            <>
+                              <Power style={{ width: '14px', height: '14px' }} />
+                              Paused
+                            </>
+                          ) : userProfile.isLocked ? (
+                            <>
+                              <Lock style={{ width: '14px', height: '14px' }} />
+                              Verified
+                            </>
+                          ) : (
+                            <>
+                              <Edit3 style={{ width: '14px', height: '14px' }} />
+                              Editing
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </header>
+
+              {/* Main Profile Workspace */}
+              <div className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-8 flex-1 flex flex-col gap-6" style={{ boxSizing: 'border-box' }}>
+                {(!currentUid || !userProfile.isVerified || userProfile.accountDisabled) && (
+                  <div style={{
+                    backgroundColor: '#ffffff',
+                    border: userProfile.accountDisabled ? '1px solid #fcd34d' : registrationGateNotice ? '1px solid #fecaca' : '1px solid #cbd5e1',
+                    color: userProfile.accountDisabled ? '#92400e' : registrationGateNotice ? '#b91c1c' : '#1e293b',
+                    borderRadius: '14px',
+                    padding: '14px 18px',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    lineHeight: 1.45,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      {userProfile.accountDisabled
+                        ? <Power style={{ width: '17px', height: '17px', flexShrink: 0, color: '#d97706' }} />
+                        : <ShieldCheck style={{ width: '17px', height: '17px', flexShrink: 0, color: registrationGateNotice ? '#dc2626' : '#0f172a' }} />}
+                      <span>
+                        {userProfile.accountDisabled
+                          ? 'Your account is currently disabled. Your profile and services are paused until you re-enable them.'
+                          : (registrationGateNotice || 'Verification required: Complete identity verification to unlock all features of NewGiGs.')}
+                      </span>
+                    </div>
+                    {userProfile.accountDisabled && currentUid && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingAccountStatus}
+                        onClick={() => {
+                          playClickSound();
+                          handleToggleAccountDisabled(false);
+                        }}
+                        style={{
+                          backgroundColor: '#059669',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '10px',
+                          padding: '9px 16px',
+                          fontSize: '13px',
+                          fontWeight: 600,
+                          cursor: isUpdatingAccountStatus ? 'wait' : 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0
+                        }}
+                      >
+                        <Power style={{ width: '14px', height: '14px' }} />
+                        {isUpdatingAccountStatus ? 'Enabling...' : 'Enable Account'}
+                      </button>
                     )}
                   </div>
-                </>
-              )}
+                )}
 
+                {/* STEP 2: VERIFY FACE SELFIE */}
+                {authStep === 'verify_selfie' && (
+                  <div className="flex-1 flex items-center justify-center py-2">
+                    <div className="w-full max-w-lg" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '20px', padding: '28px', boxSizing: 'border-box' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Step 1 of 2 · Portrait Check</span>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>50%</span>
+                      </div>
+                      <div style={{ width: '100%', height: '4px', backgroundColor: '#f1f5f9', borderRadius: '9999px', overflow: 'hidden', marginBottom: '22px' }}>
+                        <div style={{ width: '50%', height: '100%', backgroundColor: '#0f172a' }} />
+                      </div>
+
+                      <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>
+                        Live Face Selfie
+                      </h2>
+                      <p style={{ fontSize: '13.5px', color: '#64748b', margin: '0 0 20px 0', lineHeight: 1.5 }}>
+                        Capture a clear front-facing photo in good lighting to attach to your verified provider profile.
+                      </p>
+
+                      <div style={{ position: 'relative', width: '100%', height: '250px', margin: '0 auto 20px auto', borderRadius: '14px', overflow: 'hidden', backgroundColor: '#0f172a', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        {tempSelfie ? (
+                          <img src={tempSelfie} alt="Selfie preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : cameraError ? (
+                          <div style={{ padding: '20px', color: '#cbd5e1', fontSize: '13px', textAlign: 'center', maxWidth: '280px' }}>
+                            <Camera style={{ width: '28px', height: '28px', margin: '0 auto 10px auto', color: '#94a3b8' }} />
+                            <div>Camera access is unavailable. Upload a clear selfie photo below to continue.</div>
+                          </div>
+                        ) : (
+                          <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
+                        )}
+                        <canvas ref={canvasRef} style={{ display: 'none' }} />
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '10px', flexDirection: 'column', width: '100%' }}>
+                        {!tempSelfie ? (
+                          <>
+                            {!cameraError && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  captureSelfie();
+                                }}
+                                style={{ width: '100%', minHeight: '44px', padding: '11px 18px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                              >
+                                <Camera style={{ width: '16px', height: '16px' }} /> Capture Selfie
+                              </button>
+                            )}
+                            <input
+                              type="file"
+                              id="selfie-fallback-upload"
+                              accept="image/*"
+                              capture="user"
+                              onChange={handleSelfieFallbackFile}
+                              style={{ display: 'none' }}
+                            />
+                            <label
+                              htmlFor="selfie-fallback-upload"
+                              style={{ width: '100%', minHeight: '44px', padding: '10px 18px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                            >
+                              <Upload style={{ width: '15px', height: '15px' }} />
+                              {cameraError ? 'Take or Upload Selfie' : 'Upload Photo Instead'}
+                            </label>
+                          </>
+                        ) : (
+                          <div style={{ display: 'flex', gap: '10px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setTempSelfie(null);
+                                startCamera();
+                              }}
+                              style={{ flex: 1, minHeight: '44px', padding: '11px 16px', backgroundColor: '#ffffff', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              Retake
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                handleSelfieSubmit();
+                              }}
+                              style={{ flex: 1, minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              Confirm &amp; Continue
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* STEP 3: UPLOAD ID DOCUMENT */}
+                {authStep === 'verify_id' && (
+                  <div className="flex-1 flex items-center justify-center py-2">
+                    <div className="w-full max-w-lg" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '20px', padding: '28px', boxSizing: 'border-box' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Step 2 of 2 · Government ID</span>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>100%</span>
+                      </div>
+                      <div style={{ width: '100%', height: '4px', backgroundColor: '#f1f5f9', borderRadius: '9999px', overflow: 'hidden', marginBottom: '22px' }}>
+                        <div style={{ width: '100%', height: '100%', backgroundColor: '#0f172a' }} />
+                      </div>
+
+                      <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>
+                        Attach ID Documents
+                      </h2>
+                      <p style={{ fontSize: '13.5px', color: '#64748b', margin: '0 0 20px 0', lineHeight: 1.5 }}>
+                        Upload clear images or a PDF of your government-issued ID (up to 3 files, such as front and back).
+                      </p>
+
+                      <div style={{ width: '100%', border: '1.5px dashed #cbd5e1', borderRadius: '14px', padding: '28px 20px', backgroundColor: '#f8fafc', marginBottom: '16px', textAlign: 'center', boxSizing: 'border-box' }}>
+                        <input
+                          type="file"
+                          id="id-upload"
+                          multiple
+                          onChange={handleIdUpload}
+                          accept="image/*,.pdf"
+                          style={{ display: 'none' }}
+                        />
+                        <label htmlFor="id-upload" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ width: '42px', height: '42px', borderRadius: '10px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0f172a' }}>
+                            <Upload style={{ width: '18px', height: '18px' }} />
+                          </div>
+                          <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#0f172a' }}>
+                            {uploadedIdDocs.length > 0 ? 'Add another document (up to 3)' : 'Select ID document(s)'}
+                          </span>
+                          <span style={{ fontSize: '12px', color: '#64748b' }}>PNG, JPG, or PDF accepted</span>
+                        </label>
+                      </div>
+
+                      {uploadedIdDocs.length > 0 && (
+                        <div style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden', marginBottom: '18px' }}>
+                          {uploadedIdDocs.map((docItem, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                                backgroundColor: '#ffffff',
+                                padding: '10px 12px',
+                                borderBottom: idx < uploadedIdDocs.length - 1 ? '1px solid #f1f5f9' : 'none'
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                                {docItem.fileType.startsWith('image/') ? (
+                                  <img src={docItem.dataUrl} alt={docItem.name} style={{ width: '36px', height: '36px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #e2e8f0', flexShrink: 0 }} />
+                                ) : (
+                                  <div style={{ width: '36px', height: '36px', borderRadius: '8px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                    <FileText style={{ width: '18px', height: '18px', color: '#0f172a' }} />
+                                  </div>
+                                )}
+                                <span style={{ fontSize: '13px', fontWeight: 500, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{docItem.name}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  handleRemoveIdDoc(idx);
+                                }}
+                                style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '6px', flexShrink: 0 }}
+                                title="Remove document"
+                              >
+                                <X style={{ width: '16px', height: '16px' }} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleFinalVerificationSubmit();
+                        }}
+                        disabled={uploadedIdDocs.length === 0}
+                        style={{ width: '100%', minHeight: '44px', padding: '12px 18px', backgroundColor: uploadedIdDocs.length > 0 ? '#0f172a' : '#cbd5e1', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '14px', fontWeight: 600, cursor: uploadedIdDocs.length > 0 ? 'pointer' : 'not-allowed' }}
+                      >
+                        Submit Verification
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* STEP 4: VERIFIED PROFILE WORKSPACE */}
+                {authStep === 'verified_profile' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start w-full">
+                    {/* Left Column: Referral Notice & Account Details */}
+                    <div className="lg:col-span-5 flex flex-col gap-5">
+                      {myReferralRecord && (
+                        <div style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          borderRadius: '14px',
+                          backgroundColor: '#ffffff',
+                          border: myReferralRecord.status === 'approved'
+                            ? '1px solid #a7f3d0'
+                            : myReferralRecord.status === 'rejected'
+                              ? '1px solid #fecaca'
+                              : myReferralRecord.status === 'frozen'
+                                ? '1px solid #bae6fd'
+                                : '1px solid #fde68a',
+                          textAlign: 'left',
+                          boxSizing: 'border-box'
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                            <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#475569' }}>Referral Standing</span>
+                            <span style={{
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              textTransform: 'capitalize',
+                              color: myReferralRecord.status === 'approved'
+                                ? '#047857'
+                                : myReferralRecord.status === 'rejected'
+                                  ? '#dc2626'
+                                  : myReferralRecord.status === 'frozen'
+                                    ? '#0369a1'
+                                    : '#b45309'
+                            }}>
+                              {myReferralRecord.status}
+                            </span>
+                          </div>
+                          {myReferralRecord.status === 'rejected' && myReferralRecord.rejectionReason && (
+                            <div style={{ marginTop: '6px', fontSize: '12px', color: '#b91c1c' }}>Reason: {myReferralRecord.rejectionReason}</div>
+                          )}
+                          {myReferralRecord.status === 'frozen' && (
+                            <div style={{ marginTop: '6px', fontSize: '12px', color: '#0369a1' }}>
+                              {myReferralRecord.frozenReason ? `Account Frozen: ${myReferralRecord.frozenReason}` : 'Your referral account has been frozen by your referrer.'}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {userProfile.isLocked ? (
+                        <section style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+                          <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                            <div>
+                              <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '16px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                                Account Information
+                              </h2>
+                              <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0' }}>Verified identity and contact details</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setProfileForm(userProfile);
+                                setUserProfile(prev => ({ ...prev, isLocked: false }));
+                              }}
+                              style={{ padding: '8px 14px', backgroundColor: '#f8fafc', color: '#0f172a', border: '1px solid #e2e8f0', borderRadius: '9px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >
+                              <Edit3 style={{ width: '14px', height: '14px' }} /> Edit
+                            </button>
+                          </div>
+
+                          <div style={{ padding: '4px 20px 8px 20px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '16px', padding: '13px 0', borderBottom: '1px solid #f1f5f9', fontSize: '13.5px' }}>
+                              <span style={{ color: '#64748b', flexShrink: 0 }}>Full Name</span>
+                              <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{userProfile.name} {userProfile.surname}</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '16px', padding: '13px 0', borderBottom: '1px solid #f1f5f9', fontSize: '13.5px' }}>
+                              <span style={{ color: '#64748b', flexShrink: 0 }}>Location</span>
+                              <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{userProfile.location || 'Not set'}</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '16px', padding: '13px 0', borderBottom: '1px solid #f1f5f9', fontSize: '13.5px' }}>
+                              <span style={{ color: '#64748b', flexShrink: 0 }}>Contact</span>
+                              <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{userProfile.contact || 'Not set'}</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '16px', padding: '13px 0', borderBottom: '1px solid #f1f5f9', fontSize: '13.5px' }}>
+                              <span style={{ color: '#64748b', flexShrink: 0 }}>Email</span>
+                              <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right', wordBreak: 'break-all' }}>{userProfile.email}</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '16px', padding: '13px 0', fontSize: '13.5px' }}>
+                              <span style={{ color: '#64748b', flexShrink: 0 }}>Country &amp; Currency</span>
+                              <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{activeCurrency.countryName} · {activeCurrency.code} ({activeCurrency.symbol})</span>
+                            </div>
+                          </div>
+                        </section>
+                      ) : (
+                        <form onSubmit={handleSaveProfile} style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+                          <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                            <div>
+                              <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '16px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                                Edit Account Information
+                              </h2>
+                              <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0' }}>Update your verified profile details</p>
+                            </div>
+                          </div>
+
+                          <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>First Name</label>
+                                <input
+                                  type="text"
+                                  required
+                                  value={profileForm.name}
+                                  onChange={(e) => setProfileForm(prev => ({ ...prev, name: e.target.value }))}
+                                  placeholder="First name"
+                                  style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13.5px', backgroundColor: '#ffffff', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>Surname</label>
+                                <input
+                                  type="text"
+                                  required
+                                  value={profileForm.surname}
+                                  onChange={(e) => setProfileForm(prev => ({ ...prev, surname: e.target.value }))}
+                                  placeholder="Surname"
+                                  style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13.5px', backgroundColor: '#ffffff', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                                />
+                              </div>
+                            </div>
+
+                            <div style={{ position: 'relative' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                                <label style={{ fontSize: '12px', fontWeight: 600, color: '#334155' }}>Location</label>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    handleAutoDetectLocation();
+                                  }}
+                                  disabled={isAutoDetecting}
+                                  style={{ background: 'none', border: 'none', color: '#0f172a', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', padding: 0 }}
+                                >
+                                  {isAutoDetecting ? <Loader2 style={{ width: '12px', height: '12px', animation: 'spin 1s linear infinite' }} /> : <Navigation style={{ width: '12px', height: '12px' }} />} Auto-Set Location
+                                </button>
+                              </div>
+                              <input
+                                type="text"
+                                required
+                                value={profileForm.location}
+                                onChange={(e) => handleProfileLocationInputChange(e.target.value)}
+                                placeholder="Type location or click Auto-Set..."
+                                style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13.5px', backgroundColor: '#ffffff', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                              {profileLocationSuggestions.length > 0 && (
+                                <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '10px', marginTop: '4px', zIndex: 10, boxShadow: '0 10px 25px rgba(15,23,42,0.1)', overflow: 'hidden' }}>
+                                  {profileLocationSuggestions.map((s, idx) => (
+                                    <div
+                                      key={idx}
+                                      onClick={() => {
+                                        playClickSound();
+                                        const sCode = s?.address?.country_code ? String(s.address.country_code).toUpperCase() : undefined;
+                                        const sCountry = s?.address?.country || undefined;
+                                        if (sCode && localStorage.getItem('osm_currency_manual') !== 'true') {
+                                          applyDetectedCountry(sCode, sCountry, false);
+                                        }
+                                        setProfileForm(prev => ({
+                                          ...prev,
+                                          location: s.display_name,
+                                          ...(sCode ? { countryCode: sCode, countryName: sCountry || '' } : {})
+                                        }));
+                                        setProfileLocationSuggestions([]);
+                                      }}
+                                      style={{ padding: '9px 12px', fontSize: '12.5px', color: '#1e293b', cursor: 'pointer', borderBottom: idx < profileLocationSuggestions.length - 1 ? '1px solid #f1f5f9' : 'none', display: 'flex', alignItems: 'center', gap: '8px' }}
+                                    >
+                                      <MapPin style={{ width: '13px', height: '13px', color: '#64748b', flexShrink: 0 }} />
+                                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.display_name}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>Contact Number</label>
+                              <input
+                                type="text"
+                                required
+                                value={profileForm.contact}
+                                onChange={(e) => setProfileForm(prev => ({ ...prev, contact: e.target.value }))}
+                                placeholder="Phone or WhatsApp"
+                                style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13.5px', backgroundColor: '#ffffff', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>Email Address</label>
+                              <input
+                                type="email"
+                                required
+                                value={profileForm.email}
+                                onChange={(e) => setProfileForm(prev => ({ ...prev, email: e.target.value }))}
+                                placeholder="Email address"
+                                style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13.5px', backgroundColor: '#ffffff', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                              />
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setProfileForm(userProfile);
+                                  setProfileLocationSuggestions([]);
+                                  setUserProfile(prev => ({ ...prev, isLocked: true }));
+                                }}
+                                style={{ flex: 1, minHeight: '44px', padding: '10px 16px', backgroundColor: '#ffffff', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer' }}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                onClick={() => playClickSound()}
+                                style={{ flex: 2, minHeight: '44px', padding: '10px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer' }}
+                              >
+                                Save &amp; Lock
+                              </button>
+                            </div>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+
+                    {/* Right Column: MY SERVICES DIRECTORY */}
+                    <section className="lg:col-span-7" style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+                      <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                        <div>
+                          <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '16px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                            My Services
+                          </h2>
+                          <p style={{ fontSize: '12px', color: '#64748b', margin: '2px 0 0 0', fontVariantNumeric: 'tabular-nums' }}>
+                            {myServices.length} {myServices.length === 1 ? 'listing' : 'listings'} · Manage live visibility on Map &amp; Seekers
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleCreateService();
+                          }}
+                          style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '9px 15px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}
+                        >
+                          <PlusCircle style={{ width: '15px', height: '15px' }} /> Add Service
+                        </button>
+                      </div>
+
+                      {myServices.length === 0 ? (
+                        <div style={{ padding: '44px 24px', textAlign: 'center' }}>
+                          <div style={{ width: '48px', height: '48px', borderRadius: '12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', color: '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto' }}>
+                            <Briefcase style={{ width: '20px', height: '20px' }} />
+                          </div>
+                          <div style={{ fontSize: '15px', fontWeight: 600, color: '#0f172a', marginBottom: '4px' }}>
+                            No services listed yet
+                          </div>
+                          <p style={{ fontSize: '13px', color: '#64748b', margin: '0 auto 18px auto', maxWidth: '340px', lineHeight: 1.5 }}>
+                            Publish your first service listing to appear on the live map and connect with nearby Seekers.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              handleCreateService();
+                            }}
+                            style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px 18px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                          >
+                            <PlusCircle style={{ width: '15px', height: '15px' }} /> Create First Service
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          {myServices.map((srv, idx) => {
+                            const isOnline = srv.isOnline !== false;
+                            return (
+                              <div
+                                key={srv.id}
+                                style={{
+                                  padding: '16px 20px',
+                                  borderBottom: idx < myServices.length - 1 ? '1px solid #f1f5f9' : 'none',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '14px',
+                                  backgroundColor: '#ffffff'
+                                }}
+                              >
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '6px' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        playClickSound();
+                                        setSelectedServiceProfile(srv);
+                                      }}
+                                      style={{ background: 'none', border: 'none', padding: 0, fontSize: '14.5px', fontWeight: 700, color: '#0f172a', cursor: 'pointer', textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}
+                                    >
+                                      {srv.name}
+                                    </button>
+                                    <span style={{ fontSize: '12.5px', fontWeight: 500, color: '#64748b' }}>
+                                      · {srv.trade}
+                                    </span>
+                                  </div>
+
+                                  {srv.description && (
+                                    <p style={{ fontSize: '12.5px', color: '#475569', margin: '4px 0 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {srv.description}
+                                    </p>
+                                  )}
+
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px', marginTop: '7px', fontSize: '12px' }}>
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: isOnline ? '#047857' : '#64748b' }}>
+                                      {isOnline ? <CheckCircle2 style={{ width: '13px', height: '13px' }} /> : <EyeOff style={{ width: '13px', height: '13px' }} />}
+                                      {isOnline ? 'Online · Visible on Map & Seekers' : 'Offline · Hidden'}
+                                    </span>
+                                    <span aria-hidden="true" style={{ color: '#cbd5e1' }}>·</span>
+                                    <span style={{ color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                                      {srv.completedGigs || 0} completed
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      playClickSound();
+                                      handleOpenEditService(srv);
+                                    }}
+                                    style={{ width: '36px', height: '36px', backgroundColor: '#ffffff', color: '#334155', border: '1px solid #e2e8f0', borderRadius: '9px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                    title="Edit Service"
+                                    aria-label={`Edit ${srv.name}`}
+                                  >
+                                    <Edit3 style={{ width: '15px', height: '15px' }} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      playClickSound();
+                                      setServiceToDelete(srv);
+                                    }}
+                                    style={{ width: '36px', height: '36px', backgroundColor: '#ffffff', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '9px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                    title="Delete Service"
+                                    aria-label={`Delete ${srv.name}`}
+                                  >
+                                    <Trash2 style={{ width: '15px', height: '15px' }} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={isOnline}
+                                    onClick={() => {
+                                      playClickSound();
+                                      handleToggleServiceOnline(srv);
+                                    }}
+                                    aria-label={isOnline ? 'Turn service off' : 'Turn service on'}
+                                    style={{ width: '44px', height: '24px', borderRadius: '9999px', backgroundColor: isOnline ? '#059669' : '#cbd5e1', border: 'none', padding: '2px', cursor: 'pointer', position: 'relative', flexShrink: 0, transition: 'background-color 0.2s' }}
+                                  >
+                                    <div style={{ width: '20px', height: '20px', borderRadius: '50%', backgroundColor: '#ffffff', transform: isOnline ? 'translateX(20px)' : 'translateX(0)', transition: 'transform 0.2s', boxShadow: '0 1px 2px rgba(15,23,42,0.18)' }} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -8990,6 +9216,169 @@ export default function App() {
         );
       })()}
 
+      {/* WELCOME BACK ANIMATED POP-UP MESSAGE */}
+      {welcomeBackModalOpen && welcomeBackUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Welcome Back"
+          onClick={() => {
+            playClickSound();
+            setWelcomeBackModalOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 9996,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+            animation: 'fadeIn 0.25s ease-out'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '26px',
+              width: '100%',
+              maxWidth: '370px',
+              padding: '28px 24px 22px 24px',
+              textAlign: 'center',
+              boxShadow: '0 26px 56px -12px rgba(15, 23, 42, 0.4)',
+              border: '1.5px solid #a7f3d0',
+              animation: 'bounceIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
+              boxSizing: 'border-box',
+              position: 'relative',
+              overflow: 'hidden'
+            }}
+          >
+            {/* Animated Greeting Avatar / Badge */}
+            <div
+              style={{
+                position: 'relative',
+                width: '74px',
+                height: '74px',
+                margin: '0 auto 14px auto',
+                animation: 'starPop 0.6s cubic-bezier(0.16, 1, 0.3, 1)'
+              }}
+            >
+              {welcomeBackUser.selfieUrl ? (
+                <img
+                  src={welcomeBackUser.selfieUrl}
+                  alt={welcomeBackUser.name}
+                  style={{
+                    width: '74px',
+                    height: '74px',
+                    borderRadius: '50%',
+                    objectFit: 'cover',
+                    border: '3px solid #10b981',
+                    boxShadow: '0 8px 20px rgba(16, 185, 129, 0.3)'
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: '74px',
+                    height: '74px',
+                    borderRadius: '50%',
+                    backgroundColor: '#d1fae5',
+                    color: '#059669',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '2px solid #a7f3d0'
+                  }}
+                >
+                  <Sparkles style={{ width: '34px', height: '34px' }} />
+                </div>
+              )}
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: '-2px',
+                  right: '-2px',
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '50%',
+                  backgroundColor: '#0f172a',
+                  color: '#34d399',
+                  border: '2px solid #ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <Sparkles style={{ width: '13px', height: '13px' }} />
+              </div>
+            </div>
+
+            <h3
+              style={{
+                fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
+                fontSize: '22px',
+                fontWeight: 800,
+                color: '#0f172a',
+                margin: '0 0 6px 0',
+                letterSpacing: '-0.02em'
+              }}
+            >
+              Welcome Back, {welcomeBackUser.name}!
+            </h3>
+            <p style={{ fontSize: '13.5px', color: '#475569', margin: '0 0 18px 0', lineHeight: 1.5 }}>
+              Great to see you again. Your verified profile and local map are ready.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setWelcomeBackModalOpen(false);
+              }}
+              style={{
+                width: '100%',
+                padding: '12px',
+                backgroundColor: '#0f172a',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '12px',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                boxShadow: '0 6px 16px rgba(15, 23, 42, 0.25)'
+              }}
+            >
+              Continue
+            </button>
+
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: '3px',
+                backgroundColor: '#e2e8f0'
+              }}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #10b981 0%, #3b82f6 100%)',
+                  transformOrigin: 'left center',
+                  animation: 'splashProgressFill 5s linear forwards'
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SETTINGS 4-DOT PHONE MAIN MENU IN CENTER OF THE APP */}
       {settingsModalOpen && (
         <div
@@ -9015,34 +9404,32 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: '330px',
-              backgroundColor: '#f8fafc',
+              maxWidth: '340px',
+              backgroundColor: '#ffffff',
               maxHeight: '84vh',
               borderRadius: '22px',
+              border: '1px solid #e5e7eb',
               display: 'flex',
               flexDirection: 'column',
-              boxShadow: '0 24px 50px rgba(15, 23, 42, 0.35)',
+              boxShadow: '0 24px 50px rgba(15, 23, 42, 0.25)',
               animation: 'bounceIn 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
               boxSizing: 'border-box',
               overflow: 'hidden'
             }}
           >
-            {/* Phone Menu Header Bar (Centered 4-Dot Launcher) */}
-            <div style={{ padding: '11px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%)', color: '#ffffff', flexShrink: 0 }}>
+            {/* Menu Header Bar */}
+            <div style={{ padding: '12px 16px', borderBottom: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#ffffff', color: '#000000', flexShrink: 0 }}>
               {settingsSubView === 'grid' ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg viewBox="0 0 24 24" style={{ width: '15px', height: '15px', fill: '#93c5fd' }} aria-hidden="true">
-                      <circle cx="7.5" cy="7.5" r="2.4" />
-                      <circle cx="16.5" cy="7.5" r="2.4" />
-                      <circle cx="7.5" cy="16.5" r="2.4" />
-                      <circle cx="16.5" cy="16.5" r="2.4" />
-                    </svg>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>Settings Hub</div>
-                    <div style={{ fontSize: '10px', color: '#c4b5fd', fontWeight: 600 }}>4-Dot Phone Menu</div>
-                  </div>
+                  <svg viewBox="0 0 24 24" style={{ width: '18px', height: '18px', fill: '#000000' }} aria-hidden="true">
+                    <circle cx="7.5" cy="7.5" r="2.4" />
+                    <circle cx="16.5" cy="7.5" r="2.4" />
+                    <circle cx="7.5" cy="16.5" r="2.4" />
+                    <circle cx="16.5" cy="16.5" r="2.4" />
+                  </svg>
+                  <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '13.5px', fontWeight: 700, color: '#000000' }}>
+                    Settings
+                  </span>
                 </div>
               ) : (
                 <button
@@ -9051,25 +9438,25 @@ export default function App() {
                     playClickSound();
                     setSettingsSubView('grid');
                   }}
-                  style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: '6px', padding: '4px 8px', color: '#ffffff', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#f1f5f9', border: 'none', borderRadius: '8px', padding: '5px 10px', color: '#000000', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                 >
                   <ChevronLeft style={{ width: '14px', height: '14px' }} />
-                  Main Menu
+                  Back
                 </button>
               )}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <button
                   type="button"
                   onClick={() => {
                     playClickSound();
                     setActiveFeatureInfo('settings');
                   }}
-                  style={{ width: '26px', height: '26px', borderRadius: '8px', border: 'none', backgroundColor: 'rgba(255,255,255,0.15)', color: '#93c5fd', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  style={{ width: '30px', height: '30px', borderRadius: '8px', border: 'none', backgroundColor: '#f1f5f9', color: '#000000', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   title="About Settings"
                   aria-label="About Settings feature"
                 >
-                  <Info style={{ width: '14px', height: '14px' }} />
+                  <Info style={{ width: '15px', height: '15px' }} />
                 </button>
                 <button
                   type="button"
@@ -9077,188 +9464,177 @@ export default function App() {
                     playClickSound();
                     setSettingsModalOpen(false);
                   }}
-                  style={{ width: '26px', height: '26px', borderRadius: '8px', border: 'none', backgroundColor: 'rgba(255,255,255,0.15)', color: '#ffffff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  style={{ width: '30px', height: '30px', borderRadius: '8px', border: 'none', backgroundColor: '#f1f5f9', color: '#000000', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   title="Close"
                   aria-label="Close Settings"
                 >
-                  <X style={{ width: '14px', height: '14px' }} />
+                  <X style={{ width: '15px', height: '15px' }} />
                 </button>
               </div>
             </div>
 
-            {/* Phone Menu Content View */}
-            <div style={{ flex: 1, overflowY: 'auto', boxSizing: 'border-box' }}>
+            {/* Menu Content View */}
+            <div style={{ flex: 1, overflowY: 'auto', boxSizing: 'border-box', backgroundColor: '#ffffff' }}>
               {settingsSubView === 'grid' ? (
-                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {/* Top Summary Status Widget */}
-                  <div
+                <div style={{ padding: '18px 14px 20px 14px', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px 8px', justifyItems: 'center' }}>
+                  {/* 1. Sounds */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setSettingsSubView('sounds');
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                      {soundEnabled ? (
+                        <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                          <path d="M4 9.5h3.5L13 5v14l-5.5-4.5H4c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z" fill="#000000" />
+                          <path d="M16 8.5c1.3 1.9 1.3 5.1 0 7M18.8 6c2.2 3.3 2.2 8.7 0 12" stroke="#3f3f46" strokeWidth="2.1" strokeLinecap="round" fill="none" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                          <path d="M4 9.5h3.5L13 5v14l-5.5-4.5H4c-.6 0-1-.4-1-1v-3c0-.6.4-1 1-1z" fill="#d4d4d8" />
+                          <path d="M16 9l5 6M21 9l-5 6" stroke="#000000" strokeWidth="2.2" strokeLinecap="round" />
+                        </svg>
+                      )}
+                    </div>
+                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Sounds</span>
+                  </button>
+
+                  {/* 2. Notifications */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setSettingsSubView('notifications');
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                      <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block', animation: isBellDancing ? 'bellDance 0.9s ease-in-out infinite' : 'none', transformOrigin: 'top center' }} aria-hidden="true">
+                        <path d="M9.5 18.5a2.5 2.5 0 0 0 5 0h-5z" fill="#3f3f46" />
+                        <path d="M12 3.5a5.5 5.5 0 0 0-5.5 5.5v3.8L4.8 16c-.3.6.1 1.3.8 1.3h12.8c.7 0 1.1-.7.8-1.3l-1.7-3.2V9A5.5 5.5 0 0 0 12 3.5z" fill={notificationsEnabled ? '#000000' : '#d4d4d8'} />
+                      </svg>
+                    </div>
+                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Notifications</span>
+                  </button>
+
+                  {/* 3. Currency */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setSettingsSubView('currency');
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                      <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                        <circle cx="14.5" cy="9.5" r="5.5" fill="#d4d4d8" />
+                        <circle cx="9.5" cy="14" r="5.8" fill="#000000" />
+                        <circle cx="9.5" cy="14" r="2.2" fill="#ffffff" />
+                      </svg>
+                    </div>
+                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Currency ({activeCurrency.code})</span>
+                  </button>
+
+                  {/* 4. Account */}
+                  <button
+                    type="button"
                     onClick={() => {
                       playClickSound();
                       setSettingsSubView('account');
                     }}
-                    style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #065f46 100%)', borderRadius: '12px', padding: '10px 12px', color: '#ffffff', cursor: 'pointer', boxShadow: '0 4px 14px rgba(15,23,42,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid rgba(255,255,255,0.15)' }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                      <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(147, 197, 253, 0.22)', color: '#93c5fd', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <UserIcon style={{ width: '15px', height: '15px' }} />
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                      <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5" fill="#d4d4d8" />
+                        <circle cx="12" cy="9.2" r="3.2" fill="#000000" />
+                        <path d="M6.4 18.2c.9-2.5 3.1-3.9 5.6-3.9s4.7 1.4 5.6 3.9c-1.5 1.4-3.5 2.3-5.6 2.3s-4.1-.9-5.6-2.3z" fill="#000000" />
+                      </svg>
+                    </div>
+                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Account</span>
+                  </button>
+
+                  {/* 5. Trust Board */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setShowTrustBoard(true);
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                      <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                        <path d="M12 2.8l7.5 3v5.4c0 4.8-3.2 8.7-7.5 10-4.3-1.3-7.5-5.2-7.5-10V5.8l7.5-3z" fill="#d4d4d8" />
+                        <path d="M12 2.8v18.4c-4.3-1.3-7.5-5.2-7.5-10V5.8l7.5-3z" fill="#000000" />
+                        <path d="M9 12.2l2 2 4-4.2" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                      </svg>
+                    </div>
+                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Trust Board</span>
+                  </button>
+
+                  {/* 6. About App */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setActiveFeatureInfo('settings');
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                      <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5" fill="#d4d4d8" />
+                        <circle cx="12" cy="12" r="7.2" fill="#000000" />
+                        <circle cx="12" cy="8.4" r="1.15" fill="#ffffff" />
+                        <rect x="11" y="10.8" width="2" height="5.2" rx="1" fill="#ffffff" />
+                      </svg>
+                    </div>
+                    <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
+                  </button>
+
+                  {/* 7. Log Out / Sign In */}
+                  {(currentUid || auth.currentUser) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        handleSignOut();
+                      }}
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                        <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                          <path d="M5 4h7a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="#d4d4d8" />
+                          <path d="M11 12h9.2m-3.2-3.2L20.5 12 17 15.2" stroke="#000000" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                        </svg>
                       </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '9px', fontWeight: 800, color: userProfile.accountDisabled ? '#fcd34d' : '#a7f3d0', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
-                          {userProfile.accountDisabled ? 'Account Disabled' : userProfile.isVerified ? 'Verified Account' : 'Account Status'}
-                        </div>
-                        <div style={{ fontSize: '12px', fontWeight: 800, color: '#ffffff', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {userProfile.email || auth.currentUser?.email || 'Not Signed In'}
-                        </div>
+                      <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Log Out</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setSettingsModalOpen(false);
+                        setActiveTab('profile');
+                      }}
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', width: '100%' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', borderRadius: '12px', backgroundColor: '#f1f5f9' }}>
+                        <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                          <path d="M8 10V7.5a4 4 0 0 1 8 0V10" stroke="#3f3f46" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+                          <rect x="5" y="10" width="14" height="10.5" rx="2.5" fill="#000000" />
+                          <circle cx="12" cy="15.2" r="1.4" fill="#ffffff" />
+                        </svg>
                       </div>
-                    </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <span style={{ fontSize: '9px', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.18)', padding: '2px 6px', borderRadius: '9999px' }}>
-                        {activeCurrency.code}
-                      </span>
-                      <div style={{ fontSize: '9px', color: '#c4b5fd', marginTop: '3px', fontWeight: 600 }}>Tap to View</div>
-                    </div>
-                  </div>
-
-                  {/* Settings Icon Grid (Phone Main Menu Style) */}
-                  <div>
-                    <div style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px', paddingLeft: '2px' }}>
-                      Settings Feature Launcher
-                    </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px 4px', justifyItems: 'center' }}>
-                      {/* 1. Sounds */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setSettingsSubView('sounds');
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                      >
-                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: soundEnabled ? 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)' : 'linear-gradient(135deg, #94a3b8 0%, #64748b 100%)', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                          {soundEnabled ? <Volume2 style={{ width: '20px', height: '20px' }} /> : <VolumeX style={{ width: '20px', height: '20px' }} />}
-                        </div>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Sounds</span>
-                        <span style={{ fontSize: '8.5px', color: soundEnabled ? '#2563eb' : '#64748b', fontWeight: 600 }}>{soundEnabled ? 'Enabled' : 'Muted'}</span>
-                      </button>
-
-                      {/* 2. Notifications */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setSettingsSubView('notifications');
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                      >
-                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: notificationsEnabled ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'linear-gradient(135deg, #94a3b8 0%, #64748b 100%)', boxShadow: '0 4px 12px rgba(217, 119, 6, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                          <Bell style={{ width: '20px', height: '20px', animation: isBellDancing ? 'bellDance 0.9s ease-in-out infinite' : 'none', transformOrigin: 'top center' }} />
-                        </div>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Notifications</span>
-                        <span style={{ fontSize: '8.5px', color: notificationsEnabled ? '#d97706' : '#64748b', fontWeight: 600 }}>{notificationsEnabled ? 'Active' : 'Muted'}</span>
-                      </button>
-
-                      {/* 3. Country & Currency */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setSettingsSubView('currency');
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                      >
-                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                          <Coins style={{ width: '20px', height: '20px' }} />
-                        </div>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Currency</span>
-                        <span style={{ fontSize: '8.5px', color: '#059669', fontWeight: 600 }}>{activeCurrency.code} ({activeCurrency.symbol})</span>
-                      </button>
-
-                      {/* 5. Account & Verification */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setSettingsSubView('account');
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                      >
-                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: userProfile.accountDisabled ? 'linear-gradient(135deg, #f59e0b 0%, #b45309 100%)' : 'linear-gradient(135deg, #6366f1 0%, #4338ca 100%)', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                          <UserIcon style={{ width: '20px', height: '20px' }} />
-                        </div>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Account</span>
-                        <span style={{ fontSize: '8.5px', color: userProfile.accountDisabled ? '#b45309' : '#4f46e5', fontWeight: 600 }}>
-                          {userProfile.accountDisabled ? 'Disabled' : userProfile.isVerified ? 'Verified' : 'Status'}
-                        </span>
-                      </button>
-
-                      {/* 6. Self-Funded Trust Board */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setShowTrustBoard(true);
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                      >
-                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #22c55e 0%, #15803d 100%)', boxShadow: '0 4px 12px rgba(21, 128, 61, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                          <ShieldCheck style={{ width: '20px', height: '20px' }} />
-                        </div>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Trust Board</span>
-                        <span style={{ fontSize: '8.5px', color: '#15803d', fontWeight: 600 }}>Self-Funded</span>
-                      </button>
-
-                      {/* 7. About Settings */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setActiveFeatureInfo('settings');
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                      >
-                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #64748b 0%, #334155 100%)', boxShadow: '0 4px 12px rgba(51, 65, 85, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                          <Info style={{ width: '20px', height: '20px' }} />
-                        </div>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>About App</span>
-                        <span style={{ fontSize: '8.5px', color: '#475569', fontWeight: 600 }}>Guide</span>
-                      </button>
-
-                      {/* 8. Log Out / Sign In */}
-                      {(currentUid || auth.currentUser) ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            handleSignOut();
-                          }}
-                          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                        >
-                          <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)', boxShadow: '0 4px 12px rgba(220, 38, 38, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                            <LogOut style={{ width: '20px', height: '20px' }} />
-                          </div>
-                          <span style={{ fontSize: '10px', fontWeight: 700, color: '#dc2626', textAlign: 'center', lineHeight: 1.15 }}>Log Out</span>
-                          <span style={{ fontSize: '8.5px', color: '#b91c1c', fontWeight: 600 }}>Sign Out</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            setSettingsModalOpen(false);
-                            setActiveTab('profile');
-                          }}
-                          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                        >
-                          <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                            <Lock style={{ width: '20px', height: '20px' }} />
-                          </div>
-                          <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Sign In</span>
-                          <span style={{ fontSize: '8.5px', color: '#2563eb', fontWeight: 600 }}>Register</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                      <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Sign In</span>
+                    </button>
+                  )}
                 </div>
               ) : settingsSubView === 'sounds' ? (
                 /* SOUNDS SUB-VIEW */
