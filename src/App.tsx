@@ -585,7 +585,7 @@ const FEATURE_INFO_MAP: Record<FeatureInfoKey, FeatureInfoDetails> = {
     highlights: [
       'Complete identity verification with a live face selfie and ID document upload for trusted community access.',
       'Update your location and contact details with automatic country currency detection.',
-      'Open Settings in the top corner to manage sound effects, notification filters, bell chime, and miles radius.'
+      'Open Settings in the top corner to manage sound effects, notification filters, bell chime, and account controls.'
     ]
   },
   notifications: {
@@ -607,11 +607,11 @@ const FEATURE_INFO_MAP: Record<FeatureInfoKey, FeatureInfoDetails> = {
     title: 'App Settings & Preferences',
     accentColor: '#2563eb',
     bgTint: '#eff6ff',
-    description: 'Control app audio, notification filters, nearby miles search radius, and your active country currency.',
+    description: 'Control app audio, notification filters, account status, and your active country currency.',
     highlights: [
       'Turn button click sounds, post notifications, or the notification bell chime on or off anytime.',
       'Choose which post types appear in your bell feed (Latest Services and/or Latest Items).',
-      'Set your preferred nearby miles radius and local currency used across Market prices and Referral profits.'
+      'Set your local currency used across Market prices and Referral profits, or disable/enable your account anytime.'
     ]
   }
 };
@@ -1181,7 +1181,7 @@ export default function App() {
     }
   };
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-  const [settingsSubView, setSettingsSubView] = useState<'grid' | 'sounds' | 'notifications' | 'distance' | 'currency' | 'account'>('grid');
+  const [settingsSubView, setSettingsSubView] = useState<'grid' | 'sounds' | 'notifications' | 'currency' | 'account'>('grid');
   const [confirmDisableAccount, setConfirmDisableAccount] = useState(false);
   const [isUpdatingAccountStatus, setIsUpdatingAccountStatus] = useState(false);
   const [seekersMilesOpen, setSeekersMilesOpen] = useState(false);
@@ -5080,24 +5080,6 @@ export default function App() {
               animation: 'splashTitleReveal 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards'
             }}
           >
-            <div
-              style={{
-                width: '64px',
-                height: '64px',
-                borderRadius: '20px',
-                backgroundColor: 'rgba(255, 255, 255, 0.12)',
-                border: '1px solid rgba(255, 255, 255, 0.24)',
-                backdropFilter: 'blur(12px)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '18px',
-                boxShadow: '0 14px 36px rgba(2, 6, 23, 0.45)'
-              }}
-            >
-              <MapPin style={{ width: '32px', height: '32px', color: '#34d399' }} />
-            </div>
-
             <h1
               style={{
                 fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
@@ -5395,7 +5377,7 @@ export default function App() {
       )}
       
       {/* MAIN CONTENT AREA */}
-      <div style={{ position: 'absolute', inset: 0, bottom: '56px' }}>
+      <div style={{ position: 'absolute', inset: 0, bottom: '72px' }}>
         {/* GiGs Tab (Map View) */}
         <div style={{ display: activeTab === 'gigs' ? 'block' : 'none', width: '100%', height: '100%', position: 'relative' }}>
           <div ref={mapContainerRef} style={{ width: '100%', height: '100%', position: 'absolute', inset: 0, zIndex: 0 }} />
@@ -5496,8 +5478,8 @@ export default function App() {
           )}
 
           {/* Active Searched Location Filter Banner */}
-          {searchedAreaFilter && !navigationActive && (
-            <div style={{ position: 'absolute', top: searchOpen ? '72px' : '18px', left: '16px', maxWidth: 'calc(100% - 140px)', zIndex: 1018, backgroundColor: 'rgba(15, 23, 42, 0.92)', backdropFilter: 'blur(10px)', color: '#ffffff', borderRadius: '9999px', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 8px 20px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.18)' }}>
+          {searchedAreaFilter && !navigationActive && !searchOpen && (
+            <div style={{ position: 'absolute', top: '18px', left: '16px', maxWidth: 'calc(100% - 140px)', zIndex: 1018, backgroundColor: 'rgba(15, 23, 42, 0.92)', backdropFilter: 'blur(10px)', color: '#ffffff', borderRadius: '9999px', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 8px 20px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.18)' }}>
               <MapPin style={{ width: '14px', height: '14px', color: '#38bdf8', flexShrink: 0 }} />
               <span style={{ fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '160px' }}>
                 {searchedAreaFilter.shortName} ({searchedAreaServices.length} svc • {searchedAreaMarketItems.length} items)
@@ -5531,10 +5513,10 @@ export default function App() {
             </div>
           )}
 
-          {/* Collapsible Search Bar Popup with Suggestions (safely left of top-right Search + Bell) */}
+          {/* Collapsible Search Bar Popup with Suggestions (all map icons hidden while searching) */}
           {searchOpen && (
-            <div style={{ position: 'absolute', top: '18px', left: '16px', right: '122px', zIndex: 1025, maxWidth: '400px' }}>
-              <form onSubmit={handleSearchSubmit} style={{ position: 'relative', display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.95)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
+            <div style={{ position: 'absolute', top: '18px', left: '16px', right: '16px', zIndex: 1025, maxWidth: '520px', margin: '0 auto' }}>
+              <form onSubmit={handleSearchSubmit} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 10px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
                 <input
                   type="text"
                   value={searchQuery}
@@ -5549,8 +5531,21 @@ export default function App() {
                   onClick={() => playClickSound()}
                   style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'transform 0.2s', flexShrink: 0 }}
                   title="Search"
+                  aria-label="Submit search"
                 >
                   {isSearching ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : <Search style={{ width: '18px', height: '18px' }} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSearchOpen(false);
+                  }}
+                  style={{ backgroundColor: '#f1f5f9', border: 'none', borderRadius: '50%', width: '28px', height: '28px', cursor: 'pointer', color: '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                  title="Close Search"
+                  aria-label="Close Search"
+                >
+                  <X style={{ width: '15px', height: '15px' }} />
                 </button>
 
                 {mapSearchSuggestions.length > 0 && (
@@ -5574,7 +5569,7 @@ export default function App() {
           )}
 
           {/* Post-Search Question Card: Ask if user wants to see items & services in searched location */}
-          {searchedLocationPrompt && (
+          {searchedLocationPrompt && !searchOpen && (
             <div style={{ position: 'absolute', top: '74px', left: '50%', transform: 'translateX(-50%)', zIndex: 1030, width: '90%', maxWidth: '390px', backgroundColor: 'rgba(255, 255, 255, 0.97)', backdropFilter: 'blur(14px)', borderRadius: '20px', padding: '16px', boxShadow: '0 18px 40px rgba(15, 23, 42, 0.28)', border: '1.5px solid #bfdbfe', animation: 'bounceIn 0.35s ease-out', boxSizing: 'border-box' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', marginBottom: '10px' }}>
                 <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -5625,141 +5620,145 @@ export default function App() {
             </div>
           )}
 
-          {/* Top-Right Corner: Search Icon next to Dancing Notification Bell (Info icon hidden) */}
-          <div style={{ position: 'absolute', top: '18px', right: '16px', zIndex: 1035, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {/* Search Toggle Bubble next to Bell */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setSearchOpen(!searchOpen);
-              }}
-              style={{ width: '44px', height: '44px', borderRadius: '50%', backgroundColor: searchOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)', color: searchOpen ? '#ffffff' : '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
-              title="Search Location"
-              aria-label="Search Location"
-            >
-              <Search style={{ width: '19px', height: '19px' }} />
-            </button>
-
-            {/* Notification Bell Bubble in Top-Right Corner */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setNotificationsModalOpen(true);
-                setBellRinging(false);
-              }}
-              style={{
-                position: 'relative',
-                width: '44px',
-                height: '44px',
-                borderRadius: '50%',
-                backgroundColor: isBellGlowing ? '#fef3c7' : notificationsModalOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)',
-                color: isBellGlowing ? '#b45309' : notificationsModalOpen ? '#ffffff' : '#000000',
-                border: isBellGlowing ? '2px solid #f59e0b' : '1px solid rgba(0, 0, 0, 0.15)',
-                boxShadow: isBellGlowing ? undefined : '0 6px 20px rgba(0, 0, 0, 0.2)',
-                animation: isBellGlowing ? 'bellGlowPulse 1.6s infinite' : 'none',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                transition: 'all 0.2s'
-              }}
-              title={notificationsEnabled ? `Notifications (${unreadPostNotifCount} new)` : 'Notifications (Muted in Settings)'}
-              aria-label="Notifications"
-            >
-              <Bell
-                style={{
-                  width: '19px',
-                  height: '19px',
-                  animation: isBellDancing ? 'bellDance 0.9s ease-in-out infinite' : 'none',
-                  transformOrigin: 'top center'
+          {/* Top-Right Corner: Search Icon next to Dancing Notification Bell (hidden while searching) */}
+          {!searchOpen && (
+            <div style={{ position: 'absolute', top: '18px', right: '16px', zIndex: 1035, display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {/* Search Toggle Bubble next to Bell */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSearchOpen(true);
                 }}
-              />
-              {notificationsEnabled && unreadPostNotifCount > 0 && (
-                <span
+                style={{ width: '44px', height: '44px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+                title="Search Location"
+                aria-label="Search Location"
+              >
+                <Search style={{ width: '19px', height: '19px' }} />
+              </button>
+
+              {/* Notification Bell Bubble in Top-Right Corner */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setNotificationsModalOpen(true);
+                  setBellRinging(false);
+                }}
+                style={{
+                  position: 'relative',
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '50%',
+                  backgroundColor: isBellGlowing ? '#fef3c7' : notificationsModalOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)',
+                  color: isBellGlowing ? '#b45309' : notificationsModalOpen ? '#ffffff' : '#000000',
+                  border: isBellGlowing ? '2px solid #f59e0b' : '1px solid rgba(0, 0, 0, 0.15)',
+                  boxShadow: isBellGlowing ? undefined : '0 6px 20px rgba(0, 0, 0, 0.2)',
+                  animation: isBellGlowing ? 'bellGlowPulse 1.6s infinite' : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s'
+                }}
+                title={notificationsEnabled ? `Notifications (${unreadPostNotifCount} new)` : 'Notifications (Muted in Settings)'}
+                aria-label="Notifications"
+              >
+                <Bell
                   style={{
-                    position: 'absolute',
-                    top: '-4px',
-                    right: '-4px',
-                    minWidth: '19px',
+                    width: '19px',
                     height: '19px',
-                    borderRadius: '9999px',
-                    backgroundColor: '#ef4444',
-                    color: '#ffffff',
-                    fontSize: '10px',
-                    fontWeight: 800,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '0 4px',
-                    border: '2px solid #ffffff',
-                    boxShadow: '0 2px 6px rgba(239, 68, 68, 0.45)'
+                    animation: isBellDancing ? 'bellDance 0.9s ease-in-out infinite' : 'none',
+                    transformOrigin: 'top center'
                   }}
-                >
-                  {unreadPostNotifCount > 9 ? '9+' : unreadPostNotifCount}
-                </span>
-              )}
-            </button>
-          </div>
+                />
+                {notificationsEnabled && unreadPostNotifCount > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '-4px',
+                      right: '-4px',
+                      minWidth: '19px',
+                      height: '19px',
+                      borderRadius: '9999px',
+                      backgroundColor: '#ef4444',
+                      color: '#ffffff',
+                      fontSize: '10px',
+                      fontWeight: 800,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '0 4px',
+                      border: '2px solid #ffffff',
+                      boxShadow: '0 2px 6px rgba(239, 68, 68, 0.45)'
+                    }}
+                  >
+                    {unreadPostNotifCount > 9 ? '9+' : unreadPostNotifCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
 
-          {/* Bottom-Right Map Controls positioned safely above bottom menu bar */}
-          <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {/* Satellite View Toggle Bubble */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setIsSatellite(!isSatellite);
-              }}
-              style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: isSatellite ? '#000000' : 'rgba(255, 255, 255, 0.95)', color: isSatellite ? '#ffffff' : '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
-              title={isSatellite ? 'Switch to Standard Map' : 'Switch to Satellite View'}
-            >
-              <Globe style={{ width: '20px', height: '20px' }} />
-            </button>
+          {/* Bottom-Right Map Controls positioned safely above bottom menu bar (hidden while searching) */}
+          {!searchOpen && (
+            <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {/* Satellite View Toggle Bubble */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setIsSatellite(!isSatellite);
+                }}
+                style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: isSatellite ? '#000000' : 'rgba(255, 255, 255, 0.95)', color: isSatellite ? '#ffffff' : '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+                title={isSatellite ? 'Switch to Standard Map' : 'Switch to Satellite View'}
+              >
+                <Globe style={{ width: '20px', height: '20px' }} />
+              </button>
 
-            {/* My Location Bubble */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                handleCenterUser();
-              }}
-              style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
-              title="Center on My Location"
-            >
-              <Crosshair style={{ width: '20px', height: '20px' }} />
-            </button>
+              {/* My Location Bubble */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  handleCenterUser();
+                }}
+                style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+                title="Center on My Location"
+              >
+                <Crosshair style={{ width: '20px', height: '20px' }} />
+              </button>
 
-            {/* Zoom In Bubble */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                handleZoomIn();
-              }}
-              style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
-              title="Zoom In"
-            >
-              <Plus style={{ width: '20px', height: '20px' }} />
-            </button>
+              {/* Zoom In Bubble */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  handleZoomIn();
+                }}
+                style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+                title="Zoom In"
+              >
+                <Plus style={{ width: '20px', height: '20px' }} />
+              </button>
 
-            {/* Zoom Out Bubble */}
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                handleZoomOut();
-              }}
-              style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
-              title="Zoom Out"
-            >
-              <Minus style={{ width: '20px', height: '20px' }} />
-            </button>
-          </div>
+              {/* Zoom Out Bubble */}
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  handleZoomOut();
+                }}
+                style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+                title="Zoom Out"
+              >
+                <Minus style={{ width: '20px', height: '20px' }} />
+              </button>
+            </div>
+          )}
 
           {/* Pending Market Requests Floating Pill on Map for Item Owners */}
-          {!navigationActive && incomingMarketRequests.some(r => r.status === 'pending') && (
+          {!navigationActive && !searchOpen && incomingMarketRequests.some(r => r.status === 'pending') && (
             <button
               type="button"
               onClick={() => {
@@ -5775,7 +5774,7 @@ export default function App() {
               }}
               style={{
                 position: 'absolute',
-                top: searchOpen ? '72px' : '18px',
+                top: '18px',
                 left: '16px',
                 maxWidth: 'calc(100% - 140px)',
                 zIndex: 1020,
@@ -7747,7 +7746,314 @@ export default function App() {
         )}
 
         {/* Profile Tab - Signup/Sign-in screen first, Face Selfie Verification, ID Upload, and Verified Profile View */}
-        {activeTab === 'profile' && (
+        {activeTab === 'profile' && authStep === 'signin' && (
+          <div className="w-full h-full overflow-hidden bg-white grid grid-cols-1 lg:grid-cols-12" style={{ boxSizing: 'border-box' }}>
+            {/* Desktop Left Brand Panel (Fills 100% height on larger viewports) */}
+            <div
+              className="hidden lg:flex lg:col-span-5 xl:col-span-6 h-full flex-col justify-between p-10 xl:p-14 relative overflow-hidden"
+              style={{ backgroundColor: '#0f172a', color: '#ffffff', boxSizing: 'border-box' }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'radial-gradient(circle at 20% 25%, rgba(52, 211, 153, 0.2), transparent 48%), radial-gradient(circle at 82% 78%, rgba(37, 99, 235, 0.22), transparent 52%)',
+                  pointerEvents: 'none'
+                }}
+              />
+
+              <div className="relative z-10 flex items-center">
+                <span
+                  style={{
+                    fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
+                    fontSize: '26px',
+                    fontWeight: 800,
+                    letterSpacing: '-0.03em'
+                  }}
+                >
+                  New<span style={{ color: '#34d399' }}>GiGs</span>
+                </span>
+              </div>
+
+              <div className="relative z-10 max-w-md flex flex-col gap-6">
+                <h1
+                  style={{
+                    fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
+                    fontSize: 'clamp(1.85rem, 3vw, 2.65rem)',
+                    fontWeight: 800,
+                    lineHeight: 1.12,
+                    letterSpacing: '-0.025em',
+                    margin: 0,
+                    textWrap: 'balance'
+                  }}
+                >
+                  Connect locally, trade skills, and work with verified neighbors.
+                </h1>
+
+                <div className="flex flex-col gap-4" style={{ color: '#cbd5e1', fontSize: '14px', lineHeight: 1.5 }}>
+                  <div className="flex items-start gap-3">
+                    <ShieldCheck style={{ width: '18px', height: '18px', color: '#34d399', flexShrink: 0, marginTop: '2px' }} />
+                    <span>Live selfie and ID verification keep every provider and seeker accountable.</span>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <MapPin style={{ width: '18px', height: '18px', color: '#60a5fa', flexShrink: 0, marginTop: '2px' }} />
+                    <span>Discover active gigs, seekers, and local marketplace listings near your area.</span>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <Users style={{ width: '18px', height: '18px', color: '#a7f3d0', flexShrink: 0, marginTop: '2px' }} />
+                    <span>Grow your local referral network and manage work opportunities in one place.</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="relative z-10 flex items-center gap-2 text-xs font-medium" style={{ color: '#94a3b8' }}>
+                <span>Self-Funded</span>
+                <span aria-hidden="true">·</span>
+                <span>Identity Verified</span>
+                <span aria-hidden="true">·</span>
+                <span>Community Built</span>
+              </div>
+            </div>
+
+            {/* Signup / Sign-In Form Column (Zero-scroll full-height fit) */}
+            <div className="col-span-1 lg:col-span-7 xl:col-span-6 w-full h-full flex flex-col justify-center bg-white px-5 py-3 sm:px-8 sm:py-4 overflow-hidden" style={{ boxSizing: 'border-box' }}>
+              <div className="w-full max-w-[420px] mx-auto flex flex-col justify-center">
+                {/* Mobile Wordmark */}
+                <div className="flex lg:hidden items-center justify-center mb-2.5">
+                  <span
+                    style={{
+                      fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
+                      fontSize: '20px',
+                      fontWeight: 800,
+                      color: '#0f172a',
+                      letterSpacing: '-0.03em'
+                    }}
+                  >
+                    New<span style={{ color: '#059669' }}>GiGs</span>
+                  </span>
+                </div>
+
+                {/* Compact Notice Banner (Only when gate triggered or account disabled) */}
+                {(registrationGateNotice || userProfile.accountDisabled) && (
+                  <div
+                    style={{
+                      backgroundColor: userProfile.accountDisabled ? '#fef3c7' : '#fef2f2',
+                      border: userProfile.accountDisabled ? '1px solid #fcd34d' : '1px solid #fecaca',
+                      color: userProfile.accountDisabled ? '#92400e' : '#b91c1c',
+                      borderRadius: '11px',
+                      padding: '8px 11px',
+                      marginBottom: '10px',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      lineHeight: 1.35,
+                      textAlign: 'left',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                      {userProfile.accountDisabled
+                        ? <Power style={{ width: '14px', height: '14px', flexShrink: 0, color: '#b45309' }} />
+                        : <ShieldCheck style={{ width: '14px', height: '14px', flexShrink: 0 }} />}
+                      <span>
+                        {userProfile.accountDisabled
+                          ? 'Your account is currently disabled.'
+                          : registrationGateNotice}
+                      </span>
+                    </div>
+                    {userProfile.accountDisabled && currentUid && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingAccountStatus}
+                        onClick={() => {
+                          playClickSound();
+                          handleToggleAccountDisabled(false);
+                        }}
+                        style={{
+                          backgroundColor: '#059669',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '8px',
+                          padding: '5px 10px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: isUpdatingAccountStatus ? 'wait' : 'pointer',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0
+                        }}
+                      >
+                        {isUpdatingAccountStatus ? 'Enabling...' : 'Enable'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Heading */}
+                <div style={{ textAlign: 'center', marginBottom: '10px' }}>
+                  <h2
+                    style={{
+                      fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
+                      fontSize: 'clamp(1.3rem, 2.5vw, 1.55rem)',
+                      fontWeight: 800,
+                      color: '#0f172a',
+                      margin: '0 0 3px 0',
+                      letterSpacing: '-0.02em'
+                    }}
+                  >
+                    {authMode === 'signin' ? 'Account Sign-In' : 'Create an Account'}
+                  </h2>
+                  <p style={{ fontSize: '12px', color: '#64748b', margin: 0, lineHeight: 1.35 }}>
+                    {authMode === 'signin'
+                      ? 'Sign in to access your verified profile and work trade services.'
+                      : 'Register a new account to start using NewGiGs.'}
+                  </p>
+                </div>
+
+                {extractReferrerId(manualReferralInput || invitedByUid) && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#ede9fe', color: '#5b21b6', borderRadius: '10px', padding: '6px 10px', marginBottom: '10px', fontSize: '11px', fontWeight: 700, textAlign: 'left' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Link2 style={{ width: '13px', height: '13px', flexShrink: 0 }} /> Joining through Referral Link
+                    </span>
+                    <span style={{ fontSize: '10px', backgroundColor: '#ffffff', padding: '2px 7px', borderRadius: '6px', color: '#6d28d9' }}>
+                      {extractReferrerId(manualReferralInput || invitedByUid).slice(0, 10)}...
+                    </span>
+                  </div>
+                )}
+
+                {/* Mode Selector: Sign In vs Register */}
+                <div style={{ display: 'flex', backgroundColor: '#f1f5f9', borderRadius: '11px', padding: '3px', marginBottom: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => { playClickSound(); setAuthMode('signin'); }}
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: authMode === 'signin' ? '#ffffff' : 'transparent',
+                      color: authMode === 'signin' ? '#0f172a' : '#64748b',
+                      fontWeight: authMode === 'signin' ? 700 : 500,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                      boxShadow: authMode === 'signin' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
+                      transition: 'all 0.15s'
+                    }}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { playClickSound(); setAuthMode('register'); }}
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: authMode === 'register' ? '#ffffff' : 'transparent',
+                      color: authMode === 'register' ? '#0f172a' : '#64748b',
+                      fontWeight: authMode === 'register' ? 700 : 500,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                      boxShadow: authMode === 'register' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
+                      transition: 'all 0.15s'
+                    }}
+                  >
+                    Register
+                  </button>
+                </div>
+
+                {/* Google Sign In Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    handleGoogleSignIn();
+                  }}
+                  style={{ width: '100%', padding: '10px 14px', backgroundColor: '#ffffff', color: '#1e293b', border: '1px solid #cbd5e1', borderRadius: '11px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: '10px', transition: 'background-color 0.15s' }}
+                >
+                  <svg style={{ width: '17px', height: '17px' }} viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+                  </svg>
+                  Continue with Google
+                </button>
+
+                <div style={{ display: 'flex', alignItems: 'center', margin: '8px 0', color: '#94a3b8', fontSize: '11.5px' }}>
+                  <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
+                  <span style={{ padding: '0 10px' }}>or use email</span>
+                  <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
+                </div>
+
+                <form onSubmit={handleEmailAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '8px', textAlign: 'left' }}>
+                  {authMode === 'register' && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>Referral Invite Link or Code (Optional)</label>
+                      <input
+                        type="text"
+                        value={manualReferralInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setManualReferralInput(val);
+                          const parsed = extractReferrerId(val);
+                          if (parsed) {
+                            setInvitedByUid(parsed);
+                            localStorage.setItem('osm_pending_referrer_uid', parsed);
+                          } else if (!val.trim()) {
+                            setInvitedByUid('');
+                            localStorage.removeItem('osm_pending_referrer_uid');
+                          }
+                        }}
+                        placeholder="Paste referral link (?ref=...) or code"
+                        style={{ width: '100%', padding: '8px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '12.5px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>Email Address</label>
+                    <input
+                      type="email"
+                      required
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="you@example.com"
+                      style={{ width: '100%', padding: '8px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>Password</label>
+                    <input
+                      type="password"
+                      required
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="••••••••"
+                      style={{ width: '100%', padding: '8px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    style={{ width: '100%', padding: '10px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer', marginTop: '4px', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.35)' }}
+                  >
+                    {authMode === 'signin' ? 'Sign In' : 'Register Account'}
+                  </button>
+                  <p style={{ textAlign: 'center', fontSize: '12px', color: '#64748b', margin: '4px 0 0 0' }}>
+                    {authMode === 'signin' ? (
+                      <>Need an account? <button type="button" onClick={() => { playClickSound(); setAuthMode('register'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Register</button></>
+                    ) : (
+                      <>Already registered? <button type="button" onClick={() => { playClickSound(); setAuthMode('signin'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Sign In</button></>
+                    )}
+                  </p>
+                </form>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'profile' && authStep !== 'signin' && (
           <div style={{ width: '100%', height: '100%', position: 'relative', overflowY: 'auto', backgroundColor: '#f1f5f9', padding: '24px 16px 96px 16px', boxSizing: 'border-box' }}>
             {/* Background Wallpaper & Blurred Tools */}
             <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #cbd5e1 0%, #94a3b8 50%, #64748b 100%)', zIndex: 0, pointerEvents: 'none' }} />
@@ -7878,160 +8184,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP 1: SIGN IN / SIGN UP */}
-              {authStep === 'signin' && (
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto' }}>
-                    <Lock style={{ width: '32px', height: '32px' }} />
-                  </div>
-                  <h2 style={{ fontSize: '22px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>
-                    {authMode === 'signin' ? 'Account Sign-In' : 'Create an Account'}
-                  </h2>
-                  <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 14px 0', lineHeight: 1.5 }}>
-                    {authMode === 'signin'
-                      ? 'Sign in to access your verified profile and work trade services.'
-                      : 'Register a new account to start using NewGiGs. Already registered? Switch to Sign In.'}
-                  </p>
-
-                  {extractReferrerId(manualReferralInput || invitedByUid) && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#ede9fe', color: '#5b21b6', borderRadius: '12px', padding: '8px 12px', marginBottom: '14px', fontSize: '12px', fontWeight: 700, textAlign: 'left' }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Link2 style={{ width: '14px', height: '14px', flexShrink: 0 }} /> Joining through Referral Link
-                      </span>
-                      <span style={{ fontSize: '10px', backgroundColor: '#ffffff', padding: '2px 7px', borderRadius: '9999px', color: '#6d28d9' }}>
-                        {extractReferrerId(manualReferralInput || invitedByUid).slice(0, 10)}...
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Mode Selector: Sign In vs Register */}
-                  <div style={{ display: 'flex', backgroundColor: '#f1f5f9', borderRadius: '12px', padding: '4px', marginBottom: '18px' }}>
-                    <button
-                      type="button"
-                      onClick={() => { playClickSound(); setAuthMode('signin'); }}
-                      style={{
-                        flex: 1,
-                        padding: '8px 12px',
-                        borderRadius: '9px',
-                        border: 'none',
-                        backgroundColor: authMode === 'signin' ? '#ffffff' : 'transparent',
-                        color: authMode === 'signin' ? '#0f172a' : '#64748b',
-                        fontWeight: authMode === 'signin' ? 700 : 500,
-                        fontSize: '13px',
-                        cursor: 'pointer',
-                        boxShadow: authMode === 'signin' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
-                        transition: 'all 0.2s'
-                      }}
-                    >
-                      Sign In
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { playClickSound(); setAuthMode('register'); }}
-                      style={{
-                        flex: 1,
-                        padding: '8px 12px',
-                        borderRadius: '9px',
-                        border: 'none',
-                        backgroundColor: authMode === 'register' ? '#ffffff' : 'transparent',
-                        color: authMode === 'register' ? '#0f172a' : '#64748b',
-                        fontWeight: authMode === 'register' ? 700 : 500,
-                        fontSize: '13px',
-                        cursor: 'pointer',
-                        boxShadow: authMode === 'register' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
-                        transition: 'all 0.2s'
-                      }}
-                    >
-                      Register
-                    </button>
-                  </div>
-
-                  {/* Google Sign In Button */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      handleGoogleSignIn();
-                    }}
-                    style={{ width: '100%', padding: '12px 16px', backgroundColor: '#ffffff', color: '#1e293b', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', marginBottom: '16px', transition: 'background-color 0.2s' }}
-                  >
-                    <svg style={{ width: '18px', height: '18px' }} viewBox="0 0 24 24">
-                      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                    </svg>
-                    Continue with Google
-                  </button>
-
-                  <div style={{ display: 'flex', alignItems: 'center', margin: '16px 0', color: '#94a3b8', fontSize: '12px' }}>
-                    <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
-                    <span style={{ padding: '0 10px' }}>or use email</span>
-                    <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
-                  </div>
-
-                  <form onSubmit={handleEmailAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px', textAlign: 'left' }}>
-                    {authMode === 'register' && (
-                      <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Referral Invite Link or Code (Optional)</label>
-                        <input
-                          type="text"
-                          value={manualReferralInput}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setManualReferralInput(val);
-                            const parsed = extractReferrerId(val);
-                            if (parsed) {
-                              setInvitedByUid(parsed);
-                              localStorage.setItem('osm_pending_referrer_uid', parsed);
-                            } else if (!val.trim()) {
-                              setInvitedByUid('');
-                              localStorage.removeItem('osm_pending_referrer_uid');
-                            }
-                          }}
-                          placeholder="Paste referral link (?ref=...) or code"
-                          style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '12px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                        />
-                      </div>
-                    )}
-                    <div>
-                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Email Address</label>
-                      <input
-                        type="email"
-                        required
-                        value={emailInput}
-                        onChange={(e) => setEmailInput(e.target.value)}
-                        placeholder="you@example.com"
-                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Password</label>
-                      <input
-                        type="password"
-                        required
-                        value={passwordInput}
-                        onChange={(e) => setPasswordInput(e.target.value)}
-                        placeholder="••••••••"
-                        style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      style={{ width: '100%', padding: '12px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', marginTop: '6px', boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)' }}
-                    >
-                      {authMode === 'signin' ? 'Sign In' : 'Register Account'}
-                    </button>
-                    <p style={{ textAlign: 'center', fontSize: '12px', color: '#64748b', margin: '8px 0 0 0' }}>
-                      {authMode === 'signin' ? (
-                        <>Need an account? <button type="button" onClick={() => { playClickSound(); setAuthMode('register'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Register</button></>
-                      ) : (
-                        <>Already registered? <button type="button" onClick={() => { playClickSound(); setAuthMode('signin'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Sign In</button></>
-                      )}
-                    </p>
-                  </form>
-                </div>
-              )}
 
               {/* STEP 2: VERIFY FACE SELFIE */}
               {authStep === 'verify_selfie' && (
@@ -9006,23 +9158,7 @@ export default function App() {
                         <span style={{ fontSize: '8.5px', color: notificationsEnabled ? '#d97706' : '#64748b', fontWeight: 600 }}>{notificationsEnabled ? 'Active' : 'Muted'}</span>
                       </button>
 
-                      {/* 3. Nearby Distance */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setSettingsSubView('distance');
-                        }}
-                        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', background: 'none', border: 'none', cursor: 'pointer', padding: 0, width: '100%' }}
-                      >
-                        <div style={{ width: '46px', height: '46px', borderRadius: '13px', background: 'linear-gradient(135deg, #06b6d4 0%, #0284c7 100%)', boxShadow: '0 4px 12px rgba(2, 132, 199, 0.28)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', position: 'relative' }}>
-                          <Compass style={{ width: '20px', height: '20px' }} />
-                        </div>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', textAlign: 'center', lineHeight: 1.15 }}>Distance</span>
-                        <span style={{ fontSize: '8.5px', color: '#0284c7', fontWeight: 600 }}>{nearbyMilesRadius} Miles</span>
-                      </button>
-
-                      {/* 4. Country & Currency */}
+                      {/* 3. Country & Currency */}
                       <button
                         type="button"
                         onClick={() => {
@@ -9333,70 +9469,6 @@ export default function App() {
                           }}
                         />
                       </button>
-                    </div>
-                  </div>
-                </div>
-              ) : settingsSubView === 'distance' ? (
-                /* NEARBY DISTANCE SUB-VIEW */
-                <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <div style={{ width: '26px', height: '26px', borderRadius: '8px', backgroundColor: '#dbeafe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Compass style={{ width: '14px', height: '14px' }} />
-                    </div>
-                    <div>
-                      <h3 style={{ fontSize: '12px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Nearby Services Distance</h3>
-                      <p style={{ fontSize: '10px', color: '#0284c7', margin: 0 }}>Within {nearbyMilesRadius} miles</p>
-                    </div>
-                  </div>
-
-                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
-                      {[2, 5, 10, 25, 50].map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => {
-                            playClickSound();
-                            handleChangeNearbyMiles(m);
-                          }}
-                          style={{
-                            padding: '7px 6px',
-                            borderRadius: '8px',
-                            border: nearbyMilesRadius === m ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
-                            backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#f8fafc',
-                            color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          {m} mi
-                        </button>
-                      ))}
-                    </div>
-
-                    <div>
-                      <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                        Custom Radius (Miles)
-                      </label>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <input
-                          type="number"
-                          min={0.5}
-                          max={500}
-                          step="0.5"
-                          value={customMilesInput}
-                          onChange={(e) => {
-                            setCustomMilesInput(e.target.value);
-                            const val = parseFloat(e.target.value);
-                            if (isFinite(val) && val >= 0.5) {
-                              handleChangeNearbyMiles(val);
-                            }
-                          }}
-                          style={{ flex: 1, padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', fontWeight: 700, backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none' }}
-                        />
-                        <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 700 }}>miles</span>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -12326,7 +12398,7 @@ export default function App() {
         );
       })()}
 
-      {/* FIXED SMALL WHITE BOTTOM NAVIGATION BAR WITH BLACK ICONS (GiGs strictly in the middle) */}
+      {/* FIXED 2D BOLT-STYLE WHITE BOTTOM NAVIGATION BAR (GiGs strictly in the middle) */}
       {(() => {
         const isRegisteredMember = Boolean(currentUid && userProfile.isVerified && !userProfile.accountDisabled);
         const handleNavClick = (tab: 'seekers' | 'referrals' | 'gigs' | 'market' | 'profile') => {
@@ -12342,61 +12414,148 @@ export default function App() {
           }
           setActiveTab(tab);
         };
+        const blackPrimary = '#000000';
+        const blackSecondary = '#3f3f46';
+        const monochromeSoft = '#d4d4d8';
+
+        const navTabs: Array<{
+          id: 'seekers' | 'referrals' | 'gigs' | 'market' | 'profile';
+          label: string;
+          locked: boolean;
+        }> = [
+          { id: 'seekers', label: 'Seekers', locked: !isRegisteredMember },
+          { id: 'referrals', label: 'Referrals', locked: !isRegisteredMember },
+          { id: 'gigs', label: 'GiGs', locked: !isRegisteredMember },
+          { id: 'market', label: 'Market', locked: !isRegisteredMember },
+          { id: 'profile', label: 'Profile', locked: false }
+        ];
+
+        const renderBolt2DIcon = (id: 'seekers' | 'referrals' | 'gigs' | 'market' | 'profile', active: boolean) => {
+          const primary = blackPrimary;
+          const accent = active ? blackSecondary : '#52525b';
+          const soft = active ? '#e4e4e7' : monochromeSoft;
+
+          if (id === 'seekers') {
+            return (
+              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                <circle cx="16.5" cy="8.5" r="3" fill={accent} />
+                <path d="M14.2 18.5c.3-2.5 2-4.2 4.3-4.2 1.8 0 3.2 1 3.5 3.1.1.6-.4 1.1-1 1.1h-6.8z" fill={accent} />
+                <circle cx="9.2" cy="8" r="3.4" fill={primary} />
+                <path d="M3 18.2c.2-3.1 2.7-5.1 6.2-5.1s6 2 6.2 5.1c0 .7-.5 1.3-1.2 1.3H4.2c-.7 0-1.2-.6-1.2-1.3z" fill={primary} />
+              </svg>
+            );
+          }
+
+          if (id === 'referrals') {
+            return (
+              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                <path d="M8.5 11.1L15.4 7.3M8.5 12.9l6.9 3.8" stroke={primary} strokeWidth="2.2" strokeLinecap="round" />
+                <circle cx="17.2" cy="6.2" r="3.1" fill={primary} />
+                <circle cx="17.2" cy="17.8" r="3.1" fill={primary} />
+                <circle cx="6.5" cy="12" r="3.4" fill={primary} />
+                <circle cx="6.5" cy="12" r="1.2" fill="#ffffff" />
+              </svg>
+            );
+          }
+
+          if (id === 'gigs') {
+            return (
+              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                <path d="M3.5 6.8l5.3-2.1 6.4 2.1 5.3-2.1v12.5l-5.3 2.1-6.4-2.1-5.3 2.1V6.8z" fill={soft} />
+                <path d="M8.8 4.7l6.4 2.1v12.5l-6.4-2.1V4.7z" fill={monochromeSoft} />
+                <path d="M12 4.2c-2.6 0-4.6 2-4.6 4.5 0 3.2 3.8 6.9 4.3 7.4.2.2.5.2.7 0 .5-.5 4.2-4.2 4.2-7.4 0-2.5-2-4.5-4.6-4.5z" fill={primary} />
+                <circle cx="12" cy="8.7" r="1.7" fill="#ffffff" />
+              </svg>
+            );
+          }
+
+          if (id === 'market') {
+            return (
+              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                <rect x="4.5" y="10.2" width="15" height="9.3" rx="2" fill={soft} />
+                <rect x="9.6" y="13.8" width="4.8" height="5.7" rx="1.1" fill={primary} />
+                <path d="M3.2 8.2L5 4.5h14l1.8 3.7c.4.9-.2 2-1.2 2h-.4c-.9 0-1.6-.6-1.8-1.4-.2.8-.9 1.4-1.8 1.4s-1.6-.6-1.8-1.4c-.2.8-.9 1.4-1.8 1.4s-1.6-.6-1.8-1.4c-.2.8-.9 1.4-1.8 1.4s-1.6-.6-1.8-1.4c-.2.8-.9 1.4-1.8 1.4h-.4c-1 0-1.6-1.1-1.2-2z" fill={primary} />
+              </svg>
+            );
+          }
+
+          return (
+            <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+              <circle cx="12" cy="12" r="9.5" fill={soft} />
+              <circle cx="12" cy="9.2" r="3.2" fill={primary} />
+              <path d="M6.4 18.2c.9-2.5 3.1-3.9 5.6-3.9s4.7 1.4 5.6 3.9c-1.5 1.4-3.5 2.3-5.6 2.3s-4.1-.9-5.6-2.3z" fill={primary} />
+            </svg>
+          );
+        };
+
         return (
-          <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, height: '56px', backgroundColor: '#ffffff', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-around', zIndex: 1000, boxShadow: '0 -4px 20px rgba(0,0,0,0.08)' }}>
-            {/* Seekers Tab */}
-            <button
-              type="button"
-              onClick={() => handleNavClick('seekers')}
-              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'seekers' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
-              title={isRegisteredMember ? 'Seekers' : 'Register & verify to unlock Seekers'}
-            >
-              <Users style={{ width: '18px', height: '18px', color: '#000000' }} />
-              <span style={{ fontSize: '10px', fontWeight: activeTab === 'seekers' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Seekers</span>
-            </button>
-
-            {/* Referrals Tab */}
-            <button
-              type="button"
-              onClick={() => handleNavClick('referrals')}
-              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'referrals' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
-              title={isRegisteredMember ? 'Referrals' : 'Register & verify to unlock Referrals'}
-            >
-              <Share2 style={{ width: '18px', height: '18px', color: '#000000' }} />
-              <span style={{ fontSize: '10px', fontWeight: activeTab === 'referrals' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Referrals</span>
-            </button>
-
-            {/* GiGs Tab (Map Icon - strictly in the middle) */}
-            <button
-              type="button"
-              onClick={() => handleNavClick('gigs')}
-              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'gigs' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
-              title={isRegisteredMember ? 'GiGs' : 'Register & verify to unlock GiGs'}
-            >
-              <Map style={{ width: '18px', height: '18px', color: '#000000' }} />
-              <span style={{ fontSize: '10px', fontWeight: activeTab === 'gigs' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>GiGs</span>
-            </button>
-
-            {/* Market Tab */}
-            <button
-              type="button"
-              onClick={() => handleNavClick('market')}
-              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'market' ? '#000000' : '#475569', opacity: isRegisteredMember ? 1 : 0.45, transition: 'all 0.2s', padding: '4px 2px', position: 'relative' }}
-              title={isRegisteredMember ? 'Market' : 'Register & verify to unlock Market'}
-            >
-              <Store style={{ width: '18px', height: '18px', color: '#000000' }} />
-              <span style={{ fontSize: '10px', fontWeight: activeTab === 'market' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Market</span>
-            </button>
-
-            {/* Profile Tab */}
-            <button
-              type="button"
-              onClick={() => handleNavClick('profile')}
-              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: activeTab === 'profile' ? '#000000' : '#475569', transition: 'all 0.2s', padding: '4px 2px' }}
-            >
-              <UserIcon style={{ width: '18px', height: '18px', color: '#000000' }} />
-              <span style={{ fontSize: '10px', fontWeight: activeTab === 'profile' ? 700 : 600, color: '#000000', letterSpacing: '0.01em' }}>Profile</span>
-            </button>
+          <nav
+            style={{
+              position: 'fixed',
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: '72px',
+              backgroundColor: '#ffffff',
+              borderTop: '1px solid #e5e7eb',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-around',
+              zIndex: 1000
+            }}
+          >
+            {navTabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleNavClick(tab.id)}
+                  style={{
+                    flex: 1,
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '4px',
+                    opacity: tab.locked ? 0.45 : 1,
+                    transition: 'transform 0.15s ease, opacity 0.15s ease',
+                    padding: '6px 4px',
+                    position: 'relative'
+                  }}
+                  title={tab.locked ? `Register & verify to unlock ${tab.label}` : tab.label}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '4px 14px',
+                      borderRadius: '12px',
+                      backgroundColor: isActive ? '#f1f5f9' : 'transparent',
+                      transition: 'background-color 0.15s ease'
+                    }}
+                  >
+                    {renderBolt2DIcon(tab.id, isActive)}
+                  </div>
+                  <span
+                    style={{
+                      fontFamily: "'Plus Jakarta Sans', sans-serif",
+                      fontSize: '11px',
+                      fontWeight: isActive ? 700 : 600,
+                      color: '#000000',
+                      letterSpacing: '0.01em',
+                      lineHeight: 1.15
+                    }}
+                  >
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
           </nav>
         );
       })()}
