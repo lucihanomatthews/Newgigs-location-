@@ -4985,7 +4985,7 @@ export default function App() {
   });
 
   return (
-    <div style={{ position: 'relative', width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden', fontFamily: 'sans-serif', backgroundColor: '#ffffff', color: '#000000' }}>
+    <div style={{ position: 'fixed', inset: 0, width: '100%', height: '100%', margin: 0, padding: 0, overflow: 'hidden', fontFamily: 'sans-serif', backgroundColor: '#ffffff', color: '#000000' }}>
 
       {/* FIRESTORE QUOTA EXCEEDED FALLBACK NOTICE BANNER */}
       {quotaExceededNotice && (
@@ -5420,8 +5420,10 @@ export default function App() {
       {/* MAIN CONTENT AREA */}
       <div style={{ position: 'absolute', inset: 0, bottom: '72px' }}>
         {/* GiGs Tab (Map View) */}
-        <div style={{ display: activeTab === 'gigs' ? 'block' : 'none', width: '100%', height: '100%', position: 'relative' }}>
-          <div ref={mapContainerRef} style={{ width: '100%', height: '100%', position: 'absolute', inset: 0, zIndex: 0 }} />
+        <div style={{ display: activeTab === 'gigs' ? 'block' : 'none', width: '100%', height: '100%', position: 'relative', overflow: 'hidden', isolation: 'isolate' }}>
+          <div style={{ position: 'absolute', inset: 0, zIndex: 1, isolation: 'isolate', overflow: 'hidden' }}>
+            <div ref={mapContainerRef} style={{ width: '100%', height: '100%', position: 'relative', zIndex: 1 }} />
+          </div>
 
           {/* LIVE ROAD NAVIGATION HUD (Shown when service accepts hire request) */}
           {navigationActive && activeHireRequest && (
@@ -5520,7 +5522,7 @@ export default function App() {
 
           {/* Active Searched Location Filter Banner */}
           {searchedAreaFilter && !navigationActive && !searchOpen && (
-            <div style={{ position: 'absolute', top: '18px', left: '16px', maxWidth: 'calc(100% - 140px)', zIndex: 1018, backgroundColor: 'rgba(15, 23, 42, 0.92)', backdropFilter: 'blur(10px)', color: '#ffffff', borderRadius: '9999px', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 8px 20px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.18)' }}>
+            <div style={{ position: 'absolute', top: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))', left: '16px', maxWidth: 'calc(100% - 140px)', zIndex: 1400, transform: 'translate3d(0, 0, 0)', backgroundColor: 'rgba(15, 23, 42, 0.92)', backdropFilter: 'blur(10px)', color: '#ffffff', borderRadius: '9999px', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 8px 20px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.18)' }}>
               <MapPin style={{ width: '14px', height: '14px', color: '#38bdf8', flexShrink: 0 }} />
               <span style={{ fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '160px' }}>
                 {searchedAreaFilter.shortName} ({searchedAreaServices.length} svc • {searchedAreaMarketItems.length} items)
@@ -5556,7 +5558,7 @@ export default function App() {
 
           {/* Collapsible Search Bar Popup with Suggestions (all map icons hidden while searching) */}
           {searchOpen && (
-            <div style={{ position: 'absolute', top: '18px', left: '16px', right: '16px', zIndex: 1025, maxWidth: '520px', margin: '0 auto' }}>
+            <div style={{ position: 'absolute', top: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))', left: '16px', right: '16px', zIndex: 1500, transform: 'translate3d(0, 0, 0)', maxWidth: '520px', margin: '0 auto' }}>
               <form onSubmit={handleSearchSubmit} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 10px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
                 <input
                   type="text"
@@ -5663,7 +5665,7 @@ export default function App() {
 
           {/* Top-Right Corner: Search Icon next to Dancing Notification Bell (hidden while searching) */}
           {!searchOpen && (
-            <div style={{ position: 'absolute', top: '18px', right: '16px', zIndex: 1035, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ position: 'absolute', top: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))', right: '16px', zIndex: 1500, transform: 'translate3d(0, 0, 0)', WebkitTransform: 'translate3d(0, 0, 0)', display: 'flex', alignItems: 'center', gap: '10px', pointerEvents: 'auto' }}>
               {/* Search Toggle Bubble next to Bell */}
               <button
                 type="button"
@@ -5671,7 +5673,7 @@ export default function App() {
                   playClickSound();
                   setSearchOpen(true);
                 }}
-                style={{ width: '44px', height: '44px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.95)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+                style={{ width: '44px', height: '44px', borderRadius: '50%', backgroundColor: 'rgba(255, 255, 255, 0.96)', color: '#000000', border: '1px solid rgba(0, 0, 0, 0.15)', boxShadow: '0 6px 20px rgba(0, 0, 0, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
                 title="Search Location"
                 aria-label="Search Location"
               >
@@ -5691,7 +5693,7 @@ export default function App() {
                   width: '44px',
                   height: '44px',
                   borderRadius: '50%',
-                  backgroundColor: isBellGlowing ? '#fef3c7' : notificationsModalOpen ? '#000000' : 'rgba(255, 255, 255, 0.95)',
+                  backgroundColor: isBellGlowing ? '#fef3c7' : notificationsModalOpen ? '#000000' : 'rgba(255, 255, 255, 0.96)',
                   color: isBellGlowing ? '#b45309' : notificationsModalOpen ? '#ffffff' : '#000000',
                   border: isBellGlowing ? '2px solid #f59e0b' : '1px solid rgba(0, 0, 0, 0.15)',
                   boxShadow: isBellGlowing ? undefined : '0 6px 20px rgba(0, 0, 0, 0.2)',
@@ -5743,7 +5745,7 @@ export default function App() {
 
           {/* Bottom-Right Map Controls positioned safely above bottom menu bar (hidden while searching) */}
           {!searchOpen && (
-            <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1000, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1400, transform: 'translate3d(0, 0, 0)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {/* Satellite View Toggle Bubble */}
               <button
                 type="button"
@@ -5815,10 +5817,11 @@ export default function App() {
               }}
               style={{
                 position: 'absolute',
-                top: '18px',
+                top: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))',
                 left: '16px',
                 maxWidth: 'calc(100% - 140px)',
-                zIndex: 1020,
+                zIndex: 1400,
+                transform: 'translate3d(0, 0, 0)',
                 backgroundColor: '#059669',
                 color: '#ffffff',
                 border: '2px solid #ffffff',
