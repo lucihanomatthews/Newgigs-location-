@@ -86,6 +86,8 @@ interface ServiceItem {
   description?: string;
   location: string;
   contact: string;
+  budget?: string;
+  scheduledPublishAt?: string;
   lat: number;
   lng: number;
   isOnline?: boolean;
@@ -1246,7 +1248,7 @@ export default function App() {
   const hasReverseGeocodedGpsRef = useRef(false);
   const activeCurrency = getCurrencyForCountryCode(userCountryCode, detectedCountryName);
 
-  const applyDetectedCountry = async (countryCodeRaw: string, countryNameRaw?: string) => {
+  const applyDetectedCountry = async (countryCodeRaw: string, countryNameRaw?: string, isManualSelection = false) => {
     const codeUpper = (countryCodeRaw || '').trim().toUpperCase();
     if (!codeUpper) return;
     const mapped = getCurrencyForCountryCode(codeUpper, countryNameRaw);
@@ -1733,6 +1735,8 @@ export default function App() {
   const [nearbyGigsDrawerOpen, setNearbyGigsDrawerOpen] = useState(false);
   const [nearbyGigsSearchQuery, setNearbyGigsSearchQuery] = useState('');
   const [isAutoDetectingGigLoc, setIsAutoDetectingGigLoc] = useState(false);
+  const [gigBudget, setGigBudget] = useState('');
+  const [gigScheduledPublishAt, setGigScheduledPublishAt] = useState('');
 
   // Success Congratulatory Pop-up State
   const [successModalOpen, setSuccessModalOpen] = useState(false);
@@ -3966,6 +3970,8 @@ export default function App() {
     setServiceDescription('');
     setLocationInput(userProfile.location || '');
     setContactInfo(userProfile.contact || '');
+    setGigBudget('');
+    setGigScheduledPublishAt('');
     setLocationSuggestions([]);
     setCreateModalOpen(true);
   };
@@ -3977,6 +3983,8 @@ export default function App() {
     setServiceDescription(service.description || '');
     setLocationInput(service.location || '');
     setContactInfo(service.contact || '');
+    setGigBudget(service.budget || '');
+    setGigScheduledPublishAt(service.scheduledPublishAt || '');
     setLocationSuggestions([]);
     setCreateModalOpen(true);
   };
@@ -4166,6 +4174,8 @@ export default function App() {
           description: serviceDescription.trim(),
           location: locationInput.trim(),
           contact: contactInfo.trim(),
+          budget: gigBudget.trim() || undefined,
+          scheduledPublishAt: gigScheduledPublishAt || undefined,
           lat,
           lng
         });
@@ -4177,15 +4187,18 @@ export default function App() {
         return;
       }
     } else {
+      const isScheduledFuture = gigScheduledPublishAt && new Date(gigScheduledPublishAt).getTime() > Date.now();
       const newService = {
         trade,
         name: providerName.trim(),
         description: serviceDescription.trim(),
         location: locationInput.trim(),
         contact: contactInfo.trim(),
+        budget: gigBudget.trim() || undefined,
+        scheduledPublishAt: gigScheduledPublishAt || undefined,
         lat,
         lng,
-        isOnline: true,
+        isOnline: !isScheduledFuture,
         manuallyOffline: false,
         rating: '5.0',
         ratingCount: 0,
@@ -4196,7 +4209,11 @@ export default function App() {
         createdAt: new Date().toISOString()
       };
       await addDoc(collection(db, 'services'), newService);
-      setSuccessMessage('Your GiG post has been created and is now pinned to the map at your chosen location for all users to see!');
+      if (isScheduledFuture) {
+        setSuccessMessage(`Your GiG post has been scheduled to automatically go live on the map at ${new Date(gigScheduledPublishAt).toLocaleString()}!`);
+      } else {
+        setSuccessMessage('Your GiG post has been created and is now pinned to the map at your chosen location for all users to see!');
+      }
 
       // Switch to GiGs map tab and smoothly fly to the newly created gig's coordinates
       setActiveTab('gigs');
@@ -4330,6 +4347,11 @@ export default function App() {
   };
 
   const handleHireService = async (service: ServiceItem) => {
+    const activeUserId = currentUid || auth.currentUser?.uid;
+    if (service.userId && service.userId === activeUserId) {
+      alert('You cannot hire your own GiG post.');
+      return;
+    }
     if (service.isOnline === false) {
       alert('This service is currently offline and unavailable for hire.');
       return;
@@ -6152,8 +6174,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Top-Right Corner: Search Icon next to Dancing Notification Bell (hidden while searching) */}
-          {!searchOpen && (
+          {/* Top-Right Corner: Search Icon next to Dancing Notification Bell (hidden while searching or when nearby gigs screen is open) */}
+          {!searchOpen && !nearbyGigsDrawerOpen && (
             <div style={{ position: 'absolute', top: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))', right: '16px', zIndex: 1500, transform: 'translate3d(0, 0, 0)', WebkitTransform: 'translate3d(0, 0, 0)', display: 'flex', alignItems: 'center', gap: '10px', pointerEvents: 'auto' }}>
               {/* Search Toggle Bubble next to Bell */}
               <button
@@ -6289,7 +6311,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Bottom-Left Floating "Create GiG" Button in GiGs Map Feature */}
+          {/* Bottom-Left Floating "Create GiG" Button in GiGs Map Feature (Smaller, Icon Only) */}
           {!navigationActive && !searchOpen && (
             <div style={{ position: 'absolute', bottom: '86px', left: '18px', zIndex: 1400, transform: 'translate3d(0, 0, 0)' }}>
               <button
@@ -6299,29 +6321,23 @@ export default function App() {
                   handleCreateService();
                 }}
                 style={{
-                  height: '46px',
-                  borderRadius: '9999px',
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '50%',
                   backgroundColor: '#000000',
                   color: '#ffffff',
                   border: '2px solid rgba(255, 255, 255, 0.95)',
-                  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+                  boxShadow: '0 6px 20px rgba(0, 0, 0, 0.35)',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '8px',
-                  padding: '0 16px',
-                  fontSize: '13px',
-                  fontWeight: 800,
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  justifyContent: 'center',
                   cursor: 'pointer',
                   transition: 'transform 0.15s ease, box-shadow 0.15s ease'
                 }}
                 title="Create a GiG Post on Map"
                 aria-label="Create a GiG Post on Map"
               >
-                <div style={{ width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#ffffff', color: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Plus style={{ width: '15px', height: '15px', strokeWidth: 3 }} />
-                </div>
-                <span>Create GiG</span>
+                <Plus style={{ width: '20px', height: '20px', strokeWidth: 3 }} />
               </button>
             </div>
           )}
@@ -6599,97 +6615,181 @@ export default function App() {
                 }}
               />
 
-              {/* Slide-Up Bottom Sheet */}
+              {/* Full-Screen Smooth Slide-In Board (Seekers Feature Style) */}
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
                   position: 'absolute',
-                  bottom: '80px',
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  width: 'calc(100% - 24px)',
-                  maxWidth: '520px',
-                  maxHeight: '68vh',
-                  backgroundColor: '#ffffff',
-                  borderRadius: '24px',
-                  boxShadow: '0 24px 50px rgba(0, 0, 0, 0.35)',
-                  border: '1px solid #e2e8f0',
+                  inset: 0,
+                  backgroundColor: '#f1f5f9',
                   zIndex: 1450,
                   display: 'flex',
                   flexDirection: 'column',
                   overflow: 'hidden',
                   boxSizing: 'border-box',
-                  animation: 'bounceIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)'
+                  animation: 'gigsBoardSmoothIn 0.28s cubic-bezier(0.16, 1, 0.3, 1)'
                 }}
               >
-                {/* Sheet Header */}
-                <div style={{ padding: '14px 18px 12px 18px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#ffffff', flexShrink: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{ width: '32px', height: '32px', borderRadius: '10px', backgroundColor: '#000000', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Briefcase style={{ width: '16px', height: '16px' }} />
-                    </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '15px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                          Available Nearby GiGs
-                        </h3>
-                        <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '9999px', backgroundColor: '#d1fae5', color: '#047857' }}>
-                          {availableNearbyGigs.length} Online
-                        </span>
-                      </div>
-                      <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
-                        {userLatLng ? `Within ${nearbyMilesRadius} miles of your location` : `All available online gigs`}
-                      </p>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        handleCreateService();
-                      }}
-                      style={{ padding: '6px 11px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                      title="Create GiG Post"
-                    >
-                      <Plus style={{ width: '13px', height: '13px' }} />
-                      <span>Post GiG</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        setNearbyGigsDrawerOpen(false);
-                      }}
-                      style={{ width: '30px', height: '30px', borderRadius: '8px', backgroundColor: '#f1f5f9', color: '#475569', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                      title="Close"
-                      aria-label="Close Nearby GiGs"
-                    >
-                      <X style={{ width: '16px', height: '16px' }} />
-                    </button>
-                  </div>
+                {/* Background Wallpaper & Blurred Tools */}
+                <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)', zIndex: 0, pointerEvents: 'none' }} />
+                <div style={{ position: 'absolute', top: '10%', left: '15%', filter: 'blur(8px)', opacity: 0.25, transform: 'rotate(-15deg)', zIndex: 1, pointerEvents: 'none' }}>
+                  <Wrench style={{ width: '96px', height: '96px', color: '#0f172a' }} />
+                </div>
+                <div style={{ position: 'absolute', top: '50%', left: '75%', filter: 'blur(10px)', opacity: 0.25, transform: 'rotate(25deg)', zIndex: 1, pointerEvents: 'none' }}>
+                  <Hammer style={{ width: '110px', height: '110px', color: '#0f172a' }} />
+                </div>
+                <div style={{ position: 'absolute', bottom: '10%', left: '20%', filter: 'blur(9px)', opacity: 0.25, transform: 'rotate(-30deg)', zIndex: 1, pointerEvents: 'none' }}>
+                  <Compass style={{ width: '100px', height: '100px', color: '#0f172a' }} />
                 </div>
 
-                {/* Filter Search Input */}
-                <div style={{ padding: '8px 18px', backgroundColor: '#f8fafc', borderBottom: '1px solid #f1f5f9', flexShrink: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', backgroundColor: '#ffffff', borderRadius: '10px', padding: '6px 12px', border: '1px solid #e2e8f0', gap: '8px' }}>
-                    <Search style={{ width: '14px', height: '14px', color: '#64748b', flexShrink: 0 }} />
-                    <input
-                      type="text"
-                      value={nearbyGigsSearchQuery}
-                      onChange={(e) => setNearbyGigsSearchQuery(e.target.value)}
-                      placeholder="Filter nearby gigs by trade, name, or area..."
-                      style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '12px', color: '#0f172a' }}
-                    />
-                    {nearbyGigsSearchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setNearbyGigsSearchQuery('')}
-                        style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}
-                      >
-                        <X style={{ width: '13px', height: '13px' }} />
-                      </button>
+                {/* FIXED TOP HEADER (Seekers Header Style) */}
+                <div style={{ position: 'relative', zIndex: 10, width: '100%', padding: '16px 16px 12px 16px', backgroundColor: 'rgba(241, 245, 249, 0.85)', backdropFilter: 'blur(12px)', borderBottom: '1px solid rgba(226, 232, 240, 0.8)', boxSizing: 'border-box', flexShrink: 0 }}>
+                  <div style={{ maxWidth: '600px', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
+                    
+                    {/* Search Bar */}
+                    <div style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 4px 15px rgba(0, 0, 0, 0.08)', border: '1px solid #cbd5e1', boxSizing: 'border-box', width: '100%', gap: '8px' }}>
+                      <Search style={{ width: '16px', height: '16px', color: '#64748b', flexShrink: 0 }} />
+                      <input
+                        type="text"
+                        value={nearbyGigsSearchQuery}
+                        onChange={(e) => setNearbyGigsSearchQuery(e.target.value)}
+                        placeholder="Search gig trade, name, or location..."
+                        style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '14px', color: '#000000', minWidth: 0 }}
+                      />
+                      {nearbyGigsSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setNearbyGigsSearchQuery('')}
+                          style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '4px' }}
+                        >
+                          <X style={{ width: '15px', height: '15px' }} />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Section Header + Miles Bubble & Add Gig Bubble */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <h3 style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                            Available Nearby GiGs ({availableNearbyGigs.length})
+                          </h3>
+                        </div>
+                        <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
+                          {userLatLng
+                            ? `Within ${nearbyMilesRadius} miles of your location`
+                            : `All available online gigs`}
+                        </p>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setGigsMilesOpen(prev => !prev);
+                          }}
+                          style={{
+                            backgroundColor: gigsMilesOpen ? '#0f172a' : '#ffffff',
+                            color: gigsMilesOpen ? '#ffffff' : '#1d4ed8',
+                            border: gigsMilesOpen ? '1px solid #0f172a' : '1px solid #bfdbfe',
+                            borderRadius: '9999px',
+                            padding: '6px 12px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            boxShadow: '0 3px 10px rgba(15, 23, 42, 0.08)'
+                          }}
+                        >
+                          <Compass style={{ width: '14px', height: '14px' }} />
+                          {nearbyMilesRadius} mi
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleCreateService();
+                          }}
+                          style={{
+                            backgroundColor: '#2563eb',
+                            color: '#ffffff',
+                            border: 'none',
+                            borderRadius: '9999px',
+                            padding: '6px 13px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)'
+                          }}
+                        >
+                          <PlusCircle style={{ width: '14px', height: '14px' }} /> Post GiG
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setNearbyGigsDrawerOpen(false);
+                          }}
+                          style={{
+                            width: '32px',
+                            height: '32px',
+                            borderRadius: '50%',
+                            backgroundColor: '#f1f5f9',
+                            color: '#475569',
+                            border: '1px solid #cbd5e1',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            marginLeft: '4px'
+                          }}
+                          title="Close GiGs Board"
+                        >
+                          <X style={{ width: '16px', height: '16px' }} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expandable Miles Radius Picker Panel */}
+                    {gigsMilesOpen && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '14px', padding: '7px 10px', boxShadow: '0 6px 16px rgba(15, 23, 42, 0.08)' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', marginRight: '2px' }}>
+                          <Compass style={{ width: '13px', height: '13px', color: '#2563eb' }} />
+                          Miles:
+                        </span>
+                        {[2, 5, 10, 25, 50].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              handleChangeNearbyMiles(m);
+                            }}
+                            style={{
+                              border: nearbyMilesRadius === m ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                              backgroundColor: nearbyMilesRadius === m ? '#2563eb' : '#f8fafc',
+                              color: nearbyMilesRadius === m ? '#ffffff' : '#334155',
+                              borderRadius: '9999px',
+                              padding: '3px 8px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {m} mi
+                          </button>
+                        ))}
+                      </div>
                     )}
+
                   </div>
                 </div>
 
@@ -10111,6 +10211,30 @@ export default function App() {
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* Budget */}
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Budget / Reward ({activeCurrency.code})</label>
+                <input
+                  type="text"
+                  value={gigBudget}
+                  onChange={(e) => setGigBudget(e.target.value)}
+                  placeholder="e.g. 250 or 500.00"
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              {/* Scheduled Date & Time */}
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Schedule Publish Date &amp; Time (Optional)</label>
+                <input
+                  type="datetime-local"
+                  value={gigScheduledPublishAt}
+                  onChange={(e) => setGigScheduledPublishAt(e.target.value)}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                />
+                <p style={{ fontSize: '10.5px', color: '#64748b', margin: '4px 0 0 0' }}>If set to a future date &amp; time, the gig will automatically post itself on the map at that exact time.</p>
               </div>
 
               {/* Contact Information */}
