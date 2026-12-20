@@ -3959,19 +3959,25 @@ export default function App() {
           : `<div style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #1e40af); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: ${fontPx}px; font-weight: 800;">${serviceInitials}</div>`;
 
         const isGigPin = isGigPostItem(service);
-        const pinAccent = isGigPin ? '#0284c7' : '#2563eb';
+        const pinAccent = isGigPin ? '#16a34a' : '#2563eb';
         const gigBadgeHtml = isGigPin && scale >= 0.55
-          ? `<div style="position: absolute; top: -6px; left: 50%; transform: translateX(-50%); background: #0f172a; color: #ffffff; font-size: ${Math.max(8, Math.round(9 * scale))}px; font-weight: 800; padding: 1px 5px; border-radius: 9999px; border: 1.5px solid #ffffff; box-shadow: 0 2px 5px rgba(0,0,0,0.28); line-height: 1.2; white-space: nowrap;">GiG</div>`
+          ? `<div style="position: absolute; top: -7px; left: 50%; transform: translateX(-50%); background: #15803d; color: #ffffff; font-size: ${Math.max(8, Math.round(9 * scale))}px; font-weight: 800; padding: 1px 6px; border-radius: 9999px; border: 1.5px solid #ffffff; box-shadow: 0 2px 6px rgba(22,163,74,0.45); line-height: 1.2; white-space: nowrap; z-index: 3;">GiG</div>`
+          : '';
+        const seekerGadgetHtml = !isGigPin && scale >= 0.5
+          ? `<div style="position: absolute; bottom: -2px; right: -2px; width: ${Math.max(14, Math.round(18 * scale))}px; height: ${Math.max(14, Math.round(18 * scale))}px; border-radius: 50%; background: #0f172a; color: #38bdf8; border: 1.5px solid #ffffff; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 5px rgba(0,0,0,0.35); z-index: 3;" title="Supporting Service Gadget">
+               <svg viewBox="0 0 24 24" width="${Math.max(8, Math.round(10 * scale))}" height="${Math.max(8, Math.round(10 * scale))}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+             </div>`
           : '';
         const serviceIcon = L.divIcon({
           className: 'custom-service-logo-marker',
           html: `
             <div style="position: relative; width: ${svcWidth}px; height: ${svcHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
               ${gigBadgeHtml}
-              <div style="width: ${svcWidth}px; height: ${svcWidth}px; border-radius: 50%; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid ${pinAccent}; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
+              <div class="${isGigPin ? 'gig-green-glow' : ''}" style="position: relative; width: ${svcWidth}px; height: ${svcWidth}px; border-radius: 50%; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid ${pinAccent}; box-shadow: ${isGigPin ? '0 0 16px rgba(22, 163, 74, 0.75)' : '0 4px 12px rgba(15, 23, 42, 0.42)'}; display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
                 ${avatarHtml}
+                ${seekerGadgetHtml}
               </div>
-              <div style="position: absolute; top: 0px; right: 0px; width: ${dotSize}px; height: ${dotSize}px; border-radius: 50%; background-color: #16a34a; border: ${Math.max(1, Math.round(2 * scale))}px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.3);"></div>
+              <div style="position: absolute; top: ${isGigPin ? 2 : 0}px; right: 0px; width: ${dotSize}px; height: ${dotSize}px; border-radius: 50%; background-color: #16a34a; border: ${Math.max(1, Math.round(2 * scale))}px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.3); z-index: 2;"></div>
               <div style="width: 0; height: 0; border-left: ${arrowSide}px solid transparent; border-right: ${arrowSide}px solid transparent; border-top: ${arrowTop}px solid ${pinAccent}; margin-top: -1px;"></div>
             </div>
           `,
