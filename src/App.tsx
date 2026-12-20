@@ -2024,18 +2024,45 @@ export default function App() {
     destMarker.bindPopup(`<b>Destination</b><br/>${request.destination}<br/>Client: ${request.clientName}`);
     destMarkerRef.current = destMarker;
 
-    // Moving Service Marker with service face selfie or logo
-    const serviceAvatar = request.serviceProviderLogo
-      ? `<img src="${request.serviceProviderLogo}" style="width: 100%; height: 100%; object-fit: cover;" />`
-      : `<span style="font-size: 18px;">🚗</span>`;
+    // Animated small top-down car marker (rotates smoothly to follow road direction)
+    const calcHeadingDeg = (a: [number, number], b: [number, number]) => {
+      const dx = b[1] - a[1];
+      const dy = -(b[0] - a[0]);
+      if (Math.abs(dx) < 1e-7 && Math.abs(dy) < 1e-7) return 0;
+      return (Math.atan2(dy, dx) * 180) / Math.PI;
+    };
+    const initialHeading = coords.length > 1 ? calcHeadingDeg(coords[0], coords[1]) : 0;
 
     const serviceIcon = L.divIcon({
       className: 'service-nav-pin',
       html: `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; transform: translate(-50%, -50%);">
-          <div style="position: absolute; width: 50px; height: 50px; background-color: #2563eb; border-radius: 50%; opacity: 0.35; animation: ping 1.5s infinite;"></div>
-          <div style="width: 40px; height: 40px; border-radius: 50%; border: 3px solid #2563eb; background-color: #ffffff; overflow: hidden; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0,0,0,0.3); font-weight: bold; font-size: 13px;">
-            ${serviceAvatar}
+        <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 54px; height: 54px; transform: translate(-50%, -50%); pointer-events: auto;">
+          <div style="position: absolute; width: 42px; height: 42px; background-color: rgba(37, 99, 235, 0.3); border-radius: 50%; animation: ping 1.4s infinite;"></div>
+          <div class="nav-car-rotator" style="transform: rotate(${initialHeading.toFixed(1)}deg); display: flex; align-items: center; justify-content: center; width: 46px; height: 30px; position: relative;">
+            <div class="nav-car-beams" style="position: absolute; right: -10px; top: 50%; width: 16px; height: 18px; margin-top: -9px; background: linear-gradient(90deg, rgba(254, 240, 138, 0.85), rgba(254, 240, 138, 0)); clip-path: polygon(0% 28%, 100% 0%, 100% 100%, 0% 72%); pointer-events: none;"></div>
+            <svg class="nav-car-body-driving" width="34" height="19" viewBox="0 0 38 22" style="filter: drop-shadow(0 3px 5px rgba(15, 23, 42, 0.45)); display: block;" aria-hidden="true">
+              <!-- Tires -->
+              <rect x="6" y="1" width="7" height="3" rx="1.2" fill="#0f172a" />
+              <rect x="24" y="1" width="7" height="3" rx="1.2" fill="#0f172a" />
+              <rect x="6" y="18" width="7" height="3" rx="1.2" fill="#0f172a" />
+              <rect x="24" y="18" width="7" height="3" rx="1.2" fill="#0f172a" />
+              <!-- Side mirrors -->
+              <ellipse cx="23.5" cy="2.2" rx="1.2" ry="1.8" fill="#1d4ed8" />
+              <ellipse cx="23.5" cy="19.8" rx="1.2" ry="1.8" fill="#1d4ed8" />
+              <!-- Car body -->
+              <rect x="2" y="3" width="34" height="16" rx="6" fill="#2563eb" stroke="#ffffff" stroke-width="1.4" />
+              <!-- Roof / Cabin -->
+              <rect x="9" y="5.5" width="17" height="11" rx="3.8" fill="#60a5fa" />
+              <!-- Windshield & rear glass -->
+              <path d="M22.5 6.2c2.2.8 3.2 2.4 3.2 4.8s-1 4-3.2 4.8l-1.5-1.1c1-.6 1.5-1.9 1.5-3.7s-.5-3.1-1.5-3.7l1.5-1.1z" fill="#0f172a" />
+              <path d="M11.2 6.8l-1.6 1c-.6.9-.8 2-.8 3.2s.2 2.3.8 3.2l1.6 1c-.4-.9-.6-2.4-.6-4.2s.2-3.3.6-4.2z" fill="#1e293b" />
+              <!-- Headlights (front = right) -->
+              <rect x="34.2" y="5.5" width="2" height="3.2" rx="0.8" fill="#fef08a" />
+              <rect x="34.2" y="13.3" width="2" height="3.2" rx="0.8" fill="#fef08a" />
+              <!-- Taillights (back = left) -->
+              <rect x="1.8" y="5.8" width="1.8" height="3" rx="0.7" fill="#ef4444" />
+              <rect x="1.8" y="13.2" width="1.8" height="3" rx="0.7" fill="#ef4444" />
+            </svg>
           </div>
         </div>
       `,
@@ -2061,10 +2088,17 @@ export default function App() {
       routeIndexRef.current += 1;
       const curIdx = routeIndexRef.current;
       if (curIdx < coords.length) {
+        const prevPt = coords[Math.max(0, curIdx - 1)];
         const pt = coords[curIdx];
+        const headingDeg = calcHeadingDeg(prevPt, pt);
         setServiceCurrentLoc(pt);
         if (serviceMovingMarkerRef.current) {
           serviceMovingMarkerRef.current.setLatLng(pt);
+          const el = serviceMovingMarkerRef.current.getElement();
+          const rotator = el ? el.querySelector('.nav-car-rotator') as HTMLElement | null : null;
+          if (rotator) {
+            rotator.style.transform = `rotate(${headingDeg.toFixed(1)}deg)`;
+          }
         }
         const remainingRatio = Math.max(0, 1 - (curIdx / coords.length));
         const remD = (totalDistNum * remainingRatio).toFixed(1);
@@ -2072,8 +2106,16 @@ export default function App() {
         setRemainingEta(`${Math.max(1, Math.round(totalMinsNum * remainingRatio))} mins`);
       } else {
         setHasArrived(true);
+        setCancelModalOpen(false);
         setRemainingDistance('0 m (Arrived)');
         setRemainingEta('Arrived!');
+        const el = serviceMovingMarkerRef.current?.getElement();
+        if (el) {
+          const carBody = el.querySelector('.nav-car-body-driving') as HTMLElement | null;
+          if (carBody) carBody.style.animation = 'none';
+          const beams = el.querySelector('.nav-car-beams') as HTMLElement | null;
+          if (beams) beams.style.display = 'none';
+        }
         speakLadyVoice('Arrived at destination');
         if (movementTimerRef.current) {
           clearInterval(movementTimerRef.current);
@@ -5039,6 +5081,10 @@ export default function App() {
   };
 
   const handleOpenCancelModal = () => {
+    if (hasArrived) {
+      alert('You cannot cancel this GiG after arriving at the location.');
+      return;
+    }
     const isClient = activeHireRequest?.clientId === auth.currentUser?.uid;
     setSelectedCancelReason(isClient ? CLIENT_CANCEL_SUGGESTIONS[0] : SERVICE_CANCEL_SUGGESTIONS[0]);
     setCustomCancelReason('');
@@ -5048,6 +5094,11 @@ export default function App() {
   const handleConfirmCancelNavigation = async () => {
     if (!activeHireRequest) {
       setCancelModalOpen(false);
+      return;
+    }
+    if (hasArrived) {
+      setCancelModalOpen(false);
+      alert('You cannot cancel this GiG after arriving at the location.');
       return;
     }
 
@@ -6570,18 +6621,20 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Navigation Actions: Cancel (Both) + GiG Completed (User Only) */}
+              {/* Navigation Actions: Cancel (Hidden once arrived at location) + GiG Completed (User Only) */}
               <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    handleOpenCancelModal();
-                  }}
-                  style={{ flex: 1, padding: '9px 10px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
-                >
-                  <X style={{ width: '14px', height: '14px' }} /> Cancel Navigation
-                </button>
+                {!hasArrived && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      handleOpenCancelModal();
+                    }}
+                    style={{ flex: 1, padding: '9px 10px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                  >
+                    <X style={{ width: '14px', height: '14px' }} /> Cancel Navigation
+                  </button>
+                )}
 
                 {activeHireRequest.clientId === (currentUid || auth.currentUser?.uid) ? (
                   <button
@@ -15490,7 +15543,7 @@ export default function App() {
 
           if (id === 'gigs') {
             return (
-              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+              <svg viewBox="0 0 24 24" style={{ width: '36px', height: '36px', display: 'block' }} aria-hidden="true">
                 <path d="M3.5 6.8l5.3-2.1 6.4 2.1 5.3-2.1v12.5l-5.3 2.1-6.4-2.1-5.3 2.1V6.8z" fill={soft} />
                 <path d="M8.8 4.7l6.4 2.1v12.5l-6.4-2.1V4.7z" fill={monochromeSoft} />
                 <path d="M12 4.2c-2.6 0-4.6 2-4.6 4.5 0 3.2 3.8 6.9 4.3 7.4.2.2.5.2.7 0 .5-.5 4.2-4.2 4.2-7.4 0-2.5-2-4.5-4.6-4.5z" fill={primary} />
@@ -15563,9 +15616,12 @@ export default function App() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      padding: '4px 14px',
-                      borderRadius: '12px',
-                      backgroundColor: isActive ? '#f1f5f9' : 'transparent',
+                      padding: tab.id === 'gigs' ? '4px 12px' : '4px 14px',
+                      borderRadius: tab.id === 'gigs' ? '16px' : '12px',
+                      backgroundColor: tab.id === 'gigs' ? (isActive ? '#e2e8f0' : '#ffffff') : (isActive ? '#f1f5f9' : 'transparent'),
+                      boxShadow: tab.id === 'gigs' ? '0 -2px 10px rgba(0, 0, 0, 0.08)' : 'none',
+                      marginTop: tab.id === 'gigs' ? '-12px' : '0',
+                      border: tab.id === 'gigs' ? '1px solid #e5e7eb' : 'none',
                       transition: 'background-color 0.15s ease'
                     }}
                   >
@@ -15574,8 +15630,8 @@ export default function App() {
                   <span
                     style={{
                       fontFamily: "'Plus Jakarta Sans', sans-serif",
-                      fontSize: '11px',
-                      fontWeight: isActive ? 700 : 600,
+                      fontSize: tab.id === 'gigs' ? '11.5px' : '11px',
+                      fontWeight: (isActive || tab.id === 'gigs') ? 700 : 600,
                       color: '#000000',
                       letterSpacing: '0.01em',
                       lineHeight: 1.15
