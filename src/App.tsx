@@ -868,6 +868,7 @@ interface UserProfile {
   notifyServicesEnabled?: boolean;
   notifyItemsEnabled?: boolean;
   notificationSoundEnabled?: boolean;
+  gigBellSoundEnabled?: boolean;
   nearbyMilesRadius?: number;
   accountDisabled?: boolean;
   accountDisabledAt?: string;
@@ -1354,6 +1355,10 @@ export default function App() {
     const saved = localStorage.getItem('osm_notification_sound_enabled');
     return saved !== null ? saved === 'true' : true;
   });
+  const [gigBellSoundEnabled, setGigBellSoundEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('osm_gig_bell_sound_enabled');
+    return saved !== null ? saved === 'true' : true;
+  });
   const [nearbyMilesRadius, setNearbyMilesRadius] = useState<number>(() => {
     const saved = parseFloat(localStorage.getItem('osm_nearby_miles') || '');
     return isFinite(saved) && saved > 0 ? saved : 10;
@@ -1439,6 +1444,7 @@ export default function App() {
   const notifyServicesEnabledRef = useRef<boolean>(notifyServicesEnabled);
   const notifyItemsEnabledRef = useRef<boolean>(notifyItemsEnabled);
   const notificationSoundEnabledRef = useRef<boolean>(notificationSoundEnabled);
+  const gigBellSoundEnabledRef = useRef<boolean>(gigBellSoundEnabled);
   const servicesSnapInitRef = useRef<boolean>(false);
   const knownServiceIdsRef = useRef<Set<string>>(new Set());
   const marketSnapInitRef = useRef<boolean>(false);
@@ -1449,7 +1455,8 @@ export default function App() {
     notifyServicesEnabledRef.current = notifyServicesEnabled;
     notifyItemsEnabledRef.current = notifyItemsEnabled;
     notificationSoundEnabledRef.current = notificationSoundEnabled;
-  }, [notificationsEnabled, notifyServicesEnabled, notifyItemsEnabled, notificationSoundEnabled]);
+    gigBellSoundEnabledRef.current = gigBellSoundEnabled;
+  }, [notificationsEnabled, notifyServicesEnabled, notifyItemsEnabled, notificationSoundEnabled, gigBellSoundEnabled]);
 
   const hireBellAudioCtxRef = useRef<AudioContext | null>(null);
 
@@ -1483,7 +1490,7 @@ export default function App() {
   }, []);
 
   const playLoudHireRequestBell = () => {
-    if (!soundEnabledRef.current) return;
+    if (!gigBellSoundEnabledRef.current || !soundEnabledRef.current) return;
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([220, 90, 220]);
@@ -1711,6 +1718,21 @@ export default function App() {
     }
   };
 
+  const handleToggleGigBellSound = () => {
+    const nextVal = !gigBellSoundEnabled;
+    setGigBellSoundEnabled(nextVal);
+    gigBellSoundEnabledRef.current = nextVal;
+    try {
+      localStorage.setItem('osm_gig_bell_sound_enabled', String(nextVal));
+    } catch {}
+    syncPrefToFirestore({ gigBellSoundEnabled: nextVal });
+    if (nextVal && soundEnabledRef.current) {
+      setTimeout(() => {
+        playLoudHireRequestBell();
+      }, 40);
+    }
+  };
+
   const handleChangeNearbyMiles = (nextMilesRaw: number) => {
     const clamped = Math.max(0.5, Math.min(500, Math.round(nextMilesRaw * 10) / 10));
     setNearbyMilesRadius(clamped);
@@ -1922,15 +1944,15 @@ export default function App() {
     updateAllMapMarkersRef.current();
   }, [navigationActive]);
 
-  // Ring loud realistic bell immediately and repeat while incoming hire request popup is visible
+  // Ring loud realistic bell immediately and repeat while incoming hire request / GiG application popup is visible
   useEffect(() => {
-    if (!incomingHireRequest?.id) return;
+    if (!incomingHireRequest?.id || !gigBellSoundEnabled || !soundEnabled) return;
     playLoudHireRequestBell();
     const repeatTimer = setInterval(() => {
       playLoudHireRequestBell();
     }, 3200);
     return () => clearInterval(repeatTimer);
-  }, [incomingHireRequest?.id]);
+  }, [incomingHireRequest?.id, gigBellSoundEnabled, soundEnabled]);
 
   // Cancellation Modal State
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -2757,6 +2779,9 @@ export default function App() {
           }
           if (typeof mergedData.notificationSoundEnabled === 'boolean') {
             setNotificationSoundEnabled(mergedData.notificationSoundEnabled);
+          }
+          if (typeof mergedData.gigBellSoundEnabled === 'boolean') {
+            setGigBellSoundEnabled(mergedData.gigBellSoundEnabled);
           }
           if (typeof mergedData.nearbyMilesRadius === 'number' && mergedData.nearbyMilesRadius > 0) {
             setNearbyMilesRadius(mergedData.nearbyMilesRadius);
@@ -12545,6 +12570,50 @@ export default function App() {
                       </strong>
                     </div>
                   </div>
+
+                  <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '12px', border: '1px solid #e2e8f0', boxShadow: '0 2px 8px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>Hire &amp; GiG Application Bell</div>
+                        <div style={{ fontSize: '10px', color: '#64748b' }}>
+                          {gigBellSoundEnabled ? '🔔 Loud realistic bell rings on new requests' : '🔕 Bell sound turned off'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleToggleGigBellSound}
+                        style={{
+                          position: 'relative',
+                          width: '46px',
+                          height: '26px',
+                          borderRadius: '9999px',
+                          backgroundColor: gigBellSoundEnabled ? '#059669' : '#cbd5e1',
+                          border: 'none',
+                          cursor: 'pointer',
+                          transition: 'background-color 0.2s',
+                          padding: 0,
+                          outline: 'none',
+                          flexShrink: 0
+                        }}
+                        title={gigBellSoundEnabled ? 'Turn hire & GiG bell off' : 'Turn hire & GiG bell on'}
+                        aria-label={gigBellSoundEnabled ? 'Turn hire and GiG bell off' : 'Turn hire and GiG bell on'}
+                      >
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '3px',
+                            left: gigBellSoundEnabled ? '23px' : '3px',
+                            width: '20px',
+                            height: '20px',
+                            borderRadius: '50%',
+                            backgroundColor: '#ffffff',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                            transition: 'left 0.2s'
+                          }}
+                        />
+                      </button>
+                    </div>
+                  </div>
                 </div>
               ) : settingsSubView === 'notifications' ? (
                 /* NOTIFICATIONS SUB-VIEW */
@@ -12686,6 +12755,48 @@ export default function App() {
                             position: 'absolute',
                             top: '3px',
                             left: notificationSoundEnabled ? '22px' : '3px',
+                            width: '18px',
+                            height: '18px',
+                            borderRadius: '50%',
+                            backgroundColor: '#ffffff',
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                            transition: 'left 0.2s'
+                          }}
+                        />
+                      </button>
+                    </div>
+
+                    <div style={{ paddingTop: '8px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0f172a' }}>Hire &amp; GiG Application Bell</div>
+                        <div style={{ fontSize: '10px', color: '#64748b' }}>
+                          {gigBellSoundEnabled ? '🔔 Loud realistic bell rings on new requests' : '🔕 Bell sound turned off'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleToggleGigBellSound}
+                        style={{
+                          position: 'relative',
+                          width: '44px',
+                          height: '24px',
+                          borderRadius: '9999px',
+                          backgroundColor: gigBellSoundEnabled ? '#059669' : '#cbd5e1',
+                          border: 'none',
+                          cursor: 'pointer',
+                          transition: 'background-color 0.2s',
+                          padding: 0,
+                          outline: 'none',
+                          flexShrink: 0
+                        }}
+                        title={gigBellSoundEnabled ? 'Turn hire & GiG bell off' : 'Turn hire & GiG bell on'}
+                        aria-label={gigBellSoundEnabled ? 'Turn hire and GiG bell off' : 'Turn hire and GiG bell on'}
+                      >
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '3px',
+                            left: gigBellSoundEnabled ? '22px' : '3px',
                             width: '18px',
                             height: '18px',
                             borderRadius: '50%',
