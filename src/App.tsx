@@ -108,6 +108,14 @@ function isGigPostItem(item: ServiceItem): boolean {
   return item.postType === 'gig' || (!item.postType && Boolean(item.budget || item.scheduledPublishAt));
 }
 
+function isGigScheduleDue(item: ServiceItem, nowMs: number): boolean {
+  const raw = item.scheduledPublishAt?.trim();
+  if (!raw) return true;
+  const scheduledMs = new Date(raw).getTime();
+  if (!isFinite(scheduledMs)) return true;
+  return scheduledMs <= nowMs;
+}
+
 interface PostNotification {
   id: string;
   kind: 'service' | 'market';
@@ -1753,6 +1761,7 @@ export default function App() {
   const [createPostType, setCreatePostType] = useState<'service' | 'gig'>('gig');
   const [nearbyGigsDrawerOpen, setNearbyGigsDrawerOpen] = useState(false);
   const [nearbyGigsSearchQuery, setNearbyGigsSearchQuery] = useState('');
+  const [gigsShowAll, setGigsShowAll] = useState(true);
   const [isAutoDetectingGigLoc, setIsAutoDetectingGigLoc] = useState(false);
   const [gigBudget, setGigBudget] = useState('');
   const [gigScheduledPublishAt, setGigScheduledPublishAt] = useState('');
@@ -2184,6 +2193,25 @@ export default function App() {
     });
     return () => unsub();
   }, []);
+
+  // Automatically publish the current user's scheduled GiG posts once their publish time arrives
+  useEffect(() => {
+    const activeUid = currentUid || auth.currentUser?.uid;
+    if (!activeUid) return;
+    const dueGigs = services.filter(
+      s =>
+        s.userId === activeUid &&
+        isGigPostItem(s) &&
+        s.isOnline === false &&
+        s.manuallyOffline !== true &&
+        Boolean(s.scheduledPublishAt) &&
+        isGigScheduleDue(s, nowTickMs)
+    );
+    if (dueGigs.length === 0) return;
+    dueGigs.forEach((gig) => {
+      updateDoc(doc(db, 'services', gig.id), { isOnline: true }).catch(() => {});
+    });
+  }, [services, currentUid, nowTickMs]);
 
   // Sync market listings from Firestore real-time collection + post notifications
   useEffect(() => {
@@ -3395,7 +3423,7 @@ export default function App() {
       updateAllMapMarkersRef.current();
     }, 90);
     return () => clearTimeout(timer);
-  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode]);
+  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode, gigsShowAll, nowTickMs]);
 
   // Auto-advance slideshow for Market item pins on the map AND the focused map slideshow preview card
   useEffect(() => {
@@ -3477,7 +3505,11 @@ export default function App() {
       : userLatLng;
 
     const visibleServices = services.filter(service => {
-      if (service.isOnline === false) return false;
+      const isGig = isGigPostItem(service);
+      const isLive = isGig
+        ? (service.manuallyOffline !== true && isGigScheduleDue(service, Math.max(nowTickMs, Date.now())))
+        : service.isOnline !== false;
+      if (!isLive) return false;
       const sLat = Number(service.lat);
       const sLng = Number(service.lng);
       if (!isFinite(sLat) || !isFinite(sLng)) return false;
@@ -3485,6 +3517,7 @@ export default function App() {
       if (searchedAreaFilter) {
         return matchesSearchedArea(sLat, sLng, service.location, searchedAreaFilter);
       }
+      if (isGig && gigsShowAll) return true;
       if (activeServiceCenter && isFinite(activeServiceCenter[0]) && isFinite(activeServiceCenter[1])) {
         const distMiles = calculateDistanceMiles(activeServiceCenter[0], activeServiceCenter[1], sLat, sLng);
         return distMiles <= nearbyMilesRadius;
@@ -3647,15 +3680,21 @@ export default function App() {
           ? `<img src="${service.providerLogo}" style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; object-fit: cover; display: block;" />`
           : `<div style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #1e40af); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: ${fontPx}px; font-weight: 800;">${serviceInitials}</div>`;
 
+        const isGigPin = isGigPostItem(service);
+        const pinAccent = isGigPin ? '#0284c7' : '#2563eb';
+        const gigBadgeHtml = isGigPin && scale >= 0.55
+          ? `<div style="position: absolute; top: -6px; left: 50%; transform: translateX(-50%); background: #0f172a; color: #ffffff; font-size: ${Math.max(8, Math.round(9 * scale))}px; font-weight: 800; padding: 1px 5px; border-radius: 9999px; border: 1.5px solid #ffffff; box-shadow: 0 2px 5px rgba(0,0,0,0.28); line-height: 1.2; white-space: nowrap;">GiG</div>`
+          : '';
         const serviceIcon = L.divIcon({
           className: 'custom-service-logo-marker',
           html: `
             <div style="position: relative; width: ${svcWidth}px; height: ${svcHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
-              <div style="width: ${svcWidth}px; height: ${svcWidth}px; border-radius: 50%; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid #2563eb; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
+              ${gigBadgeHtml}
+              <div style="width: ${svcWidth}px; height: ${svcWidth}px; border-radius: 50%; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid ${pinAccent}; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
                 ${avatarHtml}
               </div>
               <div style="position: absolute; top: 0px; right: 0px; width: ${dotSize}px; height: ${dotSize}px; border-radius: 50%; background-color: #16a34a; border: ${Math.max(1, Math.round(2 * scale))}px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.3);"></div>
-              <div style="width: 0; height: 0; border-left: ${arrowSide}px solid transparent; border-right: ${arrowSide}px solid transparent; border-top: ${arrowTop}px solid #2563eb; margin-top: -1px;"></div>
+              <div style="width: 0; height: 0; border-left: ${arrowSide}px solid transparent; border-right: ${arrowSide}px solid transparent; border-top: ${arrowTop}px solid ${pinAccent}; margin-top: -1px;"></div>
             </div>
           `,
           iconSize: [svcWidth, svcHeight],
@@ -3663,7 +3702,7 @@ export default function App() {
         });
 
         const marker = L.marker(resolvedLatLng, { icon: serviceIcon }).addTo(map);
-        marker.bindTooltip(`${service.name} • ${service.trade}`, {
+        marker.bindTooltip(`${isGigPin ? 'GiG: ' : ''}${service.name} • ${service.trade}`, {
           direction: 'top',
           offset: [0, -svcHeight + 2],
         });
@@ -4500,30 +4539,37 @@ export default function App() {
 
     setIsCreating(true);
 
-    let lat = selectedGigCoords ? selectedGigCoords.lat : (editingService ? editingService.lat : defaultCenter[0]);
-    let lng = selectedGigCoords ? selectedGigCoords.lng : (editingService ? editingService.lng : defaultCenter[1]);
+    let lat = selectedGigCoords
+      ? selectedGigCoords.lat
+      : (editingService ? editingService.lat : (userLatLng ? userLatLng[0] : defaultCenter[0]));
+    let lng = selectedGigCoords
+      ? selectedGigCoords.lng
+      : (editingService ? editingService.lng : (userLatLng ? userLatLng[1] : defaultCenter[1]));
 
     const shouldGeocode = !selectedGigCoords && (!editingService || locationInput.trim() !== editingService.location);
     if (shouldGeocode) {
+      const geoController = new AbortController();
+      const geoTimer = setTimeout(() => geoController.abort(), 5000);
       try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(locationInput)}`);
-        const data = await res.json();
-        if (data && data.length > 0) {
-          const parsedLat = parseFloat(data[0].lat);
-          const parsedLng = parseFloat(data[0].lon);
+        const { results } = await fetchLocationSuggestionsMultiProvider(locationInput.trim(), geoController.signal);
+        if (results && results.length > 0) {
+          const parsedLat = parseFloat(results[0].lat);
+          const parsedLng = parseFloat(results[0].lon);
           if (isFinite(parsedLat) && isFinite(parsedLng)) {
             lat = parsedLat;
             lng = parsedLng;
           }
         }
       } catch (err) {
-        console.error('Geocoding error:', err);
+        console.warn('Multi-provider geocoding fallback error:', err);
+      } finally {
+        clearTimeout(geoTimer);
       }
     }
 
     if (editingService) {
       try {
-        await updateDoc(doc(db, 'services', editingService.id), {
+        const updatedFields = {
           postType: createPostType,
           trade,
           name: providerName.trim(),
@@ -4534,7 +4580,10 @@ export default function App() {
           scheduledPublishAt: createPostType === 'gig' ? (gigScheduledPublishAt || '') : '',
           lat,
           lng
-        });
+        };
+        await updateDoc(doc(db, 'services', editingService.id), updatedFields);
+        setServices(prev => prev.map(s => s.id === editingService.id ? { ...s, ...updatedFields } : s));
+        setNowTickMs(Date.now());
         setSuccessMessage(createPostType === 'gig' ? 'Your GiG post has been updated!' : 'Your service has been updated!');
       } catch (err) {
         console.warn('Update service error:', err);
@@ -4544,7 +4593,10 @@ export default function App() {
       }
     } else {
       const isGig = createPostType === 'gig';
-      const isScheduledFuture = isGig && gigScheduledPublishAt && new Date(gigScheduledPublishAt).getTime() > Date.now();
+      const nowMs = Date.now();
+      const scheduledMs = isGig && gigScheduledPublishAt ? new Date(gigScheduledPublishAt).getTime() : NaN;
+      const isScheduledFuture = isGig && isFinite(scheduledMs) && scheduledMs > nowMs + 60 * 1000;
+      const safeLogo = userProfile.selfieUrl && userProfile.selfieUrl.length < 400000 ? userProfile.selfieUrl : '';
       const newService: Record<string, any> = {
         postType: createPostType,
         trade,
@@ -4553,7 +4605,7 @@ export default function App() {
         location: locationInput.trim(),
         contact: contactInfo.trim(),
         ...(isGig && gigBudget.trim() ? { budget: gigBudget.trim() } : {}),
-        ...(isGig && gigScheduledPublishAt ? { scheduledPublishAt: gigScheduledPublishAt } : {}),
+        ...(isGig && isScheduledFuture ? { scheduledPublishAt: gigScheduledPublishAt } : {}),
         lat,
         lng,
         isOnline: !isScheduledFuture,
@@ -4562,27 +4614,45 @@ export default function App() {
         ratingCount: 0,
         ratingTotal: 0,
         completedGigs: 0,
-        ...(userProfile.selfieUrl ? { providerLogo: userProfile.selfieUrl } : {}),
+        ...(safeLogo ? { providerLogo: safeLogo } : {}),
         userId: auth.currentUser ? auth.currentUser.uid : 'anonymous',
-        createdAt: new Date().toISOString()
+        createdAt: new Date(nowMs).toISOString()
       };
-      await addDoc(collection(db, 'services'), newService);
-      if (isGig) {
-        if (isScheduledFuture) {
-          setSuccessMessage(`Your GiG post has been scheduled to automatically go live in Available Nearby GiGs at ${new Date(gigScheduledPublishAt).toLocaleString()}!`);
+      try {
+        const docRef = await addDoc(collection(db, 'services'), newService);
+        const createdItem: ServiceItem = {
+          id: docRef.id,
+          ...(newService as Omit<ServiceItem, 'id'>),
+          lat,
+          lng
+        };
+        setServices(prev => (prev.some(s => s.id === docRef.id) ? prev : [createdItem, ...prev]));
+        setNowTickMs(nowMs);
+        if (isGig) {
+          setNearbyGigsSearchQuery('');
+          setGigsShowAll(true);
+          if (isScheduledFuture) {
+            setSuccessMessage(`Your GiG post has been scheduled to automatically go live in Available Nearby GiGs at ${new Date(scheduledMs).toLocaleString()}!`);
+          } else {
+            setSuccessMessage('Your GiG post is now live in Available Nearby GiGs and pinned to the map so users can view and apply!');
+            setNearbyGigsDrawerOpen(true);
+          }
+          setActiveTab('gigs');
+          if (mapInstanceRef.current && isFinite(lat) && isFinite(lng)) {
+            setTimeout(() => {
+              try {
+                mapInstanceRef.current?.flyTo([lat, lng], 16, { animate: true, duration: 1 });
+              } catch {}
+            }, 400);
+          }
         } else {
-          setSuccessMessage('Your GiG post is now live in Available Nearby GiGs and pinned to the map so Seekers can apply!');
+          setSuccessMessage('Your service is now live in Seekers for users to hire!');
         }
-        setActiveTab('gigs');
-        if (mapInstanceRef.current && isFinite(lat) && isFinite(lng)) {
-          setTimeout(() => {
-            try {
-              mapInstanceRef.current?.flyTo([lat, lng], 16, { animate: true, duration: 1 });
-            } catch {}
-          }, 400);
-        }
-      } else {
-        setSuccessMessage('Your service is now live in Seekers for users to hire!');
+      } catch (err) {
+        console.error('Create listing error:', err);
+        alert('Could not publish your listing right now. Please check your connection and try again.');
+        setIsCreating(false);
+        return;
       }
     }
 
@@ -4594,6 +4664,8 @@ export default function App() {
     setServiceDescription('');
     setLocationInput('');
     setContactInfo('');
+    setGigBudget('');
+    setGigScheduledPublishAt('');
     setLocationSuggestions([]);
     setIsLoadingLocationSuggestions(false);
     setLocationSearchPerformed(false);
@@ -4656,6 +4728,9 @@ export default function App() {
           );
           const offlinePromises: Promise<void>[] = [];
           userServicesSnap.forEach((svcDoc) => {
+            const svcItem = { id: svcDoc.id, ...svcDoc.data() } as ServiceItem;
+            // Keep GiG posts open after logout so other users can continue to view and apply to them
+            if (isGigPostItem(svcItem)) return;
             offlinePromises.push(updateDoc(doc(db, 'services', svcDoc.id), { isOnline: false }));
           });
           if (offlinePromises.length > 0) {
@@ -4725,7 +4800,7 @@ export default function App() {
       alert('You cannot apply to your own GiG post.');
       return;
     }
-    if (gig.isOnline === false) {
+    if (gig.manuallyOffline === true || !isGigScheduleDue(gig, Date.now())) {
       alert('This GiG post is currently closed or unavailable.');
       return;
     }
@@ -5115,9 +5190,14 @@ export default function App() {
 
   const filteredServices = filteredServicesWithDistance.map(entry => entry.service);
 
-  const availableNearbyGigs = useMemo(() => {
+  const allLiveGigEntries = useMemo(() => {
+    const effectiveNowMs = Math.max(nowTickMs, Date.now());
     return services
-      .filter(s => isGigPostItem(s) && s.isOnline !== false && (!s.scheduledPublishAt || new Date(s.scheduledPublishAt).getTime() <= nowTickMs))
+      .filter(s => {
+        if (!isGigPostItem(s)) return false;
+        if (s.manuallyOffline === true) return false;
+        return isGigScheduleDue(s, effectiveNowMs);
+      })
       .map(s => {
         const sLat = Number(s.lat);
         const sLng = Number(s.lng);
@@ -5127,22 +5207,31 @@ export default function App() {
             : null;
         return { service: s, distMiles };
       })
-      .filter(({ service, distMiles }) => {
-        if (distMiles !== null && distMiles > nearbyMilesRadius) return false;
-        const q = nearbyGigsSearchQuery.trim().toLowerCase();
-        if (!q) return true;
-        return (
-          service.name.toLowerCase().includes(q) ||
-          service.trade.toLowerCase().includes(q) ||
-          service.location.toLowerCase().includes(q) ||
-          (service.description || '').toLowerCase().includes(q)
-        );
-      })
       .sort((a, b) => {
-        if (a.distMiles !== null && b.distMiles !== null) return a.distMiles - b.distMiles;
-        return 0;
+        const aTime = a.service.createdAt ? new Date(a.service.createdAt).getTime() : 0;
+        const bTime = b.service.createdAt ? new Date(b.service.createdAt).getTime() : 0;
+        if (a.distMiles !== null && b.distMiles !== null) {
+          if (Math.abs(a.distMiles - b.distMiles) > 0.5) return a.distMiles - b.distMiles;
+        }
+        return bTime - aTime;
       });
-  }, [services, userLatLng, nearbyMilesRadius, nearbyGigsSearchQuery, nowTickMs]);
+  }, [services, userLatLng, nowTickMs]);
+
+  const availableNearbyGigs = useMemo(() => {
+    const activeUid = currentUid || auth.currentUser?.uid;
+    const q = nearbyGigsSearchQuery.trim().toLowerCase();
+    return allLiveGigEntries.filter(({ service, distMiles }) => {
+      const isOwner = Boolean(service.userId && activeUid && service.userId === activeUid);
+      if (!gigsShowAll && !isOwner && distMiles !== null && distMiles > nearbyMilesRadius) return false;
+      if (!q) return true;
+      return (
+        service.name.toLowerCase().includes(q) ||
+        service.trade.toLowerCase().includes(q) ||
+        service.location.toLowerCase().includes(q) ||
+        (service.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [allLiveGigEntries, currentUid, gigsShowAll, nearbyMilesRadius, nearbyGigsSearchQuery]);
 
   const handleViewGigOnMap = (service: ServiceItem) => {
     playClickSound();
@@ -7061,7 +7150,7 @@ export default function App() {
                 }}
               >
                 {/* Background Wallpaper & Blurred Tools */}
-                <div style={{ position: 'fixed', inset: 0, background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)', zIndex: 0, pointerEvents: 'none' }} />
+                <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 50%, #94a3b8 100%)', zIndex: 0, pointerEvents: 'none' }} />
                 <div style={{ position: 'absolute', top: '10%', left: '15%', filter: 'blur(8px)', opacity: 0.25, transform: 'rotate(-15deg)', zIndex: 1, pointerEvents: 'none' }}>
                   <Wrench style={{ width: '96px', height: '96px', color: '#0f172a' }} />
                 </div>
@@ -7106,13 +7195,38 @@ export default function App() {
                           </h3>
                         </div>
                         <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
-                          {userLatLng
-                            ? `Within ${nearbyMilesRadius} miles of your location`
-                            : `All available online gigs`}
+                          {gigsShowAll || !userLatLng
+                            ? `Showing all available live GiG posts`
+                            : `Within ${nearbyMilesRadius} miles (+ your live GiGs)`}
                         </p>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, flexWrap: 'wrap' }}>
+                        {allLiveGigEntries.length > availableNearbyGigs.length || gigsShowAll ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setGigsShowAll(prev => !prev);
+                            }}
+                            style={{
+                              backgroundColor: gigsShowAll ? '#0f172a' : '#eff6ff',
+                              color: gigsShowAll ? '#ffffff' : '#1d4ed8',
+                              border: gigsShowAll ? '1px solid #0f172a' : '1px solid #bfdbfe',
+                              borderRadius: '9999px',
+                              padding: '6px 11px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                          >
+                            {gigsShowAll ? 'Nearby Only' : `All (${allLiveGigEntries.length})`}
+                          </button>
+                        ) : null}
+
                         <button
                           type="button"
                           onClick={() => {
@@ -7224,7 +7338,8 @@ export default function App() {
                 </div>
 
                 {/* Scrollable Nearby GiGs Cards List */}
-                <div style={{ flex: 1, overflowY: 'auto', padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: '10px', boxSizing: 'border-box' }}>
+                <div style={{ position: 'relative', zIndex: 2, flex: 1, overflowY: 'auto', padding: '12px 16px 96px 16px', boxSizing: 'border-box' }}>
+                  <div style={{ maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '10px', width: '100%', boxSizing: 'border-box' }}>
                   {availableNearbyGigs.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '28px 16px', color: '#64748b' }}>
                       <Briefcase style={{ width: '36px', height: '36px', color: '#94a3b8', margin: '0 auto 8px auto' }} />
@@ -7232,18 +7347,36 @@ export default function App() {
                         No nearby gigs found
                       </h4>
                       <p style={{ fontSize: '12px', margin: '0 0 14px 0', lineHeight: 1.45 }}>
-                        {nearbyGigsSearchQuery ? 'No gigs match your search filter.' : `No available gig posts found within ${nearbyMilesRadius} miles. Be the first to post a GiG in your area!`}
+                        {nearbyGigsSearchQuery
+                          ? 'No gigs match your search filter.'
+                          : (allLiveGigEntries.length > 0 && !gigsShowAll
+                            ? `No gigs within ${nearbyMilesRadius} miles, but there ${allLiveGigEntries.length === 1 ? 'is 1 live GiG' : `are ${allLiveGigEntries.length} live GiGs`} available farther away.`
+                            : `No available gig posts found within ${nearbyMilesRadius} miles. Be the first to post a GiG in your area!`)}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          handleCreateService('gig');
-                        }}
-                        style={{ padding: '8px 16px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                      >
-                        <Plus style={{ width: '14px', height: '14px' }} /> Create a GiG Post
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        {!nearbyGigsSearchQuery && allLiveGigEntries.length > 0 && !gigsShowAll && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setGigsShowAll(true);
+                            }}
+                            style={{ padding: '8px 16px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                          >
+                            <Globe style={{ width: '14px', height: '14px' }} /> Show All Live GiGs ({allLiveGigEntries.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleCreateService('gig');
+                          }}
+                          style={{ padding: '8px 16px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                        >
+                          <Plus style={{ width: '14px', height: '14px' }} /> Create a GiG Post
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     availableNearbyGigs.map(({ service, distMiles }: { service: ServiceItem; distMiles: number | null }) => {
@@ -7255,6 +7388,10 @@ export default function App() {
                       return (
                         <div
                           key={service.id}
+                          onClick={() => {
+                            playClickSound();
+                            setSelectedServiceProfile(service);
+                          }}
                           style={{
                             backgroundColor: '#ffffff',
                             border: '1px solid #e2e8f0',
@@ -7264,6 +7401,7 @@ export default function App() {
                             flexDirection: 'column',
                             gap: '8px',
                             boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                            cursor: 'pointer',
                             transition: 'border-color 0.15s ease'
                           }}
                         >
@@ -7337,7 +7475,10 @@ export default function App() {
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                               <button
                                 type="button"
-                                onClick={() => handleViewGigOnMap(service)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleViewGigOnMap(service);
+                                }}
                                 style={{ padding: '6px 11px', backgroundColor: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
                               >
                                 <MapPin style={{ width: '12px', height: '12px', color: '#2563eb' }} />
@@ -7346,7 +7487,8 @@ export default function App() {
                               <button
                                 type="button"
                                 disabled={isOwner || hasApplied || isApplying}
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   playClickSound();
                                   handleApplyToGig(service);
                                 }}
@@ -7377,6 +7519,7 @@ export default function App() {
                       );
                     })
                   )}
+                  </div>
                 </div>
               </div>
             </>
@@ -10375,9 +10518,11 @@ export default function App() {
       {/* FULL SERVICE BOARD MODAL (Shown when clicked on Map or Profile button) */}
       {selectedServiceProfile && (() => {
         const boardService = services.find(s => s.id === selectedServiceProfile.id) || selectedServiceProfile;
-        const isBoardOnline = boardService.isOnline !== false;
-        const isBoardOwner = Boolean(boardService.userId && boardService.userId === (currentUid || auth.currentUser?.uid));
         const isBoardGig = isGigPostItem(boardService);
+        const isBoardOnline = isBoardGig
+          ? (boardService.manuallyOffline !== true && isGigScheduleDue(boardService, Math.max(nowTickMs, Date.now())))
+          : boardService.isOnline !== false;
+        const isBoardOwner = Boolean(boardService.userId && boardService.userId === (currentUid || auth.currentUser?.uid));
         const hasAppliedToBoardGig = isBoardGig && appliedGigIds.includes(boardService.id);
         const boardGigApplicants = isBoardGig && isBoardOwner ? incomingGigApplications.filter(a => a.serviceId === boardService.id) : [];
         return (
