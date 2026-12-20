@@ -646,7 +646,7 @@ const MARKET_ITEM_CATEGORIES = [
 
 interface HireRequest {
   id: string;
-  requestKind?: 'hire' | 'gig_application';
+  requestKind?: 'hire' | 'gig_application' | 'market_buy';
   serviceId: string;
   serviceName: string;
   serviceTrade?: string;
@@ -2646,9 +2646,19 @@ export default function App() {
           !ackedBuyerMarketAlertIdsRef.current.has(r.id)
       );
       if (unackedDecision) {
-        setActiveBuyerMarketAlert(unackedDecision);
-        if (unackedDecision.status === 'accepted') {
-          playCelebrationChime();
+        if (unackedDecision.requestType === 'buy' && unackedDecision.status === 'accepted') {
+          // Buy acceptance launches live map navigation immediately for buyer; mark notified so the alert does not block the map
+          ackedBuyerMarketAlertIdsRef.current.add(unackedDecision.id);
+          setActiveBuyerMarketAlert(null);
+          updateDoc(doc(db, 'marketRequests', unackedDecision.id), {
+            buyerNotified: true,
+            updatedAt: new Date().toISOString()
+          }).catch(() => {});
+        } else {
+          setActiveBuyerMarketAlert(unackedDecision);
+          if (unackedDecision.status === 'accepted') {
+            playCelebrationChime();
+          }
         }
       }
     }, (err) => {
@@ -3121,8 +3131,9 @@ export default function App() {
       snapshot.docChanges().forEach((change) => {
         const data = { id: change.doc.id, ...change.doc.data() } as HireRequest;
         const isGigApp = data.requestKind === 'gig_application';
+        const isMarketBuy = data.requestKind === 'market_buy';
         
-        // If current user is client (or GiG applicant)
+        // If current user is client (or GiG applicant, or Market item owner for market_buy)
         if (data.clientId === currentUid) {
           if (data.status === 'pending' && change.type === 'added') {
             const ageMs = Date.now() - new Date(data.createdAt).getTime();
@@ -3134,14 +3145,21 @@ export default function App() {
             setWaitingForAccept(false);
             setActiveHireRequest(data);
             setNearbyGigsDrawerOpen(false);
+            if (isMarketBuy) {
+              setMarketRequestsDrawerOpen(false);
+              setActiveOwnerMarketPopup(null);
+              setActiveBuyerMarketAlert(null);
+              setSelectedMarketListing(null);
+              setFocusedMapMarketItem(null);
+            }
             setNavigationActive(true);
             setActiveTab('gigs');
           } else if (data.status === 'declined' && change.type === 'modified') {
             setWaitingForAccept(false);
             setActiveHireRequest(null);
             setCancellationAlert({
-              cancelledBy: isGigApp ? 'GiG Poster' : 'Service Provider',
-              reason: isGigApp ? 'The GiG poster declined your application.' : 'The service provider declined this request.'
+              cancelledBy: isMarketBuy ? 'Buyer' : (isGigApp ? 'GiG Poster' : 'Service Provider'),
+              reason: isMarketBuy ? 'The buyer cancelled this purchase.' : (isGigApp ? 'The GiG poster declined your application.' : 'The service provider declined this request.')
             });
           } else if (data.status === 'completed') {
             if (activeHireRequestRef.current?.id === data.id || change.type === 'modified') {
@@ -3158,7 +3176,7 @@ export default function App() {
             clearNavigationFromMap();
             if (data.cancelledBy === 'service') {
               setCancellationAlert({
-                cancelledBy: isGigApp ? 'GiG Poster' : 'Service Provider',
+                cancelledBy: isMarketBuy ? 'Buyer' : (isGigApp ? 'GiG Poster' : 'Service Provider'),
                 reason: data.cancelReason || 'No reason provided'
               });
               updateDoc(doc(db, 'hireRequests', data.id), { cancelNotified: true }).catch(() => {});
@@ -3166,7 +3184,7 @@ export default function App() {
           }
         }
 
-        // If current user is the service provider (or GiG poster)
+        // If current user is the service provider (or GiG poster, or Market buyer for market_buy)
         if (data.serviceProviderId === currentUid) {
           if (data.status === 'pending') {
             setIncomingHireRequest(data);
@@ -3174,6 +3192,13 @@ export default function App() {
             setIncomingHireRequest(null);
             setActiveHireRequest(data);
             setNearbyGigsDrawerOpen(false);
+            if (isMarketBuy) {
+              setMarketRequestsDrawerOpen(false);
+              setActiveOwnerMarketPopup(null);
+              setActiveBuyerMarketAlert(null);
+              setSelectedMarketListing(null);
+              setFocusedMapMarketItem(null);
+            }
             setNavigationActive(true);
             setActiveTab('gigs');
           } else if (data.status === 'completed') {
@@ -3184,14 +3209,19 @@ export default function App() {
               clearNavigationFromMap();
             }
             if (!data.serviceNotified) {
-              setServiceCongratData({
-                requestId: data.id,
-                rating: data.rating || 5,
-                clientName: data.clientName || 'Client',
-                newRating: `${(data.rating || 5).toFixed(1)}`,
-                comment: data.ratingComment
-              });
-              setServiceCongratModalOpen(true);
+              if (isMarketBuy) {
+                setSuccessMessage(`Purchase completed for "${data.serviceName}"! Navigation has ended.`);
+                setSuccessModalOpen(true);
+              } else {
+                setServiceCongratData({
+                  requestId: data.id,
+                  rating: data.rating || 5,
+                  clientName: data.clientName || 'Client',
+                  newRating: `${(data.rating || 5).toFixed(1)}`,
+                  comment: data.ratingComment
+                });
+                setServiceCongratModalOpen(true);
+              }
               updateDoc(doc(db, 'hireRequests', data.id), { serviceNotified: true }).catch(() => {});
             }
           } else if (data.status === 'cancelled' && !data.cancelNotified && (change.type === 'modified' || data.cancelledBy === 'user')) {
@@ -5943,6 +5973,79 @@ export default function App() {
       dismissedOwnerMarketPopupIdsRef.current.add(req.id);
       setOwnerPopupReplyInput('');
       setActiveOwnerMarketPopup(null);
+
+      if (decision === 'accepted' && req.requestType === 'buy') {
+        const listing = marketListings.find(m => m.id === req.listingId);
+        const ownerLat = listing && isFinite(Number(listing.lat)) && Number(listing.lat) !== 0
+          ? Number(listing.lat)
+          : (userLatLng && isFinite(userLatLng[0]) ? userLatLng[0] : defaultCenter[0]);
+        const ownerLng = listing && isFinite(Number(listing.lng)) && Number(listing.lng) !== 0
+          ? Number(listing.lng)
+          : (userLatLng && isFinite(userLatLng[1]) ? userLatLng[1] : defaultCenter[1]);
+        const ownerDestination = listing?.location || req.listingLocation || userProfile.location || 'Item Owner Location';
+
+        let buyerStartLat = ownerLat + 0.013;
+        let buyerStartLng = ownerLng - 0.016;
+        if (req.buyerLocation && req.buyerLocation.trim().length >= 3) {
+          try {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 3500);
+            const suggestions = await fetchLocationSuggestionsMultiProvider(req.buyerLocation.trim(), ctrl.signal);
+            clearTimeout(tid);
+            const firstMatch = suggestions?.results?.[0];
+            if (firstMatch && isFinite(Number(firstMatch.lat)) && isFinite(Number(firstMatch.lon))) {
+              buyerStartLat = Number(firstMatch.lat);
+              buyerStartLng = Number(firstMatch.lon);
+            }
+          } catch {}
+        }
+        // Keep visible road route if buyer and item owner coordinates are identical
+        if (Math.abs(buyerStartLat - ownerLat) < 0.001 && Math.abs(buyerStartLng - ownerLng) < 0.001) {
+          buyerStartLat = ownerLat + 0.013;
+          buyerStartLng = ownerLng - 0.016;
+        }
+
+        const ownerDisplayName = req.ownerName || `${userProfile.name} ${userProfile.surname}`.trim() || 'Item Owner';
+        const navPayload = {
+          requestKind: 'market_buy' as const,
+          serviceId: req.listingId,
+          serviceName: req.listingTitle,
+          serviceTrade: 'Market Purchase',
+          serviceProviderId: req.buyerId,
+          serviceProviderLogo: req.listingImage || listing?.images?.[0] || '',
+          clientId: req.ownerId,
+          clientName: ownerDisplayName,
+          clientEmail: userProfile.email || auth.currentUser.email || '',
+          clientSelfieUrl: userProfile.selfieUrl || '',
+          clientLat: ownerLat,
+          clientLng: ownerLng,
+          destination: ownerDestination,
+          serviceLat: buyerStartLat,
+          serviceLng: buyerStartLng,
+          status: 'accepted' as const,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+
+        const navDoc = await addDoc(collection(db, 'hireRequests'), navPayload);
+        const navRequest: HireRequest = {
+          id: navDoc.id,
+          ...navPayload
+        };
+
+        setMarketRequestsDrawerOpen(false);
+        setSelectedMarketListing(null);
+        setFocusedMapMarketItem(null);
+        setNearbyGigsDrawerOpen(false);
+        setSuccessModalOpen(false);
+        setWaitingForAccept(false);
+        setIncomingHireRequest(null);
+        setActiveHireRequest(navRequest);
+        setNavigationActive(true);
+        setActiveTab('gigs');
+        return;
+      }
+
       setSuccessMessage(
         decision === 'accepted'
           ? `You accepted ${req.buyerName}'s ${req.requestType === 'viewing' ? 'viewing' : 'buy'} request for "${req.listingTitle}"!`
@@ -6831,8 +6934,30 @@ export default function App() {
                 {activeHireRequest.clientId === (currentUid || auth.currentUser?.uid) ? (
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       playClickSound();
+                      if (activeHireRequest.requestKind === 'market_buy') {
+                        const completedId = activeHireRequest.id;
+                        const completedTitle = activeHireRequest.serviceName;
+                        try {
+                          await updateDoc(doc(db, 'hireRequests', completedId), {
+                            status: 'completed',
+                            serviceNotified: false,
+                            updatedAt: new Date().toISOString()
+                          });
+                        } catch (err) {
+                          console.warn('Error completing market buy navigation:', err);
+                        }
+                        setWaitingForAccept(false);
+                        setIncomingHireRequest(null);
+                        setNavigationActive(false);
+                        setRatingModalOpen(false);
+                        setActiveHireRequest(null);
+                        clearNavigationFromMap();
+                        setSuccessMessage(`Purchase completed for "${completedTitle}"!`);
+                        setSuccessModalOpen(true);
+                        return;
+                      }
                       setSelectedRating(5);
                       setHoverRating(0);
                       setRatingFeedback('');
@@ -6840,11 +6965,11 @@ export default function App() {
                     }}
                     style={{ flex: 1, padding: '9px 10px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', boxShadow: '0 4px 10px rgba(5, 150, 105, 0.3)' }}
                   >
-                    <CheckCircle2 style={{ width: '14px', height: '14px' }} /> GiG Completed
+                    <CheckCircle2 style={{ width: '14px', height: '14px' }} /> {activeHireRequest.requestKind === 'market_buy' ? 'Purchase Completed' : 'GiG Completed'}
                   </button>
                 ) : (
                   <div style={{ flex: 1, padding: '9px 10px', backgroundColor: '#f1f5f9', color: '#64748b', borderRadius: '10px', fontSize: '11px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-                    Client completes GiG
+                    {activeHireRequest.requestKind === 'market_buy' ? 'Owner confirms purchase' : 'Client completes GiG'}
                   </div>
                 )}
               </div>
