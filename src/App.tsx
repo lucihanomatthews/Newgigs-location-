@@ -1732,6 +1732,7 @@ export default function App() {
   const [locationSuggestions, setLocationSuggestions] = useState<any[]>([]);
   const [isLoadingLocationSuggestions, setIsLoadingLocationSuggestions] = useState(false);
   const [locationSearchPerformed, setLocationSearchPerformed] = useState(false);
+  const [locationSuggestionsFailed, setLocationSuggestionsFailed] = useState(false);
   const [locationInputFocused, setLocationInputFocused] = useState(false);
   const [selectedGigCoords, setSelectedGigCoords] = useState<{ lat: number; lng: number } | null>(null);
   const locationDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3990,6 +3991,7 @@ export default function App() {
     setLocationSuggestions([]);
     setIsLoadingLocationSuggestions(false);
     setLocationSearchPerformed(false);
+    setLocationSuggestionsFailed(false);
     setLocationInputFocused(false);
     setSelectedGigCoords(null);
     setCreateModalOpen(true);
@@ -4015,6 +4017,7 @@ export default function App() {
     setLocationSuggestions([]);
     setIsLoadingLocationSuggestions(false);
     setLocationSearchPerformed(false);
+    setLocationSuggestionsFailed(false);
     setLocationInputFocused(false);
     setSelectedGigCoords(isFinite(Number(service.lat)) && isFinite(Number(service.lng)) ? { lat: Number(service.lat), lng: Number(service.lng) } : null);
     setCreateModalOpen(true);
@@ -4043,9 +4046,197 @@ export default function App() {
     return normalized;
   };
 
-  const handleLocationInputChange = (val: string) => {
+  const fetchLocationSuggestionsMultiProvider = async (
+    rawQuery: string,
+    signal: AbortSignal
+  ): Promise<{ results: any[]; failed: boolean }> => {
+    const trimmed = rawQuery.trim();
+    if (trimmed.length < 2) return { results: [], failed: false };
+
+    const hasBias = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]);
+    const biasLat = hasBias ? userLatLng[0] : null;
+    const biasLon = hasBias ? userLatLng[1] : null;
+    let anyProviderSucceeded = false;
+
+    const tryProviders = async (qText: string): Promise<any[]> => {
+      // 1. Server-side proxy (avoids browser CORS/referrer/User-Agent blocks)
+      try {
+        const biasParam = biasLat !== null && biasLon !== null
+          ? `&lat=${encodeURIComponent(String(biasLat))}&lon=${encodeURIComponent(String(biasLon))}`
+          : '';
+        const proxyRes = await fetch(`/api/geocode/suggest?q=${encodeURIComponent(qText)}${biasParam}`, { signal });
+        const contentType = proxyRes.headers.get('content-type') || '';
+        if (proxyRes.ok && contentType.includes('application/json')) {
+          const proxyData = await proxyRes.json();
+          if (proxyData && Array.isArray(proxyData.results)) {
+            if (!proxyData.failed) {
+              anyProviderSucceeded = true;
+            }
+            const mapped = normalizeGigLocationSuggestions(proxyData.results);
+            if (mapped.length > 0) return mapped;
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') throw err;
+      }
+
+      // 2. Photon (fast, CORS-friendly OpenStreetMap autocomplete)
+      try {
+        const biasParam = biasLat !== null && biasLon !== null ? `&lat=${biasLat}&lon=${biasLon}` : '';
+        const photonRes = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(qText)}&limit=6${biasParam}`,
+          { signal }
+        );
+        if (photonRes.ok) {
+          anyProviderSucceeded = true;
+          const photonData = await photonRes.json();
+          if (Array.isArray(photonData?.features) && photonData.features.length > 0) {
+            const mapped = normalizeGigLocationSuggestions(
+              photonData.features.map((f: any) => {
+                const p = f?.properties || {};
+                const coords = Array.isArray(f?.geometry?.coordinates) ? f.geometry.coordinates : [];
+                const streetPart = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+                const primary = p.name || streetPart || p.city || p.district || p.state || '';
+                const secondaryParts = [
+                  p.name && streetPart ? streetPart : '',
+                  p.district && p.district !== primary ? p.district : '',
+                  p.city && p.city !== primary ? p.city : '',
+                  p.state && p.state !== primary ? p.state : '',
+                  p.postcode || '',
+                  p.country && p.country !== primary ? p.country : ''
+                ].filter(Boolean);
+                const secondary = Array.from(new Set(secondaryParts)).join(', ');
+                const display_name = [primary, secondary].filter(Boolean).join(', ');
+                return {
+                  display_name,
+                  primary,
+                  secondary,
+                  lon: coords[0],
+                  lat: coords[1],
+                  address: {
+                    country_code: p.countrycode ? String(p.countrycode).toLowerCase() : undefined,
+                    country: p.country || undefined
+                  }
+                };
+              })
+            );
+            if (mapped.length > 0) return mapped;
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') throw err;
+      }
+
+      // 3. ArcGIS World Geocoder (free, CORS-friendly, strong street/suburb/city coverage)
+      try {
+        const biasParam = biasLat !== null && biasLon !== null ? `&location=${encodeURIComponent(`${biasLon},${biasLat}`)}` : '';
+        const arcRes = await fetch(
+          `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(qText)}&f=json&outFields=PlaceName,City,Region,Country,LongLabel&maxLocations=6${biasParam}`,
+          { signal }
+        );
+        if (arcRes.ok) {
+          anyProviderSucceeded = true;
+          const arcData = await arcRes.json();
+          if (Array.isArray(arcData?.candidates) && arcData.candidates.length > 0) {
+            const mapped = normalizeGigLocationSuggestions(
+              arcData.candidates.map((c: any) => {
+                const label = String(c?.attributes?.LongLabel || c?.address || '').trim();
+                const parts = label.split(',').map((p: string) => p.trim()).filter(Boolean);
+                const primary = String(c?.attributes?.PlaceName || parts[0] || label);
+                const secondary = parts.slice(1).join(', ');
+                return {
+                  display_name: label,
+                  primary,
+                  secondary,
+                  lat: c?.location?.y,
+                  lon: c?.location?.x,
+                  address: { country: c?.attributes?.Country || undefined }
+                };
+              })
+            );
+            if (mapped.length > 0) return mapped;
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') throw err;
+      }
+
+      // 4. Nominatim (OpenStreetMap)
+      try {
+        const nomRes = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(qText)}`,
+          { signal }
+        );
+        if (nomRes.ok) {
+          anyProviderSucceeded = true;
+          const nomData = await nomRes.json();
+          if (Array.isArray(nomData) && nomData.length > 0) {
+            const mapped = normalizeGigLocationSuggestions(nomData);
+            if (mapped.length > 0) return mapped;
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') throw err;
+      }
+
+      // 5. Open-Meteo Geocoding (free, fast, reliable global city/town fallback)
+      try {
+        const meteoRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(qText)}&count=6&language=en&format=json`,
+          { signal }
+        );
+        if (meteoRes.ok) {
+          anyProviderSucceeded = true;
+          const meteoData = await meteoRes.json();
+          if (Array.isArray(meteoData?.results) && meteoData.results.length > 0) {
+            const mapped = normalizeGigLocationSuggestions(
+              meteoData.results.map((item: any) => {
+                const primary = String(item.name || '').trim();
+                const secondary = Array.from(
+                  new Set([item.admin2, item.admin1, item.country].map((v: any) => String(v || '').trim()).filter((v: string) => v && v !== primary))
+                ).join(', ');
+                return {
+                  display_name: [primary, secondary].filter(Boolean).join(', '),
+                  primary,
+                  secondary,
+                  lat: item.latitude,
+                  lon: item.longitude,
+                  address: {
+                    country_code: item.country_code ? String(item.country_code).toLowerCase() : undefined,
+                    country: item.country || undefined
+                  }
+                };
+              })
+            );
+            if (mapped.length > 0) return mapped;
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') throw err;
+      }
+
+      return [];
+    };
+
+    let results = await tryProviders(trimmed);
+    if (results.length === 0 && !signal.aborted && trimmed.includes(',')) {
+      const firstPart = trimmed.split(',')[0].trim();
+      if (firstPart.length >= 2) {
+        results = await tryProviders(firstPart);
+      }
+    }
+
+    return {
+      results,
+      failed: !anyProviderSucceeded && results.length === 0
+    };
+  };
+
+  const handleLocationInputChange = (val: string, preserveCoords = false) => {
     setLocationInput(val);
-    setSelectedGigCoords(null);
+    if (!preserveCoords) {
+      setSelectedGigCoords(null);
+    }
     setLocationInputFocused(true);
 
     if (locationDebounceRef.current) {
@@ -4062,95 +4253,45 @@ export default function App() {
       setLocationSuggestions([]);
       setIsLoadingLocationSuggestions(false);
       setLocationSearchPerformed(false);
+      setLocationSuggestionsFailed(false);
       return;
     }
 
     const cacheKey = trimmed.toLowerCase();
     const cached = locationSuggestionsCacheRef.current[cacheKey];
-    if (cached) {
+    if (cached && cached.length > 0) {
       setLocationSuggestions(cached);
       setIsLoadingLocationSuggestions(false);
       setLocationSearchPerformed(true);
+      setLocationSuggestionsFailed(false);
       return;
     }
 
     setIsLoadingLocationSuggestions(true);
     setLocationSearchPerformed(false);
+    setLocationSuggestionsFailed(false);
 
     locationDebounceRef.current = setTimeout(async () => {
       const controller = new AbortController();
       locationAbortRef.current = controller;
-      let results: any[] = [];
-
-      // Try Photon (fast, CORS-friendly OpenStreetMap autocomplete with location bias)
       try {
-        const bias =
-          userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
-            ? `&lat=${userLatLng[0]}&lon=${userLatLng[1]}`
-            : '';
-        const photonRes = await fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=6${bias}`,
-          { signal: controller.signal }
-        );
-        if (photonRes.ok) {
-          const photonData = await photonRes.json();
-          if (Array.isArray(photonData?.features) && photonData.features.length > 0) {
-            results = normalizeGigLocationSuggestions(
-              photonData.features.map((f: any) => {
-                const p = f?.properties || {};
-                const coords = Array.isArray(f?.geometry?.coordinates) ? f.geometry.coordinates : [];
-                const streetPart = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
-                const primary = p.name || streetPart || p.city || p.district || p.state || '';
-                const secondaryParts = [
-                  p.name && streetPart ? streetPart : '',
-                  p.district && p.district !== primary ? p.district : '',
-                  p.city && p.city !== primary ? p.city : '',
-                  p.state && p.state !== primary ? p.state : '',
-                  p.postcode || '',
-                  p.country && p.country !== primary ? p.country : ''
-                ].filter(Boolean);
-                const uniqueSecondary = Array.from(new Set(secondaryParts));
-                const secondary = uniqueSecondary.join(', ');
-                const display_name = [primary, secondary].filter(Boolean).join(', ');
-                return {
-                  display_name,
-                  primary,
-                  secondary,
-                  lon: coords[0],
-                  lat: coords[1]
-                };
-              })
-            );
-          }
+        const { results, failed } = await fetchLocationSuggestionsMultiProvider(trimmed, controller.signal);
+        if (controller.signal.aborted) return;
+        if (results.length > 0) {
+          locationSuggestionsCacheRef.current[cacheKey] = results;
         }
+        setLocationSuggestions(results);
+        setLocationSuggestionsFailed(failed);
+        setLocationSearchPerformed(true);
+        setIsLoadingLocationSuggestions(false);
       } catch (err: any) {
-        if (err?.name === 'AbortError') return;
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
+        setLocationSuggestions([]);
+        setLocationSuggestionsFailed(true);
+        setLocationSearchPerformed(true);
+        setIsLoadingLocationSuggestions(false);
       }
-
-      // Fallback to Nominatim if Photon returned no results or failed
-      if (results.length === 0 && !controller.signal.aborted) {
-        try {
-          const nomRes = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(trimmed)}`,
-            { signal: controller.signal }
-          );
-          if (nomRes.ok) {
-            const nomData = await nomRes.json();
-            if (Array.isArray(nomData) && nomData.length > 0) {
-              results = normalizeGigLocationSuggestions(nomData);
-            }
-          }
-        } catch (err: any) {
-          if (err?.name === 'AbortError') return;
-        }
-      }
-
-      if (controller.signal.aborted) return;
-      locationSuggestionsCacheRef.current[cacheKey] = results;
-      setLocationSuggestions(results);
-      setLocationSearchPerformed(true);
-      setIsLoadingLocationSuggestions(false);
-    }, 280);
+    }, 260);
   };
 
   const handleAutoDetectGigLocation = () => {
@@ -4181,6 +4322,7 @@ export default function App() {
           }
           setLocationSuggestions([]);
           setLocationSearchPerformed(false);
+          setLocationSuggestionsFailed(false);
           setIsLoadingLocationSuggestions(false);
         } catch {
           setLocationInput(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
@@ -4198,16 +4340,14 @@ export default function App() {
 
   const handleProfileLocationInputChange = async (val: string) => {
     setProfileForm(prev => ({ ...prev, location: val }));
-    if (val.length < 3) {
+    if (val.trim().length < 2) {
       setProfileLocationSuggestions([]);
       return;
     }
     try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(val)}`);
-      const data = await res.json();
-      if (data && data.length > 0) {
-        setProfileLocationSuggestions(data.slice(0, 5));
-      }
+      const controller = new AbortController();
+      const { results } = await fetchLocationSuggestionsMultiProvider(val, controller.signal);
+      setProfileLocationSuggestions(results.slice(0, 5));
     } catch (err) {
       console.error('Suggestion error:', err);
     }
@@ -4395,6 +4535,7 @@ export default function App() {
     setLocationSuggestions([]);
     setIsLoadingLocationSuggestions(false);
     setLocationSearchPerformed(false);
+    setLocationSuggestionsFailed(false);
     setLocationInputFocused(false);
     setSelectedGigCoords(null);
 
@@ -5036,16 +5177,14 @@ export default function App() {
     setMarketLocation(val);
     setMarketLat(null);
     setMarketLng(null);
-    if (val.length < 3) {
+    if (val.trim().length < 2) {
       setMarketLocationSuggestions([]);
       return;
     }
     try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(val)}`);
-      const data = await res.json();
-      if (data && data.length > 0) {
-        setMarketLocationSuggestions(data.slice(0, 5));
-      }
+      const controller = new AbortController();
+      const { results } = await fetchLocationSuggestionsMultiProvider(val, controller.signal);
+      setMarketLocationSuggestions(results.slice(0, 5));
     } catch (err) {
       console.error('Market location suggestion error:', err);
     }
@@ -10358,7 +10497,7 @@ export default function App() {
                     onFocus={() => {
                       setLocationInputFocused(true);
                       if (locationInput.trim().length >= 2 && locationSuggestions.length === 0 && !isLoadingLocationSuggestions) {
-                        handleLocationInputChange(locationInput);
+                        handleLocationInputChange(locationInput, true);
                       }
                     }}
                     onBlur={() => {
@@ -10421,6 +10560,7 @@ export default function App() {
                             }
                             setLocationSuggestions([]);
                             setLocationSearchPerformed(false);
+                            setLocationSuggestionsFailed(false);
                             setIsLoadingLocationSuggestions(false);
                             setLocationInputFocused(false);
                           }}
@@ -10441,6 +10581,18 @@ export default function App() {
                           </div>
                         </button>
                       ))
+                    ) : locationSuggestionsFailed ? (
+                      <div style={{ padding: '12px 14px', fontSize: '12.5px', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <span>Could not load suggestions right now.</span>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleLocationInputChange(locationInput, true)}
+                          style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', borderRadius: '8px', padding: '4px 10px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                        >
+                          Retry
+                        </button>
+                      </div>
                     ) : (
                       <div style={{ padding: '12px 14px', fontSize: '12.5px', color: '#64748b' }}>
                         No matching locations found. Try a broader city or area name.

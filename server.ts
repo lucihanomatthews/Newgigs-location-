@@ -210,6 +210,196 @@ app.get('/api/admin/audit-logs', (req, res) => {
   res.json({ logs });
 });
 
+// Location autocomplete proxy (avoids browser CORS/referrer/User-Agent blocks)
+app.get('/api/geocode/suggest', async (req, res) => {
+  const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (rawQ.length < 2 || rawQ.length > 200) {
+    return res.json({ results: [], failed: false });
+  }
+
+  const latNum = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
+  const lonNum = typeof req.query.lon === 'string' ? Number(req.query.lon) : NaN;
+  const hasBias = Number.isFinite(latNum) && Number.isFinite(lonNum) && Math.abs(latNum) <= 90 && Math.abs(lonNum) <= 180;
+
+  const normalize = (items: any[]) => {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const item of items) {
+      const display_name = String(item.display_name || '').trim();
+      const lat = Number(item.lat);
+      const lon = Number(item.lon);
+      if (!display_name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      const key = display_name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const parts = display_name.split(',').map((p: string) => p.trim()).filter(Boolean);
+      out.push({
+        display_name,
+        primary: String(item.primary || parts[0] || display_name),
+        secondary: String(item.secondary || parts.slice(1).join(', ')),
+        lat,
+        lon,
+        address: item.address || undefined
+      });
+      if (out.length >= 6) break;
+    }
+    return out;
+  };
+
+  const fetchWithTimeout = async (url: string, headers: Record<string, string> = {}) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      return await fetch(url, { signal: controller.signal, headers });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let anyProviderSucceeded = false;
+
+  const searchOnce = async (qText: string): Promise<any[]> => {
+    // 1. Photon (OSM autocomplete)
+    try {
+      const bias = hasBias ? `&lat=${encodeURIComponent(String(latNum))}&lon=${encodeURIComponent(String(lonNum))}` : '';
+      const r = await fetchWithTimeout(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(qText)}&limit=6${bias}`,
+        { 'User-Agent': 'NewGiGsLocator/1.0' }
+      );
+      if (r.ok) {
+        anyProviderSucceeded = true;
+        const data = await r.json() as any;
+        if (Array.isArray(data?.features) && data.features.length > 0) {
+          const mapped = normalize(
+            data.features.map((f: any) => {
+              const p = f?.properties || {};
+              const coords = Array.isArray(f?.geometry?.coordinates) ? f.geometry.coordinates : [];
+              const streetPart = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+              const primary = p.name || streetPart || p.city || p.district || p.state || '';
+              const secondaryParts = [
+                p.name && streetPart ? streetPart : '',
+                p.district && p.district !== primary ? p.district : '',
+                p.city && p.city !== primary ? p.city : '',
+                p.state && p.state !== primary ? p.state : '',
+                p.postcode || '',
+                p.country && p.country !== primary ? p.country : ''
+              ].filter(Boolean);
+              const secondary = Array.from(new Set(secondaryParts)).join(', ');
+              const display_name = [primary, secondary].filter(Boolean).join(', ');
+              return {
+                display_name,
+                primary,
+                secondary,
+                lon: coords[0],
+                lat: coords[1],
+                address: {
+                  country_code: p.countrycode ? String(p.countrycode).toLowerCase() : undefined,
+                  country: p.country || undefined
+                }
+              };
+            })
+          );
+          if (mapped.length > 0) return mapped;
+        }
+      }
+    } catch {}
+
+    // 2. ArcGIS World Geocoder
+    try {
+      const bias = hasBias ? `&location=${encodeURIComponent(`${lonNum},${latNum}`)}` : '';
+      const r = await fetchWithTimeout(
+        `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(qText)}&f=json&outFields=PlaceName,City,Region,Country,LongLabel&maxLocations=6${bias}`,
+        { 'User-Agent': 'NewGiGsLocator/1.0' }
+      );
+      if (r.ok) {
+        anyProviderSucceeded = true;
+        const data = await r.json() as any;
+        if (Array.isArray(data?.candidates) && data.candidates.length > 0) {
+          const mapped = normalize(
+            data.candidates.map((c: any) => {
+              const label = String(c?.attributes?.LongLabel || c?.address || '').trim();
+              const parts = label.split(',').map((p: string) => p.trim()).filter(Boolean);
+              const primary = String(c?.attributes?.PlaceName || parts[0] || label);
+              const secondary = parts.slice(1).join(', ');
+              return {
+                display_name: label,
+                primary,
+                secondary,
+                lat: c?.location?.y,
+                lon: c?.location?.x,
+                address: { country: c?.attributes?.Country || undefined }
+              };
+            })
+          );
+          if (mapped.length > 0) return mapped;
+        }
+      }
+    } catch {}
+
+    // 3. Nominatim (OSM)
+    try {
+      const r = await fetchWithTimeout(
+        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(qText)}`,
+        { 'User-Agent': 'NewGiGsLocator/1.0', 'Accept-Language': 'en' }
+      );
+      if (r.ok) {
+        anyProviderSucceeded = true;
+        const data = await r.json() as any;
+        if (Array.isArray(data) && data.length > 0) {
+          const mapped = normalize(data);
+          if (mapped.length > 0) return mapped;
+        }
+      }
+    } catch {}
+
+    // 4. Open-Meteo Geocoding
+    try {
+      const r = await fetchWithTimeout(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(qText)}&count=6&language=en&format=json`,
+        { 'User-Agent': 'NewGiGsLocator/1.0' }
+      );
+      if (r.ok) {
+        anyProviderSucceeded = true;
+        const data = await r.json() as any;
+        if (Array.isArray(data?.results) && data.results.length > 0) {
+          const mapped = normalize(
+            data.results.map((item: any) => {
+              const primary = String(item.name || '').trim();
+              const secondary = Array.from(
+                new Set([item.admin2, item.admin1, item.country].map((v: any) => String(v || '').trim()).filter((v: string) => v && v !== primary))
+              ).join(', ');
+              return {
+                display_name: [primary, secondary].filter(Boolean).join(', '),
+                primary,
+                secondary,
+                lat: item.latitude,
+                lon: item.longitude,
+                address: {
+                  country_code: item.country_code ? String(item.country_code).toLowerCase() : undefined,
+                  country: item.country || undefined
+                }
+              };
+            })
+          );
+          if (mapped.length > 0) return mapped;
+        }
+      }
+    } catch {}
+
+    return [];
+  };
+
+  let results = await searchOnce(rawQ);
+  if (results.length === 0 && rawQ.includes(',')) {
+    const firstPart = rawQ.split(',')[0].trim();
+    if (firstPart.length >= 2) {
+      results = await searchOnce(firstPart);
+    }
+  }
+
+  return res.json({ results, failed: !anyProviderSucceeded && results.length === 0 });
+});
+
 // Setup Vite middleware in development or static serve in production
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
