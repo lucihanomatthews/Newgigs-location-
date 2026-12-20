@@ -1730,6 +1730,13 @@ export default function App() {
   const [serviceDescription, setServiceDescription] = useState('');
   const [locationInput, setLocationInput] = useState('');
   const [locationSuggestions, setLocationSuggestions] = useState<any[]>([]);
+  const [isLoadingLocationSuggestions, setIsLoadingLocationSuggestions] = useState(false);
+  const [locationSearchPerformed, setLocationSearchPerformed] = useState(false);
+  const [locationInputFocused, setLocationInputFocused] = useState(false);
+  const [selectedGigCoords, setSelectedGigCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const locationDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const locationAbortRef = useRef<AbortController | null>(null);
+  const locationSuggestionsCacheRef = useRef<Record<string, any[]>>({});
   const [contactInfo, setContactInfo] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [nearbyGigsDrawerOpen, setNearbyGigsDrawerOpen] = useState(false);
@@ -3964,6 +3971,14 @@ export default function App() {
       alert(`Your referral account is currently frozen${myReferralRecord.frozenReason ? `: ${myReferralRecord.frozenReason}` : '. Please contact your referrer.'}`);
       return;
     }
+    if (locationDebounceRef.current) {
+      clearTimeout(locationDebounceRef.current);
+      locationDebounceRef.current = null;
+    }
+    if (locationAbortRef.current) {
+      locationAbortRef.current.abort();
+      locationAbortRef.current = null;
+    }
     setEditingService(null);
     setTrade('Construction');
     setProviderName(userProfile.name && userProfile.surname ? `${userProfile.name} ${userProfile.surname}` : '');
@@ -3973,10 +3988,22 @@ export default function App() {
     setGigBudget('');
     setGigScheduledPublishAt('');
     setLocationSuggestions([]);
+    setIsLoadingLocationSuggestions(false);
+    setLocationSearchPerformed(false);
+    setLocationInputFocused(false);
+    setSelectedGigCoords(null);
     setCreateModalOpen(true);
   };
 
   const handleOpenEditService = (service: ServiceItem) => {
+    if (locationDebounceRef.current) {
+      clearTimeout(locationDebounceRef.current);
+      locationDebounceRef.current = null;
+    }
+    if (locationAbortRef.current) {
+      locationAbortRef.current.abort();
+      locationAbortRef.current = null;
+    }
     setEditingService(service);
     setTrade(service.trade || 'Construction');
     setProviderName(service.name || '');
@@ -3986,24 +4013,144 @@ export default function App() {
     setGigBudget(service.budget || '');
     setGigScheduledPublishAt(service.scheduledPublishAt || '');
     setLocationSuggestions([]);
+    setIsLoadingLocationSuggestions(false);
+    setLocationSearchPerformed(false);
+    setLocationInputFocused(false);
+    setSelectedGigCoords(isFinite(Number(service.lat)) && isFinite(Number(service.lng)) ? { lat: Number(service.lat), lng: Number(service.lng) } : null);
     setCreateModalOpen(true);
   };
 
-  const handleLocationInputChange = async (val: string) => {
+  const normalizeGigLocationSuggestions = (items: any[]): any[] => {
+    const seen = new Set<string>();
+    const normalized: any[] = [];
+    for (const item of items) {
+      const display = String(item.display_name || '').trim();
+      if (!display) continue;
+      const key = display.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const parts = display.split(',').map((p: string) => p.trim()).filter(Boolean);
+      const primary = String(item.primary || parts[0] || display);
+      const secondary = String(item.secondary || parts.slice(1).join(', '));
+      normalized.push({
+        ...item,
+        display_name: display,
+        primary,
+        secondary
+      });
+      if (normalized.length >= 6) break;
+    }
+    return normalized;
+  };
+
+  const handleLocationInputChange = (val: string) => {
     setLocationInput(val);
-    if (val.length < 3) {
+    setSelectedGigCoords(null);
+    setLocationInputFocused(true);
+
+    if (locationDebounceRef.current) {
+      clearTimeout(locationDebounceRef.current);
+      locationDebounceRef.current = null;
+    }
+    if (locationAbortRef.current) {
+      locationAbortRef.current.abort();
+      locationAbortRef.current = null;
+    }
+
+    const trimmed = val.trim();
+    if (trimmed.length < 2) {
       setLocationSuggestions([]);
+      setIsLoadingLocationSuggestions(false);
+      setLocationSearchPerformed(false);
       return;
     }
-    try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(val)}`);
-      const data = await res.json();
-      if (data && data.length > 0) {
-        setLocationSuggestions(data.slice(0, 5));
-      }
-    } catch (err) {
-      console.error('Suggestion error:', err);
+
+    const cacheKey = trimmed.toLowerCase();
+    const cached = locationSuggestionsCacheRef.current[cacheKey];
+    if (cached) {
+      setLocationSuggestions(cached);
+      setIsLoadingLocationSuggestions(false);
+      setLocationSearchPerformed(true);
+      return;
     }
+
+    setIsLoadingLocationSuggestions(true);
+    setLocationSearchPerformed(false);
+
+    locationDebounceRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      locationAbortRef.current = controller;
+      let results: any[] = [];
+
+      // Try Photon (fast, CORS-friendly OpenStreetMap autocomplete with location bias)
+      try {
+        const bias =
+          userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
+            ? `&lat=${userLatLng[0]}&lon=${userLatLng[1]}`
+            : '';
+        const photonRes = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=6${bias}`,
+          { signal: controller.signal }
+        );
+        if (photonRes.ok) {
+          const photonData = await photonRes.json();
+          if (Array.isArray(photonData?.features) && photonData.features.length > 0) {
+            results = normalizeGigLocationSuggestions(
+              photonData.features.map((f: any) => {
+                const p = f?.properties || {};
+                const coords = Array.isArray(f?.geometry?.coordinates) ? f.geometry.coordinates : [];
+                const streetPart = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+                const primary = p.name || streetPart || p.city || p.district || p.state || '';
+                const secondaryParts = [
+                  p.name && streetPart ? streetPart : '',
+                  p.district && p.district !== primary ? p.district : '',
+                  p.city && p.city !== primary ? p.city : '',
+                  p.state && p.state !== primary ? p.state : '',
+                  p.postcode || '',
+                  p.country && p.country !== primary ? p.country : ''
+                ].filter(Boolean);
+                const uniqueSecondary = Array.from(new Set(secondaryParts));
+                const secondary = uniqueSecondary.join(', ');
+                const display_name = [primary, secondary].filter(Boolean).join(', ');
+                return {
+                  display_name,
+                  primary,
+                  secondary,
+                  lon: coords[0],
+                  lat: coords[1]
+                };
+              })
+            );
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+
+      // Fallback to Nominatim if Photon returned no results or failed
+      if (results.length === 0 && !controller.signal.aborted) {
+        try {
+          const nomRes = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(trimmed)}`,
+            { signal: controller.signal }
+          );
+          if (nomRes.ok) {
+            const nomData = await nomRes.json();
+            if (Array.isArray(nomData) && nomData.length > 0) {
+              results = normalizeGigLocationSuggestions(nomData);
+            }
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError') return;
+        }
+      }
+
+      if (controller.signal.aborted) return;
+      locationSuggestionsCacheRef.current[cacheKey] = results;
+      setLocationSuggestions(results);
+      setLocationSearchPerformed(true);
+      setIsLoadingLocationSuggestions(false);
+    }, 280);
   };
 
   const handleAutoDetectGigLocation = () => {
@@ -4011,10 +4158,19 @@ export default function App() {
       alert('Geolocation is not supported by your browser.');
       return;
     }
+    if (locationDebounceRef.current) {
+      clearTimeout(locationDebounceRef.current);
+      locationDebounceRef.current = null;
+    }
+    if (locationAbortRef.current) {
+      locationAbortRef.current.abort();
+      locationAbortRef.current = null;
+    }
     setIsAutoDetectingGigLoc(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const { latitude, longitude } = pos.coords;
+        setSelectedGigCoords({ lat: latitude, lng: longitude });
         try {
           const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
           const data = await res.json();
@@ -4024,6 +4180,8 @@ export default function App() {
             setLocationInput(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
           }
           setLocationSuggestions([]);
+          setLocationSearchPerformed(false);
+          setIsLoadingLocationSuggestions(false);
         } catch {
           setLocationInput(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
         } finally {
@@ -4145,13 +4303,13 @@ export default function App() {
 
     setIsCreating(true);
 
-    let lat = editingService ? editingService.lat : defaultCenter[0];
-    let lng = editingService ? editingService.lng : defaultCenter[1];
+    let lat = selectedGigCoords ? selectedGigCoords.lat : (editingService ? editingService.lat : defaultCenter[0]);
+    let lng = selectedGigCoords ? selectedGigCoords.lng : (editingService ? editingService.lng : defaultCenter[1]);
 
-    const shouldGeocode = !editingService || locationInput.trim() !== editingService.location;
+    const shouldGeocode = !selectedGigCoords && (!editingService || locationInput.trim() !== editingService.location);
     if (shouldGeocode) {
       try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(locationInput)}`);
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(locationInput)}`);
         const data = await res.json();
         if (data && data.length > 0) {
           const parsedLat = parseFloat(data[0].lat);
@@ -4235,6 +4393,10 @@ export default function App() {
     setLocationInput('');
     setContactInfo('');
     setLocationSuggestions([]);
+    setIsLoadingLocationSuggestions(false);
+    setLocationSearchPerformed(false);
+    setLocationInputFocused(false);
+    setSelectedGigCoords(null);
 
     setSuccessModalOpen(true);
   };
@@ -10171,7 +10333,7 @@ export default function App() {
               </div>
 
               {/* Location with Suggestions & GPS Auto-detect */}
-              <div style={{ position: 'relative' }}>
+              <div style={{ position: 'relative', zIndex: 40 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Chosen Location (City, Area, or Address)</label>
                   <button
@@ -10187,28 +10349,103 @@ export default function App() {
                     {isAutoDetectingGigLoc ? 'Detecting...' : 'Use Current GPS'}
                   </button>
                 </div>
-                <input
-                  type="text"
-                  required
-                  value={locationInput}
-                  onChange={(e) => handleLocationInputChange(e.target.value)}
-                  placeholder="e.g. London, UK or Ontario, Canada"
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                />
-                {locationSuggestions.length > 0 && (
-                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '12px', marginTop: '4px', zIndex: 10, boxShadow: '0 10px 25px rgba(0,0,0,0.1)', overflow: 'hidden' }}>
-                    {locationSuggestions.map((s, idx) => (
-                      <div
-                        key={idx}
-                        onClick={() => {
-                          setLocationInput(s.display_name);
-                          setLocationSuggestions([]);
-                        }}
-                        style={{ padding: '10px 14px', fontSize: '13px', color: '#1e293b', cursor: 'pointer', borderBottom: idx < locationSuggestions.length - 1 ? '1px solid #f1f5f9' : 'none' }}
-                      >
-                        📍 {s.display_name}
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="off"
+                    value={locationInput}
+                    onFocus={() => {
+                      setLocationInputFocused(true);
+                      if (locationInput.trim().length >= 2 && locationSuggestions.length === 0 && !isLoadingLocationSuggestions) {
+                        handleLocationInputChange(locationInput);
+                      }
+                    }}
+                    onBlur={() => {
+                      setTimeout(() => setLocationInputFocused(false), 180);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setLocationInputFocused(false);
+                      }
+                    }}
+                    onChange={(e) => handleLocationInputChange(e.target.value)}
+                    placeholder="e.g. London, UK or Ontario, Canada"
+                    style={{ width: '100%', padding: '10px 36px 10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                  {isLoadingLocationSuggestions ? (
+                    <Loader2 style={{ position: 'absolute', right: '11px', top: '50%', transform: 'translateY(-50%)', width: '16px', height: '16px', color: '#2563eb', animation: 'spin 1s linear infinite', pointerEvents: 'none' }} />
+                  ) : locationInput ? (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        playClickSound();
+                        handleLocationInputChange('');
+                      }}
+                      aria-label="Clear location"
+                      style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <X style={{ width: '15px', height: '15px' }} />
+                    </button>
+                  ) : null}
+                </div>
+                {locationInputFocused && locationInput.trim().length >= 2 && (isLoadingLocationSuggestions || locationSuggestions.length > 0 || locationSearchPerformed) && (
+                  <div
+                    role="listbox"
+                    aria-label="Location suggestions"
+                    style={{ position: 'absolute', top: '100%', left: 0, right: 0, backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '14px', marginTop: '6px', zIndex: 50, boxShadow: '0 14px 32px rgba(15, 23, 42, 0.16)', maxHeight: '220px', overflowY: 'auto' }}
+                  >
+                    {isLoadingLocationSuggestions && locationSuggestions.length === 0 ? (
+                      <div style={{ padding: '12px 14px', fontSize: '12.5px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <Loader2 style={{ width: '14px', height: '14px', color: '#2563eb', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
+                        <span>Searching locations...</span>
                       </div>
-                    ))}
+                    ) : locationSuggestions.length > 0 ? (
+                      locationSuggestions.map((s, idx) => (
+                        <button
+                          key={`${s.lat ?? idx}-${s.lon ?? idx}-${idx}`}
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            playClickSound();
+                            setLocationInput(s.display_name);
+                            const parsedLat = parseFloat(s.lat);
+                            const parsedLng = parseFloat(s.lon);
+                            if (isFinite(parsedLat) && isFinite(parsedLng)) {
+                              setSelectedGigCoords({ lat: parsedLat, lng: parsedLng });
+                            } else {
+                              setSelectedGigCoords(null);
+                            }
+                            setLocationSuggestions([]);
+                            setLocationSearchPerformed(false);
+                            setIsLoadingLocationSuggestions(false);
+                            setLocationInputFocused(false);
+                          }}
+                          style={{ width: '100%', textAlign: 'left', backgroundColor: '#ffffff', border: 'none', borderBottom: idx < locationSuggestions.length - 1 ? '1px solid #f1f5f9' : 'none', padding: '10px 14px', cursor: 'pointer', display: 'flex', alignItems: 'flex-start', gap: '9px' }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
+                        >
+                          <MapPin style={{ width: '15px', height: '15px', color: '#2563eb', flexShrink: 0, marginTop: '2px' }} />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {s.primary || s.display_name}
+                            </div>
+                            {s.secondary && (
+                              <div style={{ fontSize: '11.5px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '1px' }}>
+                                {s.secondary}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      ))
+                    ) : (
+                      <div style={{ padding: '12px 14px', fontSize: '12.5px', color: '#64748b' }}>
+                        No matching locations found. Try a broader city or area name.
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
