@@ -1796,9 +1796,14 @@ export default function App() {
   const routeIndexRef = useRef<number>(0);
   const navGenerationRef = useRef<number>(0);
   const activeHireRequestRef = useRef<HireRequest | null>(null);
+  const navigationActiveRef = useRef<boolean>(false);
   useEffect(() => {
     activeHireRequestRef.current = activeHireRequest;
   }, [activeHireRequest]);
+  useEffect(() => {
+    navigationActiveRef.current = navigationActive;
+    updateAllMapMarkersRef.current();
+  }, [navigationActive]);
 
   // Cancellation Modal State
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -3491,7 +3496,7 @@ export default function App() {
       updateAllMapMarkersRef.current();
     }, 90);
     return () => clearTimeout(timer);
-  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode, gigsShowAll, nowTickMs]);
+  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode, gigsShowAll, nowTickMs, navigationActive]);
 
   // Auto-advance slideshow for Market item pins on the map AND the focused map slideshow preview card
   useEffect(() => {
@@ -3563,6 +3568,29 @@ export default function App() {
     serviceMarkersRef.current = {};
     Object.values(marketMarkersRef.current).forEach(m => m.remove());
     marketMarkersRef.current = {};
+
+    if (navigationActive) {
+      if (markerRef.current && map.hasLayer(markerRef.current)) {
+        try { map.removeLayer(markerRef.current); } catch {}
+      }
+      if (accuracyCircleRef.current && map.hasLayer(accuracyCircleRef.current)) {
+        try { map.removeLayer(accuracyCircleRef.current); } catch {}
+      }
+      if (searchAreaMarkerRef.current && map.hasLayer(searchAreaMarkerRef.current)) {
+        try { map.removeLayer(searchAreaMarkerRef.current); } catch {}
+      }
+      return;
+    }
+
+    if (markerRef.current && !map.hasLayer(markerRef.current)) {
+      try { markerRef.current.addTo(map); } catch {}
+    }
+    if (accuracyCircleRef.current && !map.hasLayer(accuracyCircleRef.current)) {
+      try { accuracyCircleRef.current.addTo(map); } catch {}
+    }
+    if (searchAreaMarkerRef.current && !map.hasLayer(searchAreaMarkerRef.current)) {
+      try { searchAreaMarkerRef.current.addTo(map); } catch {}
+    }
 
     const currentZoom = map.getZoom();
     const scale = getMarkerScaleForZoom(currentZoom);
@@ -3916,9 +3944,15 @@ export default function App() {
       if (markerRef.current) {
         markerRef.current.setIcon(customIcon);
         markerRef.current.setLatLng(latLng);
+        if (!navigationActiveRef.current && !map.hasLayer(markerRef.current)) {
+          try { markerRef.current.addTo(map); } catch {}
+        }
       } else {
-        const marker = L.marker(latLng, { icon: customIcon }).addTo(map);
+        const marker = L.marker(latLng, { icon: customIcon });
         marker.bindPopup(`<b>Your Location (${currentProfile.name} ${currentProfile.surname})</b>`);
+        if (!navigationActiveRef.current) {
+          marker.addTo(map);
+        }
         markerRef.current = marker;
       }
 
@@ -3926,6 +3960,9 @@ export default function App() {
       if (accuracyCircleRef.current) {
         accuracyCircleRef.current.setLatLng(latLng);
         accuracyCircleRef.current.setRadius(validAccuracy);
+        if (!navigationActiveRef.current && !map.hasLayer(accuracyCircleRef.current)) {
+          try { accuracyCircleRef.current.addTo(map); } catch {}
+        }
       } else {
         const circle = L.circle(latLng, {
           radius: validAccuracy,
@@ -3933,7 +3970,10 @@ export default function App() {
           fillColor: '#3b82f6',
           fillOpacity: 0.15,
           weight: 1,
-        }).addTo(map);
+        });
+        if (!navigationActiveRef.current) {
+          circle.addTo(map);
+        }
         accuracyCircleRef.current = circle;
       }
 
@@ -6695,8 +6735,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Collapsible Search Bar Popup with Suggestions (all map icons hidden while searching) */}
-          {searchOpen && (
+          {/* Collapsible Search Bar Popup with Suggestions (all map icons hidden while searching or navigating) */}
+          {searchOpen && !navigationActive && (
             <div style={{ position: 'absolute', top: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))', left: '16px', right: '16px', zIndex: 1500, transform: 'translate3d(0, 0, 0)', maxWidth: '520px', margin: '0 auto' }}>
               <form onSubmit={handleSearchSubmit} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(12px)', borderRadius: '9999px', padding: '8px 10px 8px 16px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.2)', border: '1px solid rgba(255, 255, 255, 0.8)' }}>
                 <input
@@ -6751,7 +6791,7 @@ export default function App() {
           )}
 
           {/* Post-Search Question Card: Ask if user wants to see items & services in searched location */}
-          {searchedLocationPrompt && !searchOpen && (
+          {searchedLocationPrompt && !searchOpen && !navigationActive && (
             <div style={{ position: 'absolute', top: '74px', left: '50%', transform: 'translateX(-50%)', zIndex: 1030, width: '90%', maxWidth: '390px', backgroundColor: 'rgba(255, 255, 255, 0.97)', backdropFilter: 'blur(14px)', borderRadius: '20px', padding: '16px', boxShadow: '0 18px 40px rgba(15, 23, 42, 0.28)', border: '1.5px solid #bfdbfe', animation: 'bounceIn 0.35s ease-out', boxSizing: 'border-box' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', marginBottom: '10px' }}>
                 <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -6882,8 +6922,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Bottom-Right Map Controls positioned safely above bottom menu bar (hidden while searching) */}
-          {!searchOpen && (
+          {/* Bottom-Right Map Controls positioned safely above bottom menu bar (hidden while searching or navigating) */}
+          {!searchOpen && !navigationActive && (
             <div style={{ position: 'absolute', bottom: '76px', right: '24px', zIndex: 1400, transform: 'translate3d(0, 0, 0)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {/* Satellite View Toggle Bubble */}
               <button
@@ -7225,7 +7265,7 @@ export default function App() {
           })()}
 
           {/* AVAILABLE NEARBY GIGS SHEET (Toggled by clicking GiGs icon in the bottom menu bar) */}
-          {nearbyGigsDrawerOpen && activeTab === 'gigs' && (
+          {nearbyGigsDrawerOpen && activeTab === 'gigs' && !navigationActive && (
             <>
               {/* Subtle backdrop over map */}
               <div
@@ -15559,6 +15599,24 @@ export default function App() {
                 <rect x="9.6" y="13.8" width="4.8" height="5.7" rx="1.1" fill={primary} />
                 <path d="M3.2 8.2L5 4.5h14l1.8 3.7c.4.9-.2 2-1.2 2h-.4c-.9 0-1.6-.6-1.8-1.4-.2.8-.9 1.4-1.8 1.4s-1.6-.6-1.8-1.4c-.2.8-.9 1.4-1.8 1.4s-1.6-.6-1.8-1.4c-.2.8-.9 1.4-1.8 1.4s-1.6-.6-1.8-1.4c-.2.8-.9 1.4-1.8 1.4h-.4c-1 0-1.6-1.1-1.2-2z" fill={primary} />
               </svg>
+            );
+          }
+
+          if (userProfile.selfieUrl) {
+            return (
+              <img
+                src={userProfile.selfieUrl}
+                alt="Profile"
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '50%',
+                  objectFit: 'cover',
+                  display: 'block',
+                  border: active ? '2px solid #000000' : '1.5px solid #a1a1aa',
+                  boxSizing: 'border-box'
+                }}
+              />
             );
           }
 
