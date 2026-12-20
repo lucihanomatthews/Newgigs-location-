@@ -1451,6 +1451,123 @@ export default function App() {
     notificationSoundEnabledRef.current = notificationSoundEnabled;
   }, [notificationsEnabled, notifyServicesEnabled, notifyItemsEnabled, notificationSoundEnabled]);
 
+  const hireBellAudioCtxRef = useRef<AudioContext | null>(null);
+
+  const getOrCreateAudioCtx = (): AudioContext | null => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!hireBellAudioCtxRef.current || hireBellAudioCtxRef.current.state === 'closed') {
+        hireBellAudioCtxRef.current = new AudioCtx();
+      }
+      if (hireBellAudioCtxRef.current.state === 'suspended') {
+        hireBellAudioCtxRef.current.resume().catch(() => {});
+      }
+      return hireBellAudioCtxRef.current;
+    } catch {
+      return null;
+    }
+  };
+
+  // Unlock Web Audio on first user interaction so loud incoming hire bells play reliably
+  useEffect(() => {
+    const unlockAudio = () => {
+      getOrCreateAudioCtx();
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+    };
+  }, []);
+
+  const playLoudHireRequestBell = () => {
+    if (!soundEnabledRef.current) return;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([220, 90, 220]);
+      }
+    } catch {}
+    try {
+      const ctx = getOrCreateAudioCtx();
+      if (!ctx) return;
+
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+      compressor.knee.setValueAtTime(10, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.002, ctx.currentTime);
+      compressor.release.setValueAtTime(0.18, ctx.currentTime);
+
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(0.95, ctx.currentTime);
+      compressor.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      // Authentic cast-brass bell inharmonic partial ratios (higher partials decay faster)
+      const partials: Array<{ ratio: number; amp: number; decay: number; detuneHz: number }> = [
+        { ratio: 1.0, amp: 0.42, decay: 1.75, detuneHz: 0 },
+        { ratio: 1.0, amp: 0.22, decay: 1.65, detuneHz: 2.2 },
+        { ratio: 1.504, amp: 0.24, decay: 1.3, detuneHz: -1.4 },
+        { ratio: 2.0, amp: 0.34, decay: 1.15, detuneHz: 0 },
+        { ratio: 2.0, amp: 0.16, decay: 1.05, detuneHz: 3.1 },
+        { ratio: 2.756, amp: 0.22, decay: 0.78, detuneHz: -2.0 },
+        { ratio: 4.07, amp: 0.16, decay: 0.52, detuneHz: 2.5 },
+        { ratio: 5.404, amp: 0.09, decay: 0.32, detuneHz: 0 }
+      ];
+
+      // Pre-generate crisp metallic striker noise burst buffer
+      const noiseLen = Math.floor(ctx.sampleRate * 0.035);
+      const noiseBuffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+      const noiseData = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < noiseLen; i++) {
+        noiseData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.008));
+      }
+
+      const strikeBell = (startOffset: number, baseFreq: number, intensity: number) => {
+        const t0 = ctx.currentTime + startOffset;
+
+        // Sharp clapper metallic strike impact
+        const noiseSrc = ctx.createBufferSource();
+        noiseSrc.buffer = noiseBuffer;
+        const hpFilter = ctx.createBiquadFilter();
+        hpFilter.type = 'bandpass';
+        hpFilter.frequency.setValueAtTime(3600, t0);
+        hpFilter.Q.setValueAtTime(1.4, t0);
+        const strikeGain = ctx.createGain();
+        strikeGain.gain.setValueAtTime(0.45 * intensity, t0);
+        strikeGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.04);
+        noiseSrc.connect(hpFilter);
+        hpFilter.connect(strikeGain);
+        strikeGain.connect(compressor);
+        noiseSrc.start(t0);
+        noiseSrc.stop(t0 + 0.045);
+
+        // Resonant ringing bell partials
+        partials.forEach((p) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(baseFreq * p.ratio + p.detuneHz, t0);
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.linearRampToValueAtTime(p.amp * intensity, t0 + 0.004);
+          gain.gain.exponentialRampToValueAtTime(0.0008, t0 + p.decay);
+          osc.connect(gain);
+          gain.connect(compressor);
+          osc.start(t0);
+          osc.stop(t0 + p.decay + 0.05);
+        });
+      };
+
+      // Urgent double brass bell ring (loud resonant ding-ding!)
+      strikeBell(0, 987.77, 1.0);
+      strikeBell(0.28, 987.77, 1.05);
+    } catch {
+      // Ignore autoplay errors silently
+    }
+  };
+
   const playNotificationBellSound = () => {
     if (!notificationSoundEnabledRef.current || !soundEnabledRef.current) return;
     try {
@@ -1804,6 +1921,16 @@ export default function App() {
     navigationActiveRef.current = navigationActive;
     updateAllMapMarkersRef.current();
   }, [navigationActive]);
+
+  // Ring loud realistic bell immediately and repeat while incoming hire request popup is visible
+  useEffect(() => {
+    if (!incomingHireRequest?.id) return;
+    playLoudHireRequestBell();
+    const repeatTimer = setInterval(() => {
+      playLoudHireRequestBell();
+    }, 3200);
+    return () => clearInterval(repeatTimer);
+  }, [incomingHireRequest?.id]);
 
   // Cancellation Modal State
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -12885,7 +13012,8 @@ export default function App() {
               </div>
             )}
 
-            <span style={{ display: 'inline-block', backgroundColor: '#dbeafe', color: '#1d4ed8', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '9999px', marginBottom: '8px' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fcd34d', fontSize: '11px', fontWeight: 700, padding: '4px 11px', borderRadius: '9999px', marginBottom: '8px' }}>
+              <Bell style={{ width: '13px', height: '13px', animation: 'bellDance 0.9s ease-in-out infinite', transformOrigin: 'top center' }} />
               {incomingHireRequest.requestKind === 'gig_application' ? 'New GiG Application' : 'New GiG Hire Request'}
             </span>
             <h3 style={{ fontSize: '19px', fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>
