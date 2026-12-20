@@ -81,6 +81,7 @@ function handleSnapshotError(error: unknown, context: string) {
 
 interface ServiceItem {
   id: string;
+  postType?: 'service' | 'gig';
   trade: string;
   name: string;
   description?: string;
@@ -101,6 +102,10 @@ interface ServiceItem {
   providerLogo?: string;
   userId?: string;
   createdAt?: string;
+}
+
+function isGigPostItem(item: ServiceItem): boolean {
+  return item.postType === 'gig' || (!item.postType && Boolean(item.budget || item.scheduledPublishAt));
 }
 
 interface PostNotification {
@@ -633,6 +638,7 @@ const MARKET_ITEM_CATEGORIES = [
 
 interface HireRequest {
   id: string;
+  requestKind?: 'hire' | 'gig_application';
   serviceId: string;
   serviceName: string;
   serviceTrade?: string;
@@ -932,6 +938,7 @@ export default function App() {
   const [splashFadingOut, setSplashFadingOut] = useState(false);
   const [splashWallpaperError, setSplashWallpaperError] = useState(false);
   const [showTrustBoard, setShowTrustBoard] = useState(false);
+  const isVerifiedSessionRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
 
@@ -941,7 +948,10 @@ export default function App() {
     }, 4550);
     const hideTimer = setTimeout(() => {
       setShowLaunchSplash(false);
-      setShowTrustBoard(true);
+      // Skip the Trust Board for returning already-verified users so Welcome Back shows immediately
+      if (!isVerifiedSessionRef.current) {
+        setShowTrustBoard(true);
+      }
       if (mapInstanceRef.current) {
         try {
           mapInstanceRef.current.invalidateSize();
@@ -1740,11 +1750,15 @@ export default function App() {
   const locationSuggestionsCacheRef = useRef<Record<string, any[]>>({});
   const [contactInfo, setContactInfo] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [createPostType, setCreatePostType] = useState<'service' | 'gig'>('gig');
   const [nearbyGigsDrawerOpen, setNearbyGigsDrawerOpen] = useState(false);
   const [nearbyGigsSearchQuery, setNearbyGigsSearchQuery] = useState('');
   const [isAutoDetectingGigLoc, setIsAutoDetectingGigLoc] = useState(false);
   const [gigBudget, setGigBudget] = useState('');
   const [gigScheduledPublishAt, setGigScheduledPublishAt] = useState('');
+  const [appliedGigIds, setAppliedGigIds] = useState<string[]>([]);
+  const [incomingGigApplications, setIncomingGigApplications] = useState<HireRequest[]>([]);
+  const [applyingGigId, setApplyingGigId] = useState<string | null>(null);
 
   // Success Congratulatory Pop-up State
   const [successModalOpen, setSuccessModalOpen] = useState(false);
@@ -1833,7 +1847,12 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // Trigger Welcome Back Pop-Up for returning signed-in verified users after splash & trust board
+  // Keep ref in sync so the launch splash timer knows whether the user is already verified
+  useEffect(() => {
+    isVerifiedSessionRef.current = Boolean(currentUid && userProfile.isVerified);
+  }, [currentUid, userProfile.isVerified]);
+
+  // Trigger Welcome Back Pop-Up for returning signed-in verified users after splash
   useEffect(() => {
     if (showLaunchSplash || showTrustBoard) return;
     if (!authResolved || !currentUid || !userProfile.isVerified) return;
@@ -1847,6 +1866,17 @@ export default function App() {
     });
     setWelcomeBackModalOpen(true);
   }, [showLaunchSplash, showTrustBoard, authResolved, currentUid, userProfile.isVerified, userProfile.name, userProfile.selfieUrl]);
+
+  // Keep Welcome Back greeting details updated if profile finishes loading right after opening
+  useEffect(() => {
+    if (!welcomeBackModalOpen || !userProfile.isVerified) return;
+    const displayName = userProfile.name?.trim() || auth.currentUser?.displayName?.split(' ')[0] || 'Friend';
+    const nextSelfie = userProfile.selfieUrl || auth.currentUser?.photoURL || null;
+    setWelcomeBackUser(prev => {
+      if (prev && prev.name === displayName && prev.selfieUrl === nextSelfie) return prev;
+      return { name: displayName, selfieUrl: nextSelfie };
+    });
+  }, [welcomeBackModalOpen, userProfile.isVerified, userProfile.name, userProfile.selfieUrl]);
 
   // Auto-dismiss Welcome Back Pop-Up smoothly after 5 seconds if not manually closed
   useEffect(() => {
@@ -2404,6 +2434,9 @@ export default function App() {
       setAuthResolved(true);
       if (!firebaseUser) {
         hasAutoRoutedRegisteredRef.current = false;
+        isVerifiedSessionRef.current = false;
+        setAppliedGigIds([]);
+        setIncomingGigApplications([]);
         setAuthStep('signin');
         setActiveTab('profile');
         setBankTransferDetails({ ...EMPTY_BANK_DETAILS });
@@ -2440,6 +2473,8 @@ export default function App() {
           }
           if (parsed.isVerified) {
             cachedVerified = true;
+            isVerifiedSessionRef.current = true;
+            setShowTrustBoard(false);
             setAuthStep('verified_profile');
             setRegistrationGateNotice('');
             if (!hasAutoRoutedRegisteredRef.current) {
@@ -2514,6 +2549,8 @@ export default function App() {
             setCustomMilesInput(String(mergedData.nearbyMilesRadius));
           }
           if (mergedData.isVerified) {
+            isVerifiedSessionRef.current = true;
+            setShowTrustBoard(false);
             setAuthStep('verified_profile');
             if (mergedData.isFrozen && !isMainAdminEmail(firebaseUser.email)) {
               setRegistrationGateNotice(`Your account is frozen after receiving 3 referral response warnings. Please contact ${MAIN_ADMIN_DISPLAY_NAME} for review.`);
@@ -2822,12 +2859,30 @@ export default function App() {
     };
   }, [referralsMenuOpen, referralsPhoneSubView, userProfile?.referredBy, referrerBankDetails]);
 
-  // Real-time synchronization of hireRequests for active user
+  // Real-time synchronization of hireRequests & gig applications for active user
   useEffect(() => {
     if (!currentUid) return;
     const unsub = onSnapshot(collection(db, 'hireRequests'), (snapshot) => {
+      const nextAppliedGigIds: string[] = [];
+      const nextIncomingApps: HireRequest[] = [];
+      snapshot.docs.forEach((d) => {
+        const row = { id: d.id, ...d.data() } as HireRequest;
+        if (row.requestKind === 'gig_application' && row.status !== 'cancelled' && row.status !== 'declined') {
+          if (row.clientId === currentUid && row.serviceId && !nextAppliedGigIds.includes(row.serviceId)) {
+            nextAppliedGigIds.push(row.serviceId);
+          }
+          if (row.serviceProviderId === currentUid) {
+            nextIncomingApps.push(row);
+          }
+        }
+      });
+      setAppliedGigIds(nextAppliedGigIds);
+      setIncomingGigApplications(nextIncomingApps);
+
       snapshot.docChanges().forEach((change) => {
         const data = { id: change.doc.id, ...change.doc.data() } as HireRequest;
+        // Skip gig applications so they do not trigger the live hire road-navigation popup
+        if (data.requestKind === 'gig_application') return;
         
         // If current user is client
         if (data.clientId === currentUid) {
@@ -3958,7 +4013,7 @@ export default function App() {
     }, 400);
   };
 
-  const handleCreateService = () => {
+  const handleCreateService = (postType: 'service' | 'gig' = 'service') => {
     if (!userProfile.isVerified) {
       setActiveTab('profile');
       alert('Please complete sign-in and face selfie verification first.');
@@ -3980,6 +4035,7 @@ export default function App() {
       locationAbortRef.current.abort();
       locationAbortRef.current = null;
     }
+    setCreatePostType(postType);
     setEditingService(null);
     setTrade('Construction');
     setProviderName(userProfile.name && userProfile.surname ? `${userProfile.name} ${userProfile.surname}` : '');
@@ -4006,6 +4062,7 @@ export default function App() {
       locationAbortRef.current.abort();
       locationAbortRef.current = null;
     }
+    setCreatePostType(isGigPostItem(service) ? 'gig' : 'service');
     setEditingService(service);
     setTrade(service.trade || 'Construction');
     setProviderName(service.name || '');
@@ -4467,33 +4524,36 @@ export default function App() {
     if (editingService) {
       try {
         await updateDoc(doc(db, 'services', editingService.id), {
+          postType: createPostType,
           trade,
           name: providerName.trim(),
           description: serviceDescription.trim(),
           location: locationInput.trim(),
           contact: contactInfo.trim(),
-          budget: gigBudget.trim() || undefined,
-          scheduledPublishAt: gigScheduledPublishAt || undefined,
+          budget: createPostType === 'gig' ? gigBudget.trim() : '',
+          scheduledPublishAt: createPostType === 'gig' ? (gigScheduledPublishAt || '') : '',
           lat,
           lng
         });
-        setSuccessMessage('Your service has been updated!');
+        setSuccessMessage(createPostType === 'gig' ? 'Your GiG post has been updated!' : 'Your service has been updated!');
       } catch (err) {
         console.warn('Update service error:', err);
-        alert('Could not update this service. Please make sure you are signed in as its owner.');
+        alert('Could not update this listing. Please make sure you are signed in as its owner.');
         setIsCreating(false);
         return;
       }
     } else {
-      const isScheduledFuture = gigScheduledPublishAt && new Date(gigScheduledPublishAt).getTime() > Date.now();
-      const newService = {
+      const isGig = createPostType === 'gig';
+      const isScheduledFuture = isGig && gigScheduledPublishAt && new Date(gigScheduledPublishAt).getTime() > Date.now();
+      const newService: Record<string, any> = {
+        postType: createPostType,
         trade,
         name: providerName.trim(),
         description: serviceDescription.trim(),
         location: locationInput.trim(),
         contact: contactInfo.trim(),
-        budget: gigBudget.trim() || undefined,
-        scheduledPublishAt: gigScheduledPublishAt || undefined,
+        ...(isGig && gigBudget.trim() ? { budget: gigBudget.trim() } : {}),
+        ...(isGig && gigScheduledPublishAt ? { scheduledPublishAt: gigScheduledPublishAt } : {}),
         lat,
         lng,
         isOnline: !isScheduledFuture,
@@ -4502,25 +4562,27 @@ export default function App() {
         ratingCount: 0,
         ratingTotal: 0,
         completedGigs: 0,
-        providerLogo: userProfile.selfieUrl || undefined,
+        ...(userProfile.selfieUrl ? { providerLogo: userProfile.selfieUrl } : {}),
         userId: auth.currentUser ? auth.currentUser.uid : 'anonymous',
         createdAt: new Date().toISOString()
       };
       await addDoc(collection(db, 'services'), newService);
-      if (isScheduledFuture) {
-        setSuccessMessage(`Your GiG post has been scheduled to automatically go live on the map at ${new Date(gigScheduledPublishAt).toLocaleString()}!`);
+      if (isGig) {
+        if (isScheduledFuture) {
+          setSuccessMessage(`Your GiG post has been scheduled to automatically go live in Available Nearby GiGs at ${new Date(gigScheduledPublishAt).toLocaleString()}!`);
+        } else {
+          setSuccessMessage('Your GiG post is now live in Available Nearby GiGs and pinned to the map so Seekers can apply!');
+        }
+        setActiveTab('gigs');
+        if (mapInstanceRef.current && isFinite(lat) && isFinite(lng)) {
+          setTimeout(() => {
+            try {
+              mapInstanceRef.current?.flyTo([lat, lng], 16, { animate: true, duration: 1 });
+            } catch {}
+          }, 400);
+        }
       } else {
-        setSuccessMessage('Your GiG post has been created and is now pinned to the map at your chosen location for all users to see!');
-      }
-
-      // Switch to GiGs map tab and smoothly fly to the newly created gig's coordinates
-      setActiveTab('gigs');
-      if (mapInstanceRef.current && isFinite(lat) && isFinite(lng)) {
-        setTimeout(() => {
-          try {
-            mapInstanceRef.current?.flyTo([lat, lng], 16, { animate: true, duration: 1 });
-          } catch {}
-        }, 400);
+        setSuccessMessage('Your service is now live in Seekers for users to hire!');
       }
     }
 
@@ -4612,8 +4674,11 @@ export default function App() {
 
       await signOut(auth);
       hasAutoRoutedRegisteredRef.current = false;
+      isVerifiedSessionRef.current = false;
       welcomeBackShownForSessionRef.current = false;
       setWelcomeBackModalOpen(false);
+      setAppliedGigIds([]);
+      setIncomingGigApplications([]);
       setUserProfile({
         email: '',
         name: '',
@@ -4649,10 +4714,74 @@ export default function App() {
     }
   };
 
+  const handleApplyToGig = async (gig: ServiceItem) => {
+    const activeUserId = currentUid || auth.currentUser?.uid;
+    if (!activeUserId || !userProfile.isVerified) {
+      setActiveTab('profile');
+      alert('Please sign in and verify your profile with a face selfie first before applying to GiGs.');
+      return;
+    }
+    if (gig.userId && gig.userId === activeUserId) {
+      alert('You cannot apply to your own GiG post.');
+      return;
+    }
+    if (gig.isOnline === false) {
+      alert('This GiG post is currently closed or unavailable.');
+      return;
+    }
+    if (userProfile.isFrozen && !isMainAdmin) {
+      setActiveTab('profile');
+      alert(userProfile.frozenReason || `Your account is frozen after receiving 3 warnings. Contact ${MAIN_ADMIN_DISPLAY_NAME} to review.`);
+      return;
+    }
+    if (appliedGigIds.includes(gig.id)) {
+      alert('You have already applied to this GiG post.');
+      return;
+    }
+    setApplyingGigId(gig.id);
+    const clientLocation: [number, number] = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
+      ? userLatLng
+      : defaultCenter;
+    try {
+      await addDoc(collection(db, 'hireRequests'), {
+        requestKind: 'gig_application',
+        serviceId: gig.id,
+        serviceName: gig.name,
+        serviceTrade: gig.trade,
+        serviceProviderId: gig.userId || 'provider-generic',
+        serviceProviderLogo: gig.providerLogo || '',
+        clientId: activeUserId,
+        clientName: `${userProfile.name} ${userProfile.surname}`.trim() || 'Seeker',
+        clientEmail: userProfile.email || '',
+        clientSelfieUrl: userProfile.selfieUrl || '',
+        clientLat: clientLocation[0],
+        clientLng: clientLocation[1],
+        destination: gig.location || 'GiG Location',
+        serviceLat: gig.lat,
+        serviceLng: gig.lng,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      setAppliedGigIds(prev => (prev.includes(gig.id) ? prev : [...prev, gig.id]));
+      setSuccessMessage(`Your application for "${gig.name}" has been sent to the GiG poster!`);
+      setSuccessModalOpen(true);
+    } catch (err) {
+      console.warn('Error applying to gig:', err);
+      alert('Could not submit your application right now. Please try again.');
+    } finally {
+      setApplyingGigId(null);
+    }
+  };
+
   const handleHireService = async (service: ServiceItem) => {
+    if (isGigPostItem(service)) {
+      await handleApplyToGig(service);
+      return;
+    }
     const activeUserId = currentUid || auth.currentUser?.uid;
     if (service.userId && service.userId === activeUserId) {
-      alert('You cannot hire your own GiG post.');
+      alert('You cannot hire your own service.');
       return;
     }
     if (service.isOnline === false) {
@@ -4958,7 +5087,7 @@ export default function App() {
   };
 
   const filteredServicesWithDistance = services
-    .filter(s => s.isOnline !== false)
+    .filter(s => s.isOnline !== false && !isGigPostItem(s))
     .map(s => {
       const sLat = Number(s.lat);
       const sLng = Number(s.lng);
@@ -4988,7 +5117,7 @@ export default function App() {
 
   const availableNearbyGigs = useMemo(() => {
     return services
-      .filter(s => s.isOnline !== false)
+      .filter(s => isGigPostItem(s) && s.isOnline !== false && (!s.scheduledPublishAt || new Date(s.scheduledPublishAt).getTime() <= nowTickMs))
       .map(s => {
         const sLat = Number(s.lat);
         const sLng = Number(s.lng);
@@ -5013,7 +5142,7 @@ export default function App() {
         if (a.distMiles !== null && b.distMiles !== null) return a.distMiles - b.distMiles;
         return 0;
       });
-  }, [services, userLatLng, nearbyMilesRadius, nearbyGigsSearchQuery]);
+  }, [services, userLatLng, nearbyMilesRadius, nearbyGigsSearchQuery, nowTickMs]);
 
   const handleViewGigOnMap = (service: ServiceItem) => {
     playClickSound();
@@ -6619,7 +6748,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   playClickSound();
-                  handleCreateService();
+                  handleCreateService('gig');
                 }}
                 style={{
                   width: '44px',
@@ -7013,7 +7142,7 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             playClickSound();
-                            handleCreateService();
+                            handleCreateService('gig');
                           }}
                           style={{
                             backgroundColor: '#2563eb',
@@ -7103,13 +7232,13 @@ export default function App() {
                         No nearby gigs found
                       </h4>
                       <p style={{ fontSize: '12px', margin: '0 0 14px 0', lineHeight: 1.45 }}>
-                        {nearbyGigsSearchQuery ? 'No gigs match your search filter.' : `No online gigs found within ${nearbyMilesRadius} miles. Be the first to post a GiG in your area!`}
+                        {nearbyGigsSearchQuery ? 'No gigs match your search filter.' : `No available gig posts found within ${nearbyMilesRadius} miles. Be the first to post a GiG in your area!`}
                       </p>
                       <button
                         type="button"
                         onClick={() => {
                           playClickSound();
-                          handleCreateService();
+                          handleCreateService('gig');
                         }}
                         style={{ padding: '8px 16px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                       >
@@ -7118,6 +7247,11 @@ export default function App() {
                     </div>
                   ) : (
                     availableNearbyGigs.map(({ service, distMiles }: { service: ServiceItem; distMiles: number | null }) => {
+                      const activeUid = currentUid || auth.currentUser?.uid;
+                      const isOwner = Boolean(service.userId && activeUid && service.userId === activeUid);
+                      const hasApplied = appliedGigIds.includes(service.id);
+                      const isApplying = applyingGigId === service.id;
+                      const gigApplicants = isOwner ? incomingGigApplications.filter(a => a.serviceId === service.id) : [];
                       return (
                         <div
                           key={service.id}
@@ -7151,22 +7285,37 @@ export default function App() {
                                   <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {service.name}
                                   </span>
+                                  <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1d4ed8', padding: '1px 6px', borderRadius: '6px' }}>
+                                    GiG
+                                  </span>
                                   <span style={{ fontSize: '10px', fontWeight: 700, backgroundColor: '#f1f5f9', color: '#334155', padding: '1px 6px', borderRadius: '6px' }}>
                                     {service.trade}
                                   </span>
                                 </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px', fontSize: '11px', color: '#64748b' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px', fontSize: '11px', color: '#64748b', flexWrap: 'wrap' }}>
+                                  {service.budget && (
+                                    <span style={{ color: '#0f172a', fontWeight: 800 }}>
+                                      {activeCurrency.symbol}{service.budget}
+                                    </span>
+                                  )}
+                                  {service.budget && <span>•</span>}
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', color: '#b45309', fontWeight: 700 }}>
                                     <Star style={{ width: '11px', height: '11px', fill: '#f59e0b', color: '#f59e0b' }} />
                                     {service.rating || '5.0'}
                                   </span>
-                                  <span>•</span>
-                                  <span>{service.completedGigs || 0} GiGs</span>
                                   {distMiles !== null && (
                                     <>
                                       <span>•</span>
                                       <span style={{ color: '#059669', fontWeight: 700 }}>
                                         {distMiles.toFixed(1)} mi away
+                                      </span>
+                                    </>
+                                  )}
+                                  {isOwner && gigApplicants.length > 0 && (
+                                    <>
+                                      <span>•</span>
+                                      <span style={{ color: '#2563eb', fontWeight: 700 }}>
+                                        {gigApplicants.length} {gigApplicants.length === 1 ? 'applicant' : 'applicants'}
                                       </span>
                                     </>
                                   )}
@@ -7196,15 +7345,31 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
+                                disabled={isOwner || hasApplied || isApplying}
                                 onClick={() => {
                                   playClickSound();
-                                  setNearbyGigsDrawerOpen(false);
-                                  handleHireService(service);
+                                  handleApplyToGig(service);
                                 }}
-                                style={{ padding: '6px 12px', backgroundColor: '#000000', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                style={{
+                                  padding: '6px 12px',
+                                  backgroundColor: isOwner ? '#e2e8f0' : (hasApplied ? '#dcfce7' : '#2563eb'),
+                                  color: isOwner ? '#64748b' : (hasApplied ? '#15803d' : '#ffffff'),
+                                  border: 'none',
+                                  borderRadius: '8px',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  cursor: (isOwner || hasApplied || isApplying) ? 'not-allowed' : 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '4px'
+                                }}
                               >
-                                <CheckCircle2 style={{ width: '12px', height: '12px', color: '#34d399' }} />
-                                <span>Hire</span>
+                                {isApplying ? (
+                                  <Loader2 style={{ width: '12px', height: '12px', animation: 'spin 1s linear infinite' }} />
+                                ) : (
+                                  <CheckCircle2 style={{ width: '12px', height: '12px', color: isOwner ? '#94a3b8' : (hasApplied ? '#16a34a' : '#bfdbfe') }} />
+                                )}
+                                <span>{isOwner ? 'Your GiG' : (hasApplied ? 'Applied' : 'Apply')}</span>
                               </button>
                             </div>
                           </div>
@@ -7316,7 +7481,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         playClickSound();
-                        handleCreateService();
+                        handleCreateService('service');
                       }}
                       style={{
                         backgroundColor: '#2563eb',
@@ -10072,7 +10237,7 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             playClickSound();
-                            handleCreateService();
+                            handleCreateService('service');
                           }}
                           style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '9px 15px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}
                         >
@@ -10095,7 +10260,7 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               playClickSound();
-                              handleCreateService();
+                              handleCreateService('service');
                             }}
                             style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px 18px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                           >
@@ -10212,6 +10377,9 @@ export default function App() {
         const boardService = services.find(s => s.id === selectedServiceProfile.id) || selectedServiceProfile;
         const isBoardOnline = boardService.isOnline !== false;
         const isBoardOwner = Boolean(boardService.userId && boardService.userId === (currentUid || auth.currentUser?.uid));
+        const isBoardGig = isGigPostItem(boardService);
+        const hasAppliedToBoardGig = isBoardGig && appliedGigIds.includes(boardService.id);
+        const boardGigApplicants = isBoardGig && isBoardOwner ? incomingGigApplications.filter(a => a.serviceId === boardService.id) : [];
         return (
           <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(6px)', zIndex: 2500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
             <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '460px', padding: '28px 24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)', position: 'relative', textAlign: 'center', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}>
@@ -10236,18 +10404,20 @@ export default function App() {
 
               <h3 style={{ fontSize: '21px', fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>{boardService.name}</h3>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
-                <span style={{ display: 'inline-block', backgroundColor: '#dbeafe', color: '#1d4ed8', fontSize: '12px', fontWeight: 600, padding: '3px 12px', borderRadius: '9999px' }}>
-                  {boardService.trade} Provider
+                <span style={{ display: 'inline-block', backgroundColor: isBoardGig ? '#eff6ff' : '#dbeafe', color: '#1d4ed8', fontSize: '12px', fontWeight: 600, padding: '3px 12px', borderRadius: '9999px' }}>
+                  {isBoardGig ? `${boardService.trade} GiG Post` : `${boardService.trade} Provider`}
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: isBoardOnline ? '#dcfce7' : '#f1f5f9', color: isBoardOnline ? '#15803d' : '#64748b', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '9999px' }}>
                   <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: isBoardOnline ? '#16a34a' : '#94a3b8' }} />
-                  {isBoardOnline ? 'Online' : 'Offline'}
+                  {isBoardOnline ? (isBoardGig ? 'Open' : 'Online') : (isBoardGig ? 'Closed' : 'Offline')}
                 </span>
               </div>
 
               {boardService.description && (
                 <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', padding: '12px 14px', border: '1px solid #e2e8f0', textAlign: 'left', marginBottom: '12px' }}>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', marginBottom: '4px', textTransform: 'uppercase' }}>Service Description</div>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', marginBottom: '4px', textTransform: 'uppercase' }}>
+                    {isBoardGig ? 'GiG Description' : 'Service Description'}
+                  </div>
                   <p style={{ fontSize: '13px', color: '#1e293b', margin: 0, lineHeight: 1.5 }}>{boardService.description}</p>
                 </div>
               )}
@@ -10257,6 +10427,12 @@ export default function App() {
                   <span style={{ color: '#64748b', flexShrink: 0 }}>Work Trade:</span>
                   <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{boardService.trade}</span>
                 </div>
+                {isBoardGig && boardService.budget && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', fontSize: '13px' }}>
+                    <span style={{ color: '#64748b', flexShrink: 0 }}>Budget / Reward:</span>
+                    <span style={{ fontWeight: 700, color: '#059669', textAlign: 'right' }}>{activeCurrency.symbol}{boardService.budget} ({activeCurrency.code})</span>
+                  </div>
+                )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', fontSize: '13px' }}>
                   <span style={{ color: '#64748b', flexShrink: 0 }}>Location:</span>
                   <span style={{ fontWeight: 600, color: '#0f172a', textAlign: 'right' }}>{boardService.location}</span>
@@ -10281,6 +10457,22 @@ export default function App() {
                   <span style={{ fontWeight: 600, color: '#059669' }}>{boardService.completedGigs || 0}</span>
                 </div>
               </div>
+
+              {isBoardGig && isBoardOwner && boardGigApplicants.length > 0 && (
+                <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '14px', padding: '12px', textAlign: 'left', marginBottom: '14px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase', marginBottom: '8px' }}>
+                    Seekers Who Applied ({boardGigApplicants.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {boardGigApplicants.map(app => (
+                      <div key={app.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '12.5px', backgroundColor: '#ffffff', padding: '7px 10px', borderRadius: '10px', border: '1px solid #dbeafe' }}>
+                        <span style={{ fontWeight: 700, color: '#0f172a' }}>{app.clientName}</span>
+                        <span style={{ color: '#64748b', fontSize: '11.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{app.clientEmail || 'Seeker'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {boardService.lastRating && (
                 <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '14px', padding: '10px 14px', textAlign: 'left', marginBottom: '16px' }}>
@@ -10312,7 +10504,9 @@ export default function App() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontSize: '12px', fontWeight: 700, color: isBoardOnline ? '#166534' : '#475569', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Power style={{ width: '14px', height: '14px' }} />
-                      {isBoardOnline ? 'Service Status: Online' : 'Service Status: Offline'}
+                      {isBoardGig
+                        ? (isBoardOnline ? 'GiG Status: Open' : 'GiG Status: Closed')
+                        : (isBoardOnline ? 'Service Status: Online' : 'Service Status: Offline')}
                     </span>
                     <button
                       type="button"
@@ -10320,7 +10514,7 @@ export default function App() {
                         playClickSound();
                         handleToggleServiceOnline(boardService);
                       }}
-                      aria-label={isBoardOnline ? 'Turn service off' : 'Turn service on'}
+                      aria-label={isBoardOnline ? 'Turn listing off' : 'Turn listing on'}
                       style={{ width: '44px', height: '24px', borderRadius: '9999px', backgroundColor: isBoardOnline ? '#16a34a' : '#94a3b8', border: 'none', padding: '2px', cursor: 'pointer', position: 'relative', transition: 'background-color 0.2s' }}
                     >
                       <div style={{ width: '20px', height: '20px', borderRadius: '50%', backgroundColor: '#ffffff', transform: isBoardOnline ? 'translateX(20px)' : 'translateX(0)', transition: 'transform 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
@@ -10336,7 +10530,7 @@ export default function App() {
                       }}
                       style={{ flex: 1, padding: '9px 12px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                     >
-                      <Edit3 style={{ width: '14px', height: '14px' }} /> Edit Service
+                      <Edit3 style={{ width: '14px', height: '14px' }} /> {isBoardGig ? 'Edit GiG' : 'Edit Service'}
                     </button>
                     <button
                       type="button"
@@ -10346,7 +10540,7 @@ export default function App() {
                       }}
                       style={{ flex: 1, padding: '9px 12px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                     >
-                      <Trash2 style={{ width: '14px', height: '14px' }} /> Delete Service
+                      <Trash2 style={{ width: '14px', height: '14px' }} /> {isBoardGig ? 'Delete GiG' : 'Delete Service'}
                     </button>
                   </div>
                 </div>
@@ -10354,15 +10548,38 @@ export default function App() {
 
               <button
                 type="button"
-                disabled={!isBoardOnline}
+                disabled={!isBoardOnline || isBoardOwner || hasAppliedToBoardGig}
                 onClick={() => {
                   playClickSound();
                   setSelectedServiceProfile(null);
-                  handleHireService(boardService);
+                  if (isBoardGig) {
+                    handleApplyToGig(boardService);
+                  } else {
+                    handleHireService(boardService);
+                  }
                 }}
-                style={{ width: '100%', padding: '12px', backgroundColor: isBoardOnline ? '#0f172a' : '#cbd5e1', color: isBoardOnline ? '#ffffff' : '#64748b', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: isBoardOnline ? 'pointer' : 'not-allowed', boxShadow: isBoardOnline ? '0 4px 12px rgba(15, 23, 42, 0.3)' : 'none' }}
+                style={{
+                  width: '100%',
+                  padding: '12px',
+                  backgroundColor: (!isBoardOnline || isBoardOwner) ? '#cbd5e1' : (hasAppliedToBoardGig ? '#dcfce7' : (isBoardGig ? '#2563eb' : '#0f172a')),
+                  color: (!isBoardOnline || isBoardOwner) ? '#64748b' : (hasAppliedToBoardGig ? '#15803d' : '#ffffff'),
+                  border: 'none',
+                  borderRadius: '12px',
+                  fontSize: '14px',
+                  fontWeight: 700,
+                  cursor: (!isBoardOnline || isBoardOwner || hasAppliedToBoardGig) ? 'not-allowed' : 'pointer',
+                  boxShadow: (isBoardOnline && !isBoardOwner && !hasAppliedToBoardGig) ? '0 4px 12px rgba(15, 23, 42, 0.25)' : 'none'
+                }}
               >
-                {isBoardOnline ? `Hire ${boardService.name}` : 'Service Currently Offline'}
+                {isBoardGig
+                  ? (!isBoardOnline
+                    ? 'GiG Currently Closed'
+                    : (isBoardOwner
+                      ? 'Your GiG Post'
+                      : (hasAppliedToBoardGig ? 'Application Sent' : `Apply for GiG`)))
+                  : (!isBoardOnline
+                    ? 'Service Currently Offline'
+                    : (isBoardOwner ? 'Your Service Listing' : `Hire ${boardService.name}`))}
               </button>
             </div>
           </div>
@@ -10414,7 +10631,10 @@ export default function App() {
           <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '480px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', position: 'relative', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px' }}>
               <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Briefcase style={{ width: '20px', height: '20px', color: '#2563eb' }} /> {editingService ? 'Edit GiG Post' : 'Create GiG Post'}
+                <Briefcase style={{ width: '20px', height: '20px', color: '#2563eb' }} />{' '}
+                {editingService
+                  ? (createPostType === 'gig' ? 'Edit GiG Post' : 'Edit Service')
+                  : (createPostType === 'gig' ? 'Create GiG Post' : 'Add Service to Seekers')}
               </h3>
               <button
                 type="button"
@@ -10446,27 +10666,31 @@ export default function App() {
 
               {/* Name or Company Name */}
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Name or Company Name</label>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                  {createPostType === 'gig' ? 'GiG Title or Poster Name' : 'Name or Company Name'}
+                </label>
                 <input
                   type="text"
                   required
                   value={providerName}
                   onChange={(e) => setProviderName(e.target.value)}
-                  placeholder="e.g. Apex Electrical Services"
+                  placeholder={createPostType === 'gig' ? 'e.g. Fix Kitchen Sink Leak' : 'e.g. Apex Electrical Services'}
                   style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
                 />
               </div>
 
-              {/* Service Description */}
+              {/* Service / GiG Description */}
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Service Description</label>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                  {createPostType === 'gig' ? 'GiG Description' : 'Service Description'}
+                </label>
                 <textarea
                   required
                   maxLength={500}
                   rows={3}
                   value={serviceDescription}
                   onChange={(e) => setServiceDescription(e.target.value)}
-                  placeholder="Describe your service, experience, and what you offer..."
+                  placeholder={createPostType === 'gig' ? 'Describe the job, what you need done, and any requirements...' : 'Describe your service, experience, and what you offer...'}
                   style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box', resize: 'vertical', fontFamily: 'inherit' }}
                 />
               </div>
@@ -10602,29 +10826,32 @@ export default function App() {
                 )}
               </div>
 
-              {/* Budget */}
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Budget / Reward ({activeCurrency.code})</label>
-                <input
-                  type="text"
-                  value={gigBudget}
-                  onChange={(e) => setGigBudget(e.target.value)}
-                  placeholder="e.g. 250 or 500.00"
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                />
-              </div>
+              {/* Budget & Schedule (GiG posts only) */}
+              {createPostType === 'gig' && (
+                <>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Budget / Reward ({activeCurrency.code})</label>
+                    <input
+                      type="text"
+                      value={gigBudget}
+                      onChange={(e) => setGigBudget(e.target.value)}
+                      placeholder="e.g. 250 or 500.00"
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                    />
+                  </div>
 
-              {/* Scheduled Date & Time */}
-              <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Schedule Publish Date &amp; Time (Optional)</label>
-                <input
-                  type="datetime-local"
-                  value={gigScheduledPublishAt}
-                  onChange={(e) => setGigScheduledPublishAt(e.target.value)}
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                />
-                <p style={{ fontSize: '10.5px', color: '#64748b', margin: '4px 0 0 0' }}>If set to a future date &amp; time, the gig will automatically post itself on the map at that exact time.</p>
-              </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>Schedule Publish Date &amp; Time (Optional)</label>
+                    <input
+                      type="datetime-local"
+                      value={gigScheduledPublishAt}
+                      onChange={(e) => setGigScheduledPublishAt(e.target.value)}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                    />
+                    <p style={{ fontSize: '10.5px', color: '#64748b', margin: '4px 0 0 0' }}>If set to a future date &amp; time, the gig will automatically appear in Available Nearby GiGs at that exact time.</p>
+                  </div>
+                </>
+              )}
 
               {/* Contact Information */}
               <div>
@@ -10643,9 +10870,13 @@ export default function App() {
               <button
                 type="submit"
                 disabled={isCreating}
-                style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '15px', fontWeight: 700, cursor: 'pointer', marginTop: '8px', boxShadow: '0 4px 14px rgba(15, 23, 42, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                style={{ width: '100%', padding: '12px', backgroundColor: createPostType === 'gig' ? '#2563eb' : '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '15px', fontWeight: 700, cursor: 'pointer', marginTop: '8px', boxShadow: '0 4px 14px rgba(15, 23, 42, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
               >
-                {isCreating ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} /> : (editingService ? 'Save GiG Changes' : 'Post GiG to Map')}
+                {isCreating
+                  ? <Loader2 style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
+                  : (editingService
+                    ? (createPostType === 'gig' ? 'Save GiG Changes' : 'Save Service Changes')
+                    : (createPostType === 'gig' ? 'Post GiG to Map' : 'Publish Service'))}
               </button>
             </form>
           </div>
