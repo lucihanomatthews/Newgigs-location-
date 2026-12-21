@@ -8,6 +8,13 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
 }
 
 .leaflet-container {
@@ -18,11 +25,11 @@ body,
 @keyframes bounceIn {
   0% {
     opacity: 0;
-    transform: scale(0.75) translateY(16px);
+    transform: scale(0.85) translateY(12px);
   }
-  65% {
+  70% {
     opacity: 1;
-    transform: scale(1.04) translateY(-4px);
+    transform: scale(1.02) translateY(-2px);
   }
   100% {
     opacity: 1;
@@ -31,191 +38,23 @@ body,
 }
 
 @keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes ping {
-  75%, 100% {
-    transform: scale(1.8);
-    opacity: 0;
-  }
-}
-
-@keyframes starPop {
-  0% {
-    transform: scale(0.4) rotate(-15deg);
-    opacity: 0;
-  }
-  70% {
-    transform: scale(1.2) rotate(5deg);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(1) rotate(0deg);
-    opacity: 1;
-  }
-}
-
-@keyframes bellGlowPulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.75), 0 0 18px 4px rgba(245, 158, 11, 0.55);
-  }
-  50% {
-    box-shadow: 0 0 0 10px rgba(245, 158, 11, 0), 0 0 28px 8px rgba(245, 158, 11, 0.85);
-  }
-}
-
-@keyframes bellRing {
-  0%, 100% { transform: rotate(0deg); }
-  12% { transform: rotate(16deg); }
-  24% { transform: rotate(-14deg); }
-  36% { transform: rotate(12deg); }
-  48% { transform: rotate(-10deg); }
-  60% { transform: rotate(6deg); }
-  72% { transform: rotate(-4deg); }
-}
-
-@keyframes bellDance {
-  0%, 100% { transform: translateY(0) rotate(0deg) scale(1); }
-  12% { transform: translateY(-2.5px) rotate(18deg) scale(1.08); }
-  24% { transform: translateY(0) rotate(-16deg) scale(1.06); }
-  36% { transform: translateY(-3px) rotate(15deg) scale(1.09); }
-  48% { transform: translateY(0) rotate(-13deg) scale(1.05); }
-  60% { transform: translateY(-2px) rotate(9deg) scale(1.04); }
-  72% { transform: translateY(0) rotate(-6deg) scale(1.02); }
-}
-
-@keyframes splashWallpaperDrift {
-  0% {
-    transform: scale(1.16) translate3d(-2.5%, -1.5%, 0);
-  }
-  50% {
-    transform: scale(1.24) translate3d(2.5%, 1.5%, 0);
-  }
-  100% {
-    transform: scale(1.2) translate3d(-1.5%, 2%, 0);
-  }
-}
-
-@keyframes splashAuroraShift {
-  0% {
-    transform: translate3d(-6%, -4%, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(6%, 4%, 0) scale(1.12);
-  }
-  100% {
-    transform: translate3d(-3%, 5%, 0) scale(1.04);
-  }
-}
-
-@keyframes splashTitleReveal {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.95);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes splashProgressFill {
-  0% {
-    transform: scaleX(0);
-  }
-  100% {
-    transform: scaleX(1);
-  }
-}
-
-@keyframes slideInLeft {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(0);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 @keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes gigsBoardSmoothIn {
-  0% {
-    opacity: 0;
-    transform: translateY(18px) scale(0.995);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+.smooth-modal {
+  animation: bounceIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-@keyframes navCarDriveBob {
-  0%, 100% {
-    transform: translateY(0px) scale(1);
-  }
-  50% {
-    transform: translateY(-1.5px) scale(1.03);
-  }
+.smooth-fade {
+  animation: fadeIn 0.2s ease-out forwards;
 }
 
-@keyframes navCarHeadlightPulse {
-  0%, 100% {
-    opacity: 0.72;
-    transform: scaleX(1);
-  }
-  50% {
-    opacity: 0.98;
-    transform: scaleX(1.16);
-  }
-}
-
-.nav-car-rotator {
-  transition: transform 0.65s linear;
-  transform-origin: center center;
-}
-
-.nav-car-body-driving {
-  animation: navCarDriveBob 0.55s ease-in-out infinite;
-  transform-origin: center center;
-}
-
-.nav-car-beams {
-  animation: navCarHeadlightPulse 0.9s ease-in-out infinite;
-  transform-origin: left center;
-}
-
-@keyframes gigPinGreenGlow {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.75), 0 4px 14px rgba(15, 23, 42, 0.42);
-  }
-  50% {
-    box-shadow: 0 0 0 8px rgba(22, 163, 74, 0), 0 6px 20px rgba(22, 163, 74, 0.65);
-  }
-}
-
-.gig-green-glow {
-  animation: gigPinGreenGlow 2s infinite ease-in-out;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .splash-motion-layer,
-  .nav-car-body-driving,
-  .nav-car-beams,
-  .gig-green-glow {
-    animation: none !important;
-  }
+button, a, input, select, textarea {
+  -webkit-tap-highlight-color: transparent;
 }
