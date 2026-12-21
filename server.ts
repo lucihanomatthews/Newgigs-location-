@@ -210,11 +210,20 @@ app.get('/api/admin/audit-logs', (req, res) => {
   res.json({ logs });
 });
 
+// In-memory cache for location search to prevent external 429 rate limit errors
+const geocodeCache = new Map<string, { results: any[]; failed: boolean; timestamp: number }>();
+
 // Location autocomplete proxy (avoids browser CORS/referrer/User-Agent blocks)
 app.get('/api/geocode/suggest', async (req, res) => {
   const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (rawQ.length < 2 || rawQ.length > 200) {
     return res.json({ results: [], failed: false });
+  }
+
+  const cacheKey = rawQ.toLowerCase();
+  const cached = geocodeCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < 1000 * 60 * 30) {
+    return res.json({ results: cached.results, failed: cached.failed });
   }
 
   const latNum = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
@@ -397,7 +406,9 @@ app.get('/api/geocode/suggest', async (req, res) => {
     }
   }
 
-  return res.json({ results, failed: !anyProviderSucceeded && results.length === 0 });
+  const payload = { results, failed: !anyProviderSucceeded && results.length === 0 };
+  geocodeCache.set(cacheKey, { ...payload, timestamp: Date.now() });
+  return res.json(payload);
 });
 
 // Setup Vite middleware in development or static serve in production

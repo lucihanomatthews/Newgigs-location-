@@ -8,17 +8,37 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark, CreditCard } from 'lucide-react';
 
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
-import { getFirestore, doc, setDoc, getDoc, getDocs, query, where, collection, addDoc, onSnapshot, getDocFromServer, updateDoc, deleteDoc, limit } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
 import splashWallpaperImg from './assets/images/newgigs_splash_wallpaper_1797416528215.jpg';
+import {
+  checkSupabaseConnection,
+  uploadProfilePictureToStorage,
+  uploadDocumentToStorage,
+} from './lib/supabase';
+import {
+  auth,
+  db,
+  collection,
+  doc,
+  query,
+  where,
+  limit,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  addDoc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  onAuthStateChanged,
+  signInWithGoogleOAuth,
+  signOutUser,
+  signUpWithEmailPassword,
+  signInWithEmailPassword,
+} from './lib/supabaseData';
+import { PrivacyPolicy } from './pages/PrivacyPolicy';
+import { TermsOfService } from './pages/TermsOfService';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-
-enum OperationType {
+enum DbOperationType {
   CREATE = 'create',
   UPDATE = 'update',
   DELETE = 'delete',
@@ -27,56 +47,38 @@ enum OperationType {
   WRITE = 'write',
 }
 
-interface FirestoreErrorInfo {
+interface DbErrorInfo {
   error: string;
-  operationType: OperationType;
+  operationType: DbOperationType;
   path: string | null;
   authInfo: {
     userId?: string | null;
     email?: string | null;
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
   };
 }
 
-function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+function handleDbError(error: unknown, operationType: DbOperationType, path: string | null): never {
   const errMsg = error instanceof Error ? error.message : String(error);
-  const isQuota = /quota|RESOURCE_EXHAUSTED|Free daily read units/i.test(errMsg);
-  const errInfo: FirestoreErrorInfo = {
+  const errInfo: DbErrorInfo = {
     error: errMsg,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
       emailVerified: auth.currentUser?.emailVerified,
       isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo: auth.currentUser?.providerData?.map(provider => ({
-        providerId: provider.providerId,
-        email: provider.email,
-      })) || []
     },
     operationType,
-    path
+    path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  if (isQuota && typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('firestore_quota_exceeded', { detail: { message: errMsg } }));
-  }
+  console.error('Database Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
-function handleSnapshotError(error: unknown, context: string) {
+function handleRealtimeError(error: unknown, context: string) {
   const errMsg = error instanceof Error ? error.message : String(error);
-  const isQuota = /quota|RESOURCE_EXHAUSTED|Free daily read units/i.test(errMsg);
   console.warn(`${context}:`, errMsg);
-  if (isQuota && typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('firestore_quota_exceeded', { detail: { message: errMsg } }));
-  }
 }
 
 interface ServiceItem {
@@ -963,6 +965,44 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
 
+  // Browser Route tracking for public legal pages (/privacy, /terms)
+  const [currentRoute, setCurrentRoute] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const p = window.location.pathname.toLowerCase();
+      if (p === '/privacy' || p === '/privacy/') return '/privacy';
+      if (p === '/terms' || p === '/terms/') return '/terms';
+    }
+    return '/';
+  });
+
+  const navigateToRoute = (path: string) => {
+    if (typeof window !== 'undefined') {
+      if (path === '/') {
+        window.history.pushState({}, '', window.location.search || '/');
+      } else {
+        window.history.pushState({}, '', path);
+      }
+    }
+    setCurrentRoute(path);
+  };
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (typeof window !== 'undefined') {
+        const p = window.location.pathname.toLowerCase();
+        if (p === '/privacy' || p === '/privacy/') {
+          setCurrentRoute('/privacy');
+        } else if (p === '/terms' || p === '/terms/') {
+          setCurrentRoute('/terms');
+        } else {
+          setCurrentRoute('/');
+        }
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   useEffect(() => {
     const fadeTimer = setTimeout(() => {
       setSplashFadingOut(true);
@@ -1167,7 +1207,7 @@ export default function App() {
           bankTransferDetails: sanitized
         }, { merge: true });
       } catch (err) {
-        console.warn('Could not sync bank transfer details to Firestore:', err);
+        console.warn('Could not sync bank transfer details to database:', err);
       }
     }
     setIsSavingBankDetails(false);
@@ -1615,7 +1655,7 @@ export default function App() {
     }
   };
 
-  const syncPrefToFirestore = async (patch: Partial<UserProfile>) => {
+  const syncPrefToDatabase = async (patch: Partial<UserProfile>) => {
     setUserProfile(prev => ({ ...prev, ...patch }));
     if (auth.currentUser) {
       try {
@@ -1657,7 +1697,7 @@ export default function App() {
         { merge: true }
       );
     } catch (err) {
-      console.warn('Could not update account disabled state in Firestore:', err);
+      console.warn('Could not update account disabled state in database:', err);
     }
 
     try {
@@ -1698,7 +1738,7 @@ export default function App() {
     try {
       localStorage.setItem('osm_notifications_enabled', String(nextVal));
     } catch {}
-    syncPrefToFirestore({ notificationsEnabled: nextVal });
+    syncPrefToDatabase({ notificationsEnabled: nextVal });
   };
 
   const handleToggleNotifyServices = (nextVal: boolean) => {
@@ -1706,7 +1746,7 @@ export default function App() {
     try {
       localStorage.setItem('osm_notify_services', String(nextVal));
     } catch {}
-    syncPrefToFirestore({ notifyServicesEnabled: nextVal });
+    syncPrefToDatabase({ notifyServicesEnabled: nextVal });
   };
 
   const handleToggleNotifyItems = (nextVal: boolean) => {
@@ -1714,7 +1754,7 @@ export default function App() {
     try {
       localStorage.setItem('osm_notify_items', String(nextVal));
     } catch {}
-    syncPrefToFirestore({ notifyItemsEnabled: nextVal });
+    syncPrefToDatabase({ notifyItemsEnabled: nextVal });
   };
 
   const handleToggleNotificationSound = () => {
@@ -1724,7 +1764,7 @@ export default function App() {
     try {
       localStorage.setItem('osm_notification_sound_enabled', String(nextVal));
     } catch {}
-    syncPrefToFirestore({ notificationSoundEnabled: nextVal });
+    syncPrefToDatabase({ notificationSoundEnabled: nextVal });
     if (nextVal) {
       setTimeout(() => {
         playNotificationBellSound();
@@ -1739,7 +1779,7 @@ export default function App() {
     try {
       localStorage.setItem('osm_gig_bell_sound_enabled', String(nextVal));
     } catch {}
-    syncPrefToFirestore({ gigBellSoundEnabled: nextVal });
+    syncPrefToDatabase({ gigBellSoundEnabled: nextVal });
     if (nextVal && soundEnabledRef.current) {
       setTimeout(() => {
         playLoudHireRequestBell();
@@ -1754,7 +1794,7 @@ export default function App() {
     try {
       localStorage.setItem('osm_nearby_miles', String(clamped));
     } catch {}
-    syncPrefToFirestore({ nearbyMilesRadius: clamped });
+    syncPrefToDatabase({ nearbyMilesRadius: clamped });
   };
 
   const markNotifAsRead = (notifId: string) => {
@@ -2010,7 +2050,7 @@ export default function App() {
   const [frozenUsersList, setFrozenUsersList] = useState<Array<UserProfile & { uid: string }>>([]);
   const [isUnfreezingUserUid, setIsUnfreezingUserUid] = useState<string | null>(null);
   const [termsModalOpen, setTermsModalOpen] = useState(false);
-  const [registerAgreedTerms, setRegisterAgreedTerms] = useState(true);
+  const [registerAgreedTerms, setRegisterAgreedTerms] = useState(false);
   const [referralSlaWarningModalOpen, setReferralSlaWarningModalOpen] = useState(false);
   const [referralSlaForfeitModalData, setReferralSlaForfeitModalData] = useState<{
     lostReferrals: string[];
@@ -2307,26 +2347,20 @@ export default function App() {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
-  const [quotaExceededNotice, setQuotaExceededNotice] = useState<string | null>(null);
+  // Verify Supabase project connectivity on startup
   useEffect(() => {
-    const handleQuotaEvent = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      if (customEvent.detail?.message) {
-        setQuotaExceededNotice(customEvent.detail.message);
-      } else {
-        setQuotaExceededNotice('Firestore free tier quota limit exceeded. Running in offline/cached mode.');
-      }
-    };
-    window.addEventListener('firestore_quota_exceeded', handleQuotaEvent);
-    return () => window.removeEventListener('firestore_quota_exceeded', handleQuotaEvent);
+    checkSupabaseConnection()
+      .then((res) => {
+        if (!res.connected && res.missingEnvVars.length > 0) {
+          console.info('Supabase configuration pending:', res.missingEnvVars.join(', '));
+        } else if (!res.connected && res.error) {
+          console.warn('Supabase connection check:', res.error);
+        }
+      })
+      .catch(() => {});
   }, []);
 
-  // Test Firestore connection on startup
-  useEffect(() => {
-    getDocFromServer(doc(db, 'test', 'connection')).catch(() => {});
-  }, []);
-
-  // Sync services from Firestore real-time collection + post notifications
+  // Sync services from Supabase Realtime collection + post notifications
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'services'), (snapshot) => {
       const list: ServiceItem[] = [];
@@ -2411,7 +2445,7 @@ export default function App() {
         }
       }
     }, (err) => {
-      handleSnapshotError(err, 'Services sync error');
+      handleRealtimeError(err, 'Services sync error');
     });
     return () => unsub();
   }, []);
@@ -2435,7 +2469,7 @@ export default function App() {
     });
   }, [services, currentUid, nowTickMs]);
 
-  // Sync market listings from Firestore real-time collection + post notifications
+  // Sync market listings from Supabase Realtime collection + post notifications
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'marketListings'), (snapshot) => {
       const list: MarketListing[] = [];
@@ -2512,7 +2546,7 @@ export default function App() {
         }
       }
     }, (err) => {
-      handleSnapshotError(err, 'Market listings sync error');
+      handleRealtimeError(err, 'Market listings sync error');
     });
     return () => unsub();
   }, []);
@@ -2562,7 +2596,7 @@ export default function App() {
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setJoinedReferrals(list);
     }, (err) => {
-      handleSnapshotError(err, 'Referrals sync error');
+      handleRealtimeError(err, 'Referrals sync error');
     });
 
     const myReferralDocRef = doc(db, 'referrals', currentUid);
@@ -2593,7 +2627,7 @@ export default function App() {
         setMyReferralRecord(null);
       }
     }, (err) => {
-      handleSnapshotError(err, 'My referral status sync error');
+      handleRealtimeError(err, 'My referral status sync error');
     });
 
     // Real-time Market Viewing & Buy Requests for Owner
@@ -2633,7 +2667,7 @@ export default function App() {
         });
       }
     }, (err) => {
-      handleSnapshotError(err, 'Incoming market requests sync error');
+      handleRealtimeError(err, 'Incoming market requests sync error');
     });
 
     // Real-time Market Viewing & Buy Requests sent by Current User (Buyer)
@@ -2676,7 +2710,7 @@ export default function App() {
         }
       }
     }, (err) => {
-      handleSnapshotError(err, 'Sent market requests sync error');
+      handleRealtimeError(err, 'Sent market requests sync error');
     });
 
     return () => {
@@ -2687,12 +2721,12 @@ export default function App() {
     };
   }, [currentUid]);
 
-  // Firebase Auth State Listener & Profile Synchronization
+  // Supabase Auth State Listener & Profile Synchronization
   useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
-      setCurrentUid(firebaseUser ? firebaseUser.uid : null);
+    const unsubAuth = onAuthStateChanged(auth, async (authUser) => {
+      setCurrentUid(authUser ? authUser.uid : null);
       setAuthResolved(true);
-      if (!firebaseUser) {
+      if (!authUser) {
         hasAutoRoutedRegisteredRef.current = false;
         isVerifiedSessionRef.current = false;
         setAppliedGigIds([]);
@@ -2705,13 +2739,13 @@ export default function App() {
         return;
       }
 
-      const cachedUserBank = loadCachedBankDetails(firebaseUser.uid);
+      const cachedUserBank = loadCachedBankDetails(authUser.uid);
       if (cachedUserBank.accountNumber) {
         setBankTransferDetails(cachedUserBank);
         setBankForm(cachedUserBank);
       }
 
-      const cacheKey = `osm_user_profile_cache_${firebaseUser.uid}`;
+      const cacheKey = `osm_user_profile_cache_${authUser.uid}`;
       let cachedVerified = false;
       try {
         const cached = localStorage.getItem(cacheKey);
@@ -2747,10 +2781,10 @@ export default function App() {
 
       let isAccountCurrentlyDisabled = Boolean(userProfile.accountDisabled);
       try {
-        const userDocRef = doc(db, 'users', firebaseUser.uid);
+        const userDocRef = doc(db, 'users', authUser.uid);
         const userDoc = await getDoc(userDocRef);
         const activeRefUid = extractReferrerId(invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
-        const validReferrer = activeRefUid && activeRefUid !== firebaseUser.uid ? activeRefUid : undefined;
+        const validReferrer = activeRefUid && activeRefUid !== authUser.uid ? activeRefUid : undefined;
 
         if (userDoc.exists()) {
           const data = userDoc.data() as UserProfile;
@@ -2772,7 +2806,7 @@ export default function App() {
             setBankTransferDetails(normalized);
             setBankForm(normalized);
             try {
-              localStorage.setItem(`osm_bank_transfer_details_${firebaseUser.uid}`, JSON.stringify(normalized));
+              localStorage.setItem(`osm_bank_transfer_details_${authUser.uid}`, JSON.stringify(normalized));
               localStorage.setItem('osm_bank_transfer_details', JSON.stringify(normalized));
             } catch {}
           }
@@ -2815,7 +2849,7 @@ export default function App() {
             isVerifiedSessionRef.current = true;
             setShowTrustBoard(false);
             setAuthStep('verified_profile');
-            if (mergedData.isFrozen && !isMainAdminEmail(firebaseUser.email)) {
+            if (mergedData.isFrozen && !isMainAdminEmail(authUser.email)) {
               setRegistrationGateNotice(`Your account is frozen after receiving 3 referral response warnings. Please contact ${MAIN_ADMIN_DISPLAY_NAME} for review.`);
               setActiveTab('profile');
             } else if (mergedData.accountDisabled) {
@@ -2834,12 +2868,12 @@ export default function App() {
           }
         } else {
           const initialProfile: UserProfile = {
-            email: firebaseUser.email || '',
-            name: firebaseUser.displayName?.split(' ')[0] || '',
-            surname: firebaseUser.displayName?.split(' ').slice(1).join(' ') || '',
+            email: authUser.email || '',
+            name: authUser.displayName?.split(' ')[0] || '',
+            surname: authUser.displayName?.split(' ').slice(1).join(' ') || '',
             location: '',
             contact: '',
-            selfieUrl: firebaseUser.photoURL || null,
+            selfieUrl: authUser.photoURL || null,
             idDocumentUploaded: false,
             isVerified: false,
             isLocked: false,
@@ -2857,18 +2891,18 @@ export default function App() {
           await setDoc(userDocRef, initialProfile).catch(() => {});
         }
       } catch (err) {
-        console.warn('Non-blocking onAuthStateChanged Firestore profile sync skipped:', err);
+        console.warn('Non-blocking onAuthStateChanged database profile sync skipped:', err);
       }
 
       // Register or resolve main admin UID (Lucihanomatthews@gmail.com)
       try {
-        if (isMainAdminEmail(firebaseUser.email)) {
-          setMainAdminUid(firebaseUser.uid);
+        if (isMainAdminEmail(authUser.email)) {
+          setMainAdminUid(authUser.uid);
           try {
-            localStorage.setItem('osm_main_admin_uid', firebaseUser.uid);
+            localStorage.setItem('osm_main_admin_uid', authUser.uid);
           } catch {}
           await setDoc(doc(db, 'platform', 'mainAccount'), {
-            uid: firebaseUser.uid,
+            uid: authUser.uid,
             email: MAIN_ADMIN_EMAIL,
             updatedAt: new Date().toISOString()
           }).catch(() => {});
@@ -2901,7 +2935,7 @@ export default function App() {
       if (!isAccountCurrentlyDisabled && !userProfile.isFrozen) {
         try {
           const userServicesSnap = await getDocs(
-            query(collection(db, 'services'), where('userId', '==', firebaseUser.uid))
+            query(collection(db, 'services'), where('userId', '==', authUser.uid))
           );
           const restorePromises: Promise<void>[] = [];
           userServicesSnap.forEach((svcDoc) => {
@@ -3254,7 +3288,7 @@ export default function App() {
         }
       });
     }, (err) => {
-      handleSnapshotError(err, 'Hire requests sync error');
+      handleRealtimeError(err, 'Hire requests sync error');
     });
     return () => unsub();
   }, [currentUid]);
@@ -3293,64 +3327,16 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      const result = await signInWithPopup(auth, provider);
-      const user = result.user;
-
-      setCurrentUid(user.uid);
-      const activeRefUid = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
-      const validReferrer = activeRefUid && activeRefUid !== user.uid ? activeRefUid : undefined;
-
-      const baseProfile: UserProfile = {
-        email: user.email || '',
-        name: user.displayName?.split(' ')[0] || 'Google',
-        surname: user.displayName?.split(' ').slice(1).join(' ') || 'User',
-        location: '',
-        contact: '',
-        selfieUrl: user.photoURL || null,
-        idDocumentUploaded: false,
-        isVerified: false,
-        isLocked: false,
-        warningCount: 0,
-        isFrozen: false,
-        acceptedTermsAt: new Date().toISOString(),
-        ...(validReferrer ? { referredBy: validReferrer } : {})
-      };
-      setUserProfile(baseProfile);
-      setProfileForm(baseProfile);
-      setAuthStep('verify_selfie');
-
-      // Non-blocking background check for existing verified profile
-      try {
-        const userDocRef = doc(db, 'users', user.uid);
-        const userDoc = await getDoc(userDocRef);
-        if (userDoc.exists()) {
-          const data = userDoc.data() as UserProfile;
-          if (data.isVerified) {
-            setUserProfile(data);
-            setProfileForm(data);
-            setAuthStep('verified_profile');
-            setRegistrationGateNotice('');
-            hasAutoRoutedRegisteredRef.current = true;
-            welcomeBackShownForSessionRef.current = true;
-            setShowTrustBoard(false);
-            setWelcomeBackUser({
-              name: data.name?.trim() || user.displayName?.split(' ')[0] || 'Friend',
-              selfieUrl: data.selfieUrl || user.photoURL || null
-            });
-            setWelcomeBackModalOpen(true);
-            setActiveTab('gigs');
-          }
-        }
-      } catch (docErr) {
-        console.warn('Non-blocking Google sign-in user doc check skipped (quota/offline):', docErr);
+      const pendingRef = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
+      if (pendingRef) {
+        try {
+          localStorage.setItem('osm_pending_referrer_uid', pendingRef);
+        } catch {}
       }
+      await signInWithGoogleOAuth();
     } catch (err: any) {
-      console.warn('Google Sign-In popup error:', err);
-      if (err.code !== 'auth/popup-closed-by-user') {
-        alert(err.message || 'Google Sign-In failed.');
-      }
+      console.warn('Google OAuth Sign-In error:', err);
+      alert(err?.message || 'Google Sign-In failed. Please check Supabase Auth Google provider settings.');
     }
   };
 
@@ -3360,11 +3346,15 @@ export default function App() {
 
     if (authMode === 'register') {
       if (!registerAgreedTerms) {
-        alert('Please review and agree to the Terms & Conditions to register your account.');
+        alert('Please review and check the box confirming acceptance of the Terms of Service and acknowledgement of the Privacy Policy to register.');
         return;
       }
       try {
-        const userCredential = await createUserWithEmailAndPassword(auth, emailInput, passwordInput);
+        const userCredential = await signUpWithEmailPassword(auth, emailInput, passwordInput);
+        if (!userCredential.user) {
+          alert('Check your email to confirm your account before signing in.');
+          return;
+        }
         const activeRefUid = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
         const validReferrer = activeRefUid && activeRefUid !== userCredential.user.uid ? activeRefUid : undefined;
 
@@ -3388,18 +3378,22 @@ export default function App() {
         await setDoc(doc(db, 'users', userCredential.user.uid), newProfile, { merge: true });
         setAuthStep('verify_selfie');
       } catch (err: any) {
-        if (err.code === 'auth/email-already-in-use') {
-          // Prevent registering again and direct user to sign in instead
+        const msg = String(err?.message || '');
+        if (/already registered|already exists/i.test(msg)) {
           setAuthMode('signin');
           alert('This account is already registered. Please sign in with your password instead.');
           return;
         }
-        alert(err.message || 'Registration failed.');
+        alert(msg || 'Registration failed.');
       }
     } else {
       // Sign-in mode
       try {
-        const userCredential = await signInWithEmailAndPassword(auth, emailInput, passwordInput);
+        const userCredential = await signInWithEmailPassword(auth, emailInput, passwordInput);
+        if (!userCredential.user) {
+          alert('Unable to complete sign-in. Please check your credentials and try again.');
+          return;
+        }
         const userDocRef = doc(db, 'users', userCredential.user.uid);
         const userDoc = await getDoc(userDocRef);
         if (userDoc.exists()) {
@@ -3424,10 +3418,13 @@ export default function App() {
         // If not yet verified, direct to verification
         setAuthStep('verify_selfie');
       } catch (err: any) {
-        if (err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
+        const msg = String(err?.message || '');
+        if (/rate limit|rate exceeded|over_.*rate_limit|security purposes/i.test(msg)) {
+          alert('Rate limit exceeded: Please wait a moment before trying again, or use your existing password to sign in.');
+        } else if (/invalid login credentials|user not found|invalid/i.test(msg)) {
           alert('Account not found or invalid password. If you are a new user, please switch to Register.');
         } else {
-          alert(err.message || 'Failed to sign in.');
+          alert(msg || 'Failed to sign in.');
         }
       }
     }
@@ -3483,7 +3480,11 @@ export default function App() {
 
   const handleSelfieSubmit = async () => {
     if (!tempSelfie) return;
-    const updated = { ...userProfile, selfieUrl: tempSelfie };
+    let finalSelfieUrl = tempSelfie;
+    if (auth.currentUser) {
+      finalSelfieUrl = await uploadProfilePictureToStorage(auth.currentUser.uid, tempSelfie, 'selfie.jpg');
+    }
+    const updated = { ...userProfile, selfieUrl: finalSelfieUrl };
     setUserProfile(updated);
     if (auth.currentUser) {
       await setDoc(doc(db, 'users', auth.currentUser.uid), updated, { merge: true });
@@ -3570,21 +3571,39 @@ export default function App() {
     setUserProfile(updated);
 
     if (auth.currentUser) {
+      const uid = auth.currentUser.uid;
+      let storedSelfieUrl = updated.selfieUrl;
+      if (storedSelfieUrl && storedSelfieUrl.startsWith('data:')) {
+        storedSelfieUrl = await uploadProfilePictureToStorage(uid, storedSelfieUrl, 'selfie.jpg');
+      }
+      const persistedProfile: UserProfile = {
+        ...updated,
+        selfieUrl: storedSelfieUrl,
+      };
+      setUserProfile(persistedProfile);
+
       try {
-        localStorage.setItem(`osm_user_profile_cache_${auth.currentUser.uid}`, JSON.stringify(updated));
+        localStorage.setItem(`osm_user_profile_cache_${uid}`, JSON.stringify(persistedProfile));
       } catch {}
       try {
-        await setDoc(doc(db, 'users', auth.currentUser.uid), updated, { merge: true });
+        await setDoc(doc(db, 'users', uid), persistedProfile, { merge: true });
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users/${auth.currentUser.uid}`);
+        handleDbError(err, DbOperationType.WRITE, `users/${uid}`);
       }
 
       // Attach referral face selfie & ID documents so the referrer (and main account Lucihanomatthews@gmail.com) can review
       if (validReferrerId && uploadedIdDocs.length > 0) {
-        let attachedSelfie = tempSelfie || updated.selfieUrl || '';
-        if (attachedSelfie.length > 340000) {
-          attachedSelfie = await compressImageDataUrl(attachedSelfie, 420, 0.7);
+        let attachedSelfie = storedSelfieUrl || tempSelfie || '';
+        if (attachedSelfie.startsWith('data:')) {
+          attachedSelfie = await uploadProfilePictureToStorage(uid, attachedSelfie, 'referral_selfie.jpg');
         }
+        const storedIdDocs = await Promise.all(
+          uploadedIdDocs.slice(0, 3).map(async (idDoc) => ({
+            ...idDoc,
+            dataUrl: await uploadDocumentToStorage(uid, 'id-documents', idDoc.dataUrl, idDoc.name, idDoc.fileType),
+          }))
+        );
+
         let origRefEmail = '';
         let origRefName = '';
         try {
@@ -3601,22 +3620,22 @@ export default function App() {
           originalReferrerId: validReferrerId,
           ...(origRefEmail ? { originalReferrerEmail: origRefEmail } : {}),
           ...(origRefName ? { originalReferrerName: origRefName } : {}),
-          referredUserId: auth.currentUser.uid,
-          referredName: `${updated.name} ${updated.surname}`.trim() || (updated.email ? updated.email.split('@')[0] : 'New Referral'),
-          referredEmail: (updated.email || auth.currentUser.email || 'unknown@user').slice(0, 128),
-          referredLocation: (updated.location || '').slice(0, 256),
-          referredContact: (updated.contact || '').slice(0, 64),
+          referredUserId: uid,
+          referredName: `${persistedProfile.name} ${persistedProfile.surname}`.trim() || (persistedProfile.email ? persistedProfile.email.split('@')[0] : 'New Referral'),
+          referredEmail: (persistedProfile.email || auth.currentUser.email || 'unknown@user').slice(0, 128),
+          referredLocation: (persistedProfile.location || '').slice(0, 256),
+          referredContact: (persistedProfile.contact || '').slice(0, 64),
           selfieUrl: safeSelfie,
-          idDocuments: uploadedIdDocs.slice(0, 3),
+          idDocuments: storedIdDocs,
           status: 'pending',
           rejectionReason: '',
           createdAt: new Date().toISOString()
         };
         try {
-          await setDoc(doc(db, 'referrals', auth.currentUser.uid), referralPayload);
+          await setDoc(doc(db, 'referrals', uid), referralPayload);
           localStorage.removeItem('osm_pending_referrer_uid');
         } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, `referrals/${auth.currentUser.uid}`);
+          handleDbError(err, DbOperationType.WRITE, `referrals/${uid}`);
         }
       }
     }
@@ -4201,8 +4220,10 @@ export default function App() {
         const lng = pos.coords.longitude;
         if (isFinite(lat) && isFinite(lng)) {
           updateMapMarker(lat, lng, pos.coords.accuracy, true);
-          if (!hasReverseGeocodedGpsRef.current && localStorage.getItem('osm_currency_manual') !== 'true') {
+          const alreadyDone = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('osm_gps_reverse_done') === 'true';
+          if (!hasReverseGeocodedGpsRef.current && !alreadyDone && localStorage.getItem('osm_currency_manual') !== 'true') {
             hasReverseGeocodedGpsRef.current = true;
+            try { sessionStorage.setItem('osm_gps_reverse_done', 'true'); } catch {}
             fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`)
               .then(res => res.json())
               .then(data => {
@@ -5057,7 +5078,7 @@ export default function App() {
       setNavigationActive(false);
       setWaitingForAccept(false);
 
-      await signOut(auth);
+      await signOutUser(auth);
       hasAutoRoutedRegisteredRef.current = false;
       isVerifiedSessionRef.current = false;
       welcomeBackShownForSessionRef.current = false;
@@ -5263,7 +5284,7 @@ export default function App() {
       };
       setActiveHireRequest(requestObj);
     } catch (err) {
-      console.warn('Error creating hire request in Firestore:', err);
+      console.warn('Error creating hire request in database:', err);
       // Fallback for offline / instant usage
       const fallbackRequest: HireRequest = {
         id: 'local-' + Date.now(),
@@ -5355,7 +5376,7 @@ export default function App() {
         updatedAt: new Date().toISOString()
       });
     } catch (err) {
-      console.warn('Error cancelling navigation in Firestore:', err);
+      console.warn('Error cancelling navigation in database:', err);
     }
 
     setWaitingForAccept(false);
@@ -5388,7 +5409,7 @@ export default function App() {
         updatedAt: new Date().toISOString()
       });
     } catch (err) {
-      console.warn('Error completing hire request in Firestore:', err);
+      console.warn('Error completing hire request in database:', err);
     }
 
     // 2. Update service rating in services collection so all users see it in Seekers
@@ -5412,7 +5433,7 @@ export default function App() {
           lastReview: commentVal
         });
       } catch (err) {
-        console.warn('Error updating service rating in Firestore:', err);
+        console.warn('Error updating service rating in database:', err);
       }
     }
 
@@ -5939,7 +5960,7 @@ export default function App() {
       );
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'marketRequests');
+      handleDbError(err, DbOperationType.CREATE, 'marketRequests');
     } finally {
       setIsSendingMarketRequest(false);
     }
@@ -6073,7 +6094,7 @@ export default function App() {
       );
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `marketRequests/${req.id}`);
+      handleDbError(err, DbOperationType.UPDATE, `marketRequests/${req.id}`);
     } finally {
       setIsRespondingMarketRequest(false);
     }
@@ -6137,6 +6158,12 @@ export default function App() {
       }
 
       const formattedPriceForSave = normalizeSellingPriceForSave(marketPriceOrReward, activeCurrency);
+      const ownerUid = auth.currentUser.uid;
+      const storedImages = await Promise.all(
+        marketImages.slice(0, 4).map(async (img, idx) =>
+          uploadDocumentToStorage(ownerUid, 'market-images', img, `listing_${idx}.jpg`, 'image/jpeg')
+        )
+      );
 
       if (editingMarketListing) {
         await updateDoc(doc(db, 'marketListings', editingMarketListing.id), {
@@ -6149,7 +6176,7 @@ export default function App() {
           currencySymbol: activeCurrency.symbol,
           location: marketLocation.trim(),
           contact: marketContact.trim(),
-          images: marketImages.slice(0, 4),
+          images: storedImages,
           lat: resolvedLat,
           lng: resolvedLng
         });
@@ -6168,12 +6195,12 @@ export default function App() {
           currencySymbol: activeCurrency.symbol,
           location: marketLocation.trim(),
           contact: marketContact.trim(),
-          images: marketImages.slice(0, 4),
+          images: storedImages,
           lat: resolvedLat,
           lng: resolvedLng,
           providerName: `${userProfile.name} ${userProfile.surname}`.trim() || userProfile.email || 'Member',
           providerLogo: userProfile.selfieUrl || '',
-          userId: auth.currentUser.uid,
+          userId: ownerUid,
           createdAt: new Date().toISOString()
         };
         const createdRef = await addDoc(collection(db, 'marketListings'), newListingPayload);
@@ -6301,7 +6328,7 @@ export default function App() {
       setSuccessMessage(`Payment proof for ${referral.referredName || referral.referredEmail} approved successfully!`);
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `referrals/${referral.id}`);
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${referral.id}`);
     } finally {
       setIsSubmittingReferralDecision(false);
     }
@@ -6324,7 +6351,7 @@ export default function App() {
       setSuccessMessage('Payment proof rejected');
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `referrals/${referral.id}`);
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${referral.id}`);
     } finally {
       setIsSubmittingReferralDecision(false);
     }
@@ -6357,15 +6384,21 @@ export default function App() {
     if (!currentUid || paymentProofFiles.length === 0 || !myReferralRecord) return;
     setIsSubmittingPaymentProof(true);
     try {
+      const uploadedProofs = await Promise.all(
+        paymentProofFiles.slice(0, 3).map(async (docItem) => ({
+          ...docItem,
+          dataUrl: await uploadDocumentToStorage(currentUid, 'payment-proofs', docItem.dataUrl, docItem.name, docItem.fileType),
+        }))
+      );
       await updateDoc(doc(db, 'referrals', currentUid), {
-        paymentProofDocuments: paymentProofFiles.slice(0, 3),
+        paymentProofDocuments: uploadedProofs,
         paymentProofStatus: 'pending',
         paymentProofRejectionReason: ''
       });
       setSuccessMessage('Payment proof documents uploaded successfully! Waiting for referrer approval.');
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `referrals/${currentUid}`);
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${currentUid}`);
     } finally {
       setIsSubmittingPaymentProof(false);
     }
@@ -6391,7 +6424,7 @@ export default function App() {
       setSuccessMessage(`Referral ${referral.referredName || referral.referredEmail} has been approved!`);
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `referrals/${referral.id}`);
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${referral.id}`);
     } finally {
       setIsSubmittingReferralDecision(false);
     }
@@ -6423,7 +6456,7 @@ export default function App() {
       setSuccessMessage('Rejected');
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `referrals/${selectedReferralReview.id}`);
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${selectedReferralReview.id}`);
     } finally {
       setIsSubmittingReferralDecision(false);
     }
@@ -6456,7 +6489,7 @@ export default function App() {
       setFocusedAttachment(null);
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `referrals/${referral.id}`);
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${referral.id}`);
     } finally {
       setIsSubmittingReferralDecision(false);
     }
@@ -6475,7 +6508,7 @@ export default function App() {
       setSuccessMessage('User account unfrozen and warnings reset to 0.');
       setSuccessModalOpen(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+      handleDbError(err, DbOperationType.UPDATE, `users/${targetUid}`);
     } finally {
       setIsUnfreezingUserUid(null);
     }
@@ -6518,48 +6551,26 @@ export default function App() {
     );
   });
 
+  if (currentRoute === '/privacy') {
+    return (
+      <PrivacyPolicy
+        onBack={() => navigateToRoute('/')}
+        onNavigateTerms={() => navigateToRoute('/terms')}
+      />
+    );
+  }
+
+  if (currentRoute === '/terms') {
+    return (
+      <TermsOfService
+        onBack={() => navigateToRoute('/')}
+        onNavigatePrivacy={() => navigateToRoute('/privacy')}
+      />
+    );
+  }
+
   return (
     <div style={{ position: 'fixed', inset: 0, width: '100%', height: '100%', margin: 0, padding: 0, overflow: 'hidden', fontFamily: 'sans-serif', backgroundColor: '#ffffff', color: '#000000' }}>
-
-      {/* FIRESTORE QUOTA EXCEEDED FALLBACK NOTICE BANNER */}
-      {quotaExceededNotice && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          zIndex: 9998,
-          backgroundColor: '#fef2f2',
-          borderBottom: '2px solid #ef4444',
-          padding: '10px 16px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)',
-          fontSize: '13px',
-          color: '#b91c1c'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '16px' }}>⚠️</span>
-            <span><b>Cloud Sync Notice:</b> Firestore quota limit reached. The application is running in local offline-first fallback mode.</span>
-          </div>
-          <button
-            onClick={() => setQuotaExceededNotice(null)}
-            style={{
-              backgroundColor: '#ef4444',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '6px',
-              padding: '4px 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* 5-SECOND NEWGIGS INTRO SPLASH SCREEN WITH BLURRED MOVING WALLPAPER */}
       {showLaunchSplash && (
@@ -10172,7 +10183,7 @@ export default function App() {
                   </div>
 
                   {authMode === 'register' && (
-                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '11px', color: '#475569', cursor: 'pointer', marginTop: '2px', lineHeight: 1.45 }}>
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '11px', color: '#475569', cursor: 'pointer', marginTop: '4px', lineHeight: 1.45 }}>
                       <input
                         type="checkbox"
                         checked={registerAgreedTerms}
@@ -10181,18 +10192,31 @@ export default function App() {
                         style={{ marginTop: '2px', accentColor: '#2563eb', cursor: 'pointer', flexShrink: 0 }}
                       />
                       <span>
-                        I agree to the{' '}
+                        I accept the{' '}
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.preventDefault();
                             playClickSound();
-                            setTermsModalOpen(true);
+                            navigateToRoute('/terms');
                           }}
                           style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px' }}
                         >
-                          Terms &amp; Conditions
+                          Terms of Service
                         </button>{' '}
-                        (24h referral response requirement, 5h grace window, and account freeze at 3 warnings).
+                        and acknowledge the{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            playClickSound();
+                            navigateToRoute('/privacy');
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px' }}
+                        >
+                          Privacy Policy
+                        </button>
+                        .
                       </span>
                     </label>
                   )}
@@ -10210,6 +10234,30 @@ export default function App() {
                       <>Already registered? <button type="button" onClick={() => { playClickSound(); setAuthMode('signin'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Sign In</button></>
                     )}
                   </p>
+
+                  <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '11px', color: '#64748b' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        navigateToRoute('/terms');
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#64748b', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px', fontWeight: 500 }}
+                    >
+                      Terms of Service
+                    </button>
+                    <span aria-hidden="true">•</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        navigateToRoute('/privacy');
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#64748b', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px', fontWeight: 500 }}
+                    >
+                      Privacy Policy
+                    </button>
+                  </div>
                 </form>
               </div>
             </div>
@@ -12622,7 +12670,32 @@ export default function App() {
                 </p>
               </div>
             </div>
-            <div style={{ padding: '14px 20px', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc', flexShrink: 0 }}>
+            <div style={{ padding: '14px 20px', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc', flexShrink: 0, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', fontSize: '12px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setTermsModalOpen(false);
+                    navigateToRoute('/terms');
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '12px' }}
+                >
+                  Full Terms of Service &rarr;
+                </button>
+                <span style={{ color: '#cbd5e1' }}>•</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setTermsModalOpen(false);
+                    navigateToRoute('/privacy');
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '12px' }}
+                >
+                  Privacy Policy &rarr;
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -13439,9 +13512,30 @@ export default function App() {
 
             {/* Settings Phone Menu Footer */}
             <div style={{ padding: '10px 14px', borderTop: '1px solid #e2e8f0', backgroundColor: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10px', color: '#059669', fontWeight: 700 }}>
-                <ShieldCheck style={{ width: '13px', height: '13px' }} />
-                Safe &amp; Trusted Platform
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10.5px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSettingsModalOpen(false);
+                    navigateToRoute('/terms');
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#475569', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '10.5px' }}
+                >
+                  Terms
+                </button>
+                <span style={{ color: '#cbd5e1' }}>•</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSettingsModalOpen(false);
+                    navigateToRoute('/privacy');
+                  }}
+                  style={{ background: 'none', border: 'none', color: '#475569', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '10.5px' }}
+                >
+                  Privacy
+                </button>
               </div>
               <button
                 type="button"
