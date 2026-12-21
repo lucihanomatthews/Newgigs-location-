@@ -202,16 +202,40 @@ export async function signInWithGoogleOAuth() {
     notifyLocalAuth(fallbackUser);
     return { user: fallbackUser };
   }
+
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const redirectTarget = typeof window !== 'undefined' ? window.location.origin : undefined;
+
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
       queryParams: {
         prompt: 'select_account',
       },
+      skipBrowserRedirect: isInIframe,
     },
   });
+
   if (error) throw error;
+
+  if (isInIframe && data?.url) {
+    // Escape iframe so Google OAuth screen does not get blocked by X-Frame-Options
+    let navigated = false;
+    try {
+      if (window.top) {
+        window.top.location.href = data.url;
+        navigated = true;
+      }
+    } catch {}
+
+    if (!navigated) {
+      const popup = window.open(data.url, '_blank', 'width=520,height=650,location=yes,status=yes');
+      if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+        window.location.href = data.url;
+      }
+    }
+  }
+
   return data;
 }
 
