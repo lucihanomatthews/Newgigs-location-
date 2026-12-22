@@ -103,6 +103,7 @@ interface ServiceItem {
   lastRating?: number;
   lastReview?: string;
   providerLogo?: string;
+  providerVerified?: boolean;
   userId?: string;
   createdAt?: string;
 }
@@ -174,6 +175,7 @@ interface MarketListing {
   lng?: number;
   providerName?: string;
   providerLogo?: string;
+  providerVerified?: boolean;
   userId?: string;
   createdAt?: string;
 }
@@ -731,6 +733,48 @@ interface ReferralJoin {
   resubmissionCount?: number;
   resubmittedItem?: 'selfie' | 'id_documents' | 'both';
   previousRejectionReason?: string;
+  selfieStatus?: 'pending' | 'approved' | 'rejected';
+  idStatus?: 'pending' | 'approved' | 'rejected';
+}
+
+function inferReferralRejectTarget(reason?: string): 'selfie' | 'id' | 'both' {
+  const lower = String(reason || '').toLowerCase();
+  if (!lower) return 'both';
+  const mentionsSelfie = /\b(selfie|face|portrait|headshot)\b/.test(lower);
+  const mentionsId = /\b(id|document|passport|license|licence|expired|cropped|unreadable|card|pdf)\b/.test(lower);
+  if (mentionsSelfie && mentionsId) return 'both';
+  if (mentionsSelfie) return 'selfie';
+  if (mentionsId) return 'id';
+  return 'both';
+}
+
+function resolveReferralItemStatuses(record: ReferralJoin | null | undefined): {
+  selfieStatus: 'pending' | 'approved' | 'rejected';
+  idStatus: 'pending' | 'approved' | 'rejected';
+} {
+  if (!record) return { selfieStatus: 'pending', idStatus: 'pending' };
+  const overall = String(record.status || '').trim().toLowerCase();
+  if (overall === 'approved') {
+    return { selfieStatus: 'approved', idStatus: 'approved' };
+  }
+  const hasExplicitSelfie = record.selfieStatus === 'pending' || record.selfieStatus === 'approved' || record.selfieStatus === 'rejected';
+  const hasExplicitId = record.idStatus === 'pending' || record.idStatus === 'approved' || record.idStatus === 'rejected';
+  if (hasExplicitSelfie && hasExplicitId) {
+    return { selfieStatus: record.selfieStatus!, idStatus: record.idStatus! };
+  }
+  if (overall === 'rejected') {
+    const inferred = inferReferralRejectTarget(record.rejectionReason);
+    const fallbackSelfie: 'approved' | 'rejected' = inferred === 'id' ? 'approved' : 'rejected';
+    const fallbackId: 'approved' | 'rejected' = inferred === 'selfie' ? 'approved' : 'rejected';
+    return {
+      selfieStatus: hasExplicitSelfie ? record.selfieStatus! : fallbackSelfie,
+      idStatus: hasExplicitId ? record.idStatus! : fallbackId,
+    };
+  }
+  return {
+    selfieStatus: hasExplicitSelfie ? record.selfieStatus! : 'pending',
+    idStatus: hasExplicitId ? record.idStatus! : 'pending',
+  };
 }
 
 const DEFAULT_BANK_DETAILS: BankTransferDetails = {
@@ -1273,6 +1317,7 @@ export default function App() {
   const [attachmentZoom, setAttachmentZoom] = useState(1);
   const [rejectReasonMode, setRejectReasonMode] = useState(false);
   const [referralRejectReason, setReferralRejectReason] = useState('');
+  const [referralRejectTarget, setReferralRejectTarget] = useState<'selfie' | 'id' | 'both'>('both');
   const [freezeReasonMode, setFreezeReasonMode] = useState(false);
   const [referralFreezeReason, setReferralFreezeReason] = useState('');
   const [isSubmittingReferralDecision, setIsSubmittingReferralDecision] = useState(false);
@@ -2080,6 +2125,53 @@ export default function App() {
     currentUid &&
       String(myReferralRecord?.status || '').trim().toLowerCase() === 'rejected'
   );
+  const myReferralItemStatuses = resolveReferralItemStatuses(myReferralRecord);
+  const myReferralStatusNormalized = String(myReferralRecord?.status || '').trim().toLowerCase();
+  const isUserProfileVerifiedBadge = Boolean(
+    currentUid &&
+      userProfile.isVerified &&
+      !userProfile.accountDisabled &&
+      (!userProfile.isFrozen || isMainAdmin) &&
+      !isReferralRejectedGate &&
+      (isMainAdmin || !myReferralRecord || myReferralStatusNormalized === 'approved')
+  );
+  const userVerifiedRef = useRef<boolean>(false);
+  useEffect(() => {
+    userVerifiedRef.current = isUserProfileVerifiedBadge;
+  }, [isUserProfileVerifiedBadge]);
+  const hideBottomNav = activeTab === 'profile' && authStep === 'signin';
+
+  const renderGreenVerifiedBadge = (size = 16, offset = -2) => (
+    <span
+      title="Verified"
+      aria-label="Verified"
+      style={{
+        position: 'absolute',
+        bottom: `${offset}px`,
+        right: `${offset}px`,
+        width: `${size}px`,
+        height: `${size}px`,
+        borderRadius: '50%',
+        backgroundColor: '#16a34a',
+        border: size <= 13 ? '1.5px solid #ffffff' : '2px solid #ffffff',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        boxShadow: '0 2px 6px rgba(22, 163, 74, 0.45)',
+        zIndex: 5,
+        boxSizing: 'border-box',
+        pointerEvents: 'none',
+      }}
+    >
+      <Check style={{ width: `${Math.max(7, Math.round(size * 0.62))}px`, height: `${Math.max(7, Math.round(size * 0.62))}px`, color: '#ffffff', strokeWidth: 3.5 }} />
+    </span>
+  );
+
+  const buildGreenVerifiedBadgeHtml = (size = 14, offset = -2) => {
+    const iconSize = Math.max(7, Math.round(size * 0.62));
+    const borderW = size <= 12 ? 1.5 : 2;
+    return `<span title="Verified" style="position: absolute; bottom: ${offset}px; right: ${offset}px; width: ${size}px; height: ${size}px; border-radius: 50%; background: #16a34a; border: ${borderW}px solid #ffffff; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(22, 163, 74, 0.45); z-index: 6; box-sizing: border-box; pointer-events: none;"><svg viewBox="0 0 24 24" width="${iconSize}" height="${iconSize}" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span>`;
+  };
 
   // Immediately close Welcome Back pop-up if rejection status arrives after sign-in
   useEffect(() => {
@@ -2111,7 +2203,7 @@ export default function App() {
     const displayName = userProfile.name?.trim() || auth.currentUser?.displayName?.split(' ')[0] || 'Friend';
     setWelcomeBackUser({
       name: displayName,
-      selfieUrl: userProfile.selfieUrl || auth.currentUser?.photoURL || null
+      selfieUrl: userProfile.selfieUrl || null
     });
     setWelcomeBackModalOpen(true);
   }, [showLaunchSplash, showTrustBoard, authResolved, currentUid, userProfile.isVerified, userProfile.name, userProfile.selfieUrl, isReferralRejectedGate]);
@@ -2120,7 +2212,7 @@ export default function App() {
   useEffect(() => {
     if (!welcomeBackModalOpen || !userProfile.isVerified) return;
     const displayName = userProfile.name?.trim() || auth.currentUser?.displayName?.split(' ')[0] || 'Friend';
-    const nextSelfie = userProfile.selfieUrl || auth.currentUser?.photoURL || null;
+    const nextSelfie = userProfile.selfieUrl || null;
     setWelcomeBackUser(prev => {
       if (prev && prev.name === displayName && prev.selfieUrl === nextSelfie) return prev;
       return { name: displayName, selfieUrl: nextSelfie };
@@ -2931,7 +3023,8 @@ export default function App() {
               }
             }
           } else if (!cachedVerified) {
-            setAuthStep(mergedData.selfieUrl ? 'verify_id' : 'verify_selfie');
+            const hasCapturedSelfie = Boolean(mergedData.selfieUrl && !/googleusercontent\.com/i.test(mergedData.selfieUrl));
+            setAuthStep(hasCapturedSelfie ? 'verify_id' : 'verify_selfie');
             setActiveTab('profile');
           }
         } else {
@@ -2941,7 +3034,7 @@ export default function App() {
             surname: authUser.displayName?.split(' ').slice(1).join(' ') || '',
             location: '',
             contact: '',
-            selfieUrl: authUser.photoURL || null,
+            selfieUrl: null,
             idDocumentUploaded: false,
             isVerified: false,
             isLocked: false,
@@ -3740,6 +3833,28 @@ export default function App() {
     setAuthStep('verified_profile');
   };
 
+  const syncSelfieToUserListings = async (uid: string, selfieUrl: string) => {
+    if (!uid || !selfieUrl || selfieUrl.length >= 400000) return;
+    const matchingServiceIds = services.filter((s) => s.userId === uid).map((s) => s.id);
+    const matchingMarketIds = marketListings.filter((m) => m.userId === uid).map((m) => m.id);
+    if (matchingServiceIds.length > 0) {
+      setServices((prev) =>
+        prev.map((s) => (s.userId === uid ? { ...s, providerLogo: selfieUrl } : s))
+      );
+      await Promise.allSettled(
+        matchingServiceIds.map((id) => updateDoc(doc(db, 'services', id), { providerLogo: selfieUrl }))
+      );
+    }
+    if (matchingMarketIds.length > 0) {
+      setMarketListings((prev) =>
+        prev.map((m) => (m.userId === uid ? { ...m, providerLogo: selfieUrl } : m))
+      );
+      await Promise.allSettled(
+        matchingMarketIds.map((id) => updateDoc(doc(db, 'marketListings', id), { providerLogo: selfieUrl }))
+      );
+    }
+  };
+
   const submitReferralResubmission = async (opts: {
     newSelfieDataOrUrl?: string;
     newIdDocs?: ReferralIdDocument[];
@@ -3781,10 +3896,26 @@ export default function App() {
           localStorage.setItem(`osm_user_profile_cache_${uid}`, JSON.stringify(mergedProfile));
         } catch {}
         await setDoc(doc(db, 'users', uid), mergedProfile, { merge: true });
+        if (userUpdates.selfieUrl) {
+          void syncSelfieToUserListings(uid, userUpdates.selfieUrl);
+        }
       }
 
       const resubmittedAt = new Date().toISOString();
       const nextCount = (myReferralRecord.resubmissionCount || 0) + 1;
+      const currentPartStatuses = resolveReferralItemStatuses(myReferralRecord);
+      const nextSelfieStatus: 'pending' | 'approved' | 'rejected' =
+        opts.item === 'selfie' || opts.item === 'both'
+          ? 'pending'
+          : currentPartStatuses.selfieStatus === 'approved'
+            ? 'approved'
+            : 'pending';
+      const nextIdStatus: 'pending' | 'approved' | 'rejected' =
+        opts.item === 'id_documents' || opts.item === 'both'
+          ? 'pending'
+          : currentPartStatuses.idStatus === 'approved'
+            ? 'approved'
+            : 'pending';
       const updatePayload: Partial<ReferralJoin> = {
         selfieUrl: nextSelfieUrl,
         idDocuments: nextIdDocs,
@@ -3792,6 +3923,8 @@ export default function App() {
         referredLocation: (userProfile.location || myReferralRecord.referredLocation || '').slice(0, 256),
         referredContact: (userProfile.contact || myReferralRecord.referredContact || '').slice(0, 64),
         status: 'pending',
+        selfieStatus: nextSelfieStatus,
+        idStatus: nextIdStatus,
         rejectionReason: '',
         previousRejectionReason: myReferralRecord.rejectionReason || '',
         resubmittedAt,
@@ -3842,6 +3975,7 @@ export default function App() {
     setUserProfile(updated);
     if (auth.currentUser) {
       await setDoc(doc(db, 'users', auth.currentUser.uid), updated, { merge: true });
+      void syncSelfieToUserListings(auth.currentUser.uid, finalSelfieUrl);
     }
     setAuthStep('verify_id');
   };
@@ -3954,6 +4088,9 @@ export default function App() {
         await setDoc(doc(db, 'users', uid), persistedProfile, { merge: true });
       } catch (err) {
         handleDbError(err, DbOperationType.WRITE, `users/${uid}`);
+      }
+      if (storedSelfieUrl) {
+        void syncSelfieToUserListings(uid, storedSelfieUrl);
       }
 
       // Attach referral face selfie & ID documents so the referrer (and main account Lucihanomatthews@gmail.com) can review
@@ -4076,7 +4213,7 @@ export default function App() {
       updateAllMapMarkersRef.current();
     }, 90);
     return () => clearTimeout(timer);
-  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode, gigsShowAll, nowTickMs, navigationActive]);
+  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode, gigsShowAll, nowTickMs, navigationActive, userProfile.selfieUrl, isUserProfileVerifiedBadge]);
 
   // Auto-advance slideshow for Market item pins on the map AND the focused map slideshow preview card
   useEffect(() => {
@@ -4352,8 +4489,13 @@ export default function App() {
         const arrowTop = Math.max(4, Math.round(8 * scale));
         const fontPx = Math.max(8, Math.round(15 * scale));
         const serviceInitials = service.name ? service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() : 'SR';
-        const avatarHtml = service.providerLogo
-          ? `<img src="${service.providerLogo}" style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; object-fit: cover; display: block;" />`
+        const ownerUidForMap = currentUid || auth.currentUser?.uid || '';
+        const currentSelfieForMap = userProfileRef.current?.selfieUrl || '';
+        const effectiveServiceLogo = (service.userId && service.userId === ownerUidForMap && currentSelfieForMap)
+          ? currentSelfieForMap
+          : service.providerLogo;
+        const avatarHtml = effectiveServiceLogo
+          ? `<img src="${String(effectiveServiceLogo).replace(/"/g, '&quot;')}" style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; object-fit: cover; display: block;" />`
           : `<div style="width: ${innerImg}px; height: ${innerImg}px; border-radius: 50%; background: linear-gradient(135deg, #2563eb, #1e40af); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: ${fontPx}px; font-weight: 800;">${serviceInitials}</div>`;
 
         const isGigPin = isGigPostItem(service);
@@ -4366,16 +4508,21 @@ export default function App() {
                <svg viewBox="0 0 24 24" width="${Math.max(8, Math.round(10 * scale))}" height="${Math.max(8, Math.round(10 * scale))}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
              </div>`
           : '';
+        const isOwnerSvcMap = Boolean(service.userId && service.userId === ownerUidForMap);
+        const isServiceVerifiedMap = isOwnerSvcMap ? userVerifiedRef.current : Boolean(service.providerVerified);
+        const serviceVerifiedBadgeHtml = isServiceVerifiedMap && scale >= 0.45
+          ? buildGreenVerifiedBadgeHtml(Math.max(12, Math.round(16 * scale)), -2)
+          : '';
         const serviceIcon = L.divIcon({
           className: 'custom-service-logo-marker',
           html: `
-            <div style="position: relative; width: ${svcWidth}px; height: ${svcHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+            <div style="position: relative; width: ${svcWidth}px; height: ${svcHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer; overflow: visible;">
               ${gigBadgeHtml}
               <div class="${isGigPin ? 'gig-green-glow' : ''}" style="position: relative; width: ${svcWidth}px; height: ${svcWidth}px; border-radius: 50%; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid ${pinAccent}; box-shadow: ${isGigPin ? '0 0 16px rgba(22, 163, 74, 0.75)' : '0 4px 12px rgba(15, 23, 42, 0.42)'}; display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
                 ${avatarHtml}
                 ${seekerGadgetHtml}
               </div>
-              <div style="position: absolute; top: ${isGigPin ? 2 : 0}px; right: 0px; width: ${dotSize}px; height: ${dotSize}px; border-radius: 50%; background-color: #16a34a; border: ${Math.max(1, Math.round(2 * scale))}px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.3); z-index: 2;"></div>
+              ${serviceVerifiedBadgeHtml ? `<div style="position: absolute; bottom: ${arrowTop - 1}px; right: -2px; z-index: 6;">${serviceVerifiedBadgeHtml.replace(/bottom: -?\d+px; right: -?\d+px;/, 'bottom: 0px; right: 0px;')}</div>` : `<div style="position: absolute; top: ${isGigPin ? 2 : 0}px; right: 0px; width: ${dotSize}px; height: ${dotSize}px; border-radius: 50%; background-color: #16a34a; border: ${Math.max(1, Math.round(2 * scale))}px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.3); z-index: 2;"></div>`}
               <div style="width: 0; height: 0; border-left: ${arrowSide}px solid transparent; border-right: ${arrowSide}px solid transparent; border-top: ${arrowTop}px solid ${pinAccent}; margin-top: -1px;"></div>
             </div>
           `,
@@ -4418,10 +4565,23 @@ export default function App() {
           `
           : `<div style="width: ${innerSize}px; height: ${innerSize}px; border-radius: ${innerRadius}px; background: linear-gradient(135deg, #059669, #047857); color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: ${Math.max(10, Math.round(20 * scale))}px; font-weight: 800;">🛍️</div>`;
 
+        const ownerUidForMarketMap = currentUid || auth.currentUser?.uid || '';
+        const currentSelfieForMarketMap = userProfileRef.current?.selfieUrl || '';
+        const effectiveSellerLogo = (item.userId && item.userId === ownerUidForMarketMap && currentSelfieForMarketMap)
+          ? currentSelfieForMarketMap
+          : item.providerLogo;
+        const isOwnerMktMap = Boolean(item.userId && item.userId === ownerUidForMarketMap);
+        const isSellerVerifiedMap = isOwnerMktMap ? userVerifiedRef.current : Boolean(item.providerVerified);
+        const sellerBadgeSize = Math.max(14, Math.round(20 * scale));
+        const sellerAvatarBadgeHtml = effectiveSellerLogo && scale >= 0.55
+          ? `<div style="position: absolute; top: -5px; left: -5px; width: ${sellerBadgeSize}px; height: ${sellerBadgeSize}px; z-index: 4; overflow: visible;"><img src="${String(effectiveSellerLogo).replace(/"/g, '&quot;')}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; border: 2px solid #ffffff; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35); background: #ffffff; display: block;" />${isSellerVerifiedMap ? buildGreenVerifiedBadgeHtml(Math.max(9, Math.round(sellerBadgeSize * 0.54)), -3) : ''}</div>`
+          : '';
+
         const marketIcon = L.divIcon({
           className: 'custom-market-item-marker',
           html: `
-            <div style="position: relative; width: ${mktWidth}px; height: ${mktHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+            <div style="position: relative; width: ${mktWidth}px; height: ${mktHeight}px; display: flex; flex-direction: column; align-items: center; cursor: pointer; overflow: visible;">
+              ${sellerAvatarBadgeHtml}
               <div style="width: ${mktWidth}px; height: ${mktWidth}px; border-radius: ${outerRadius}px; padding: ${Math.max(1, Math.round(2 * scale))}px; background: #ffffff; border: ${borderW}px solid #059669; box-shadow: 0 4px 12px rgba(5, 150, 105, 0.42); display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;">
                 ${thumbHtml}
               </div>
@@ -4476,15 +4636,17 @@ export default function App() {
   useEffect(() => {
     if (markerRef.current && userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
       const avatarHtml = userProfile.selfieUrl
-        ? `<img src="${userProfile.selfieUrl}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid white;" />`
-        : `<div style="width: 36px; height: 36px; background-color: #2563eb; color: white; border: 2px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px;">${initials}</div>`;
+        ? `<img src="${String(userProfile.selfieUrl).replace(/"/g, '&quot;')}" style="position: relative; z-index: 2; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid #ffffff; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0; display: block;" />`
+        : `<div style="position: relative; z-index: 2; width: 36px; height: 36px; background-color: #2563eb; color: white; border: 2px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0;">${initials}</div>`;
 
+      const userBadgeHtml = isUserProfileVerifiedBadge ? buildGreenVerifiedBadgeHtml(15, 1) : '';
       const customIcon = L.divIcon({
         className: 'custom-user-location-marker',
         html: `
           <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px;">
             <div style="position: absolute; width: 48px; height: 48px; background-color: #3b82f6; border-radius: 50%; opacity: 0.3; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
             ${avatarHtml}
+            ${userBadgeHtml}
           </div>
         `,
         iconSize: [48, 48],
@@ -4493,7 +4655,7 @@ export default function App() {
       markerRef.current.setIcon(customIcon);
       markerRef.current.bindPopup(`<b>Your Location (${userProfile.name} ${userProfile.surname})</b>`);
     }
-  }, [userProfile.selfieUrl, userProfile.name, userProfile.surname, initials, userLatLng]);
+  }, [userProfile.selfieUrl, userProfile.name, userProfile.surname, initials, userLatLng, isUserProfileVerifiedBadge]);
 
   // Geolocation tracking with user's face selfie logo on map marker
   useEffect(() => {
@@ -4512,15 +4674,17 @@ export default function App() {
         : 'OM';
 
       const avatarHtml = currentProfile.selfieUrl
-        ? `<img src="${currentProfile.selfieUrl}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid white;" />`
-        : `<div style="width: 36px; height: 36px; background-color: #2563eb; color: white; border: 2px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px;">${currentInitials}</div>`;
+        ? `<img src="${String(currentProfile.selfieUrl).replace(/"/g, '&quot;')}" style="position: relative; z-index: 2; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid #ffffff; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0; display: block;" />`
+        : `<div style="position: relative; z-index: 2; width: 36px; height: 36px; background-color: #2563eb; color: white; border: 2px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0;">${currentInitials}</div>`;
 
+      const userBadgeHtml = userVerifiedRef.current ? buildGreenVerifiedBadgeHtml(15, 1) : '';
       const customIcon = L.divIcon({
         className: 'custom-user-location-marker',
         html: `
           <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px;">
             <div style="position: absolute; width: 48px; height: 48px; background-color: #3b82f6; border-radius: 50%; opacity: 0.3; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
             ${avatarHtml}
+            ${userBadgeHtml}
           </div>
         `,
         iconSize: [48, 48],
@@ -5311,6 +5475,7 @@ export default function App() {
         ratingTotal: 0,
         completedGigs: 0,
         ...(safeLogo ? { providerLogo: safeLogo } : {}),
+        providerVerified: isUserProfileVerifiedBadge,
         userId: auth.currentUser ? auth.currentUser.uid : 'anonymous',
         createdAt: new Date(nowMs).toISOString()
       };
@@ -6543,7 +6708,10 @@ export default function App() {
           contact: marketContact.trim(),
           images: storedImages,
           lat: resolvedLat,
-          lng: resolvedLng
+          lng: resolvedLng,
+          providerName: `${userProfile.name} ${userProfile.surname}`.trim() || editingMarketListing.providerName || userProfile.email || 'Member',
+          providerLogo: userProfile.selfieUrl || editingMarketListing.providerLogo || '',
+          providerVerified: isUserProfileVerifiedBadge
         });
         setMarketModalOpen(false);
         setEditingMarketListing(null);
@@ -6565,6 +6733,7 @@ export default function App() {
           lng: resolvedLng,
           providerName: `${userProfile.name} ${userProfile.surname}`.trim() || userProfile.email || 'Member',
           providerLogo: userProfile.selfieUrl || '',
+          providerVerified: isUserProfileVerifiedBadge,
           userId: ownerUid,
           createdAt: new Date().toISOString()
         };
@@ -6769,6 +6938,63 @@ export default function App() {
     }
   };
 
+  const syncProviderVerifiedForUser = async (targetUid: string, verified: boolean) => {
+    if (!targetUid) return;
+    const svcIds = services.filter((s) => s.userId === targetUid).map((s) => s.id);
+    const mktIds = marketListings.filter((m) => m.userId === targetUid).map((m) => m.id);
+    if (svcIds.length > 0) {
+      setServices((prev) => prev.map((s) => (s.userId === targetUid ? { ...s, providerVerified: verified } : s)));
+      await Promise.allSettled(svcIds.map((id) => updateDoc(doc(db, 'services', id), { providerVerified: verified })));
+    }
+    if (mktIds.length > 0) {
+      setMarketListings((prev) => prev.map((m) => (m.userId === targetUid ? { ...m, providerVerified: verified } : m)));
+      await Promise.allSettled(mktIds.map((id) => updateDoc(doc(db, 'marketListings', id), { providerVerified: verified })));
+    }
+  };
+
+  const handleSetReferralPartStatus = async (
+    referral: ReferralJoin,
+    part: 'selfie' | 'id',
+    nextStatus: 'approved' | 'rejected'
+  ) => {
+    if (!auth.currentUser || (referral.referrerId !== auth.currentUser.uid && !isMainAdmin)) return;
+    setIsSubmittingReferralDecision(true);
+    try {
+      const currentStatuses = resolveReferralItemStatuses(referral);
+      const nextSelfieStatus = part === 'selfie' ? nextStatus : currentStatuses.selfieStatus;
+      const nextIdStatus = part === 'id' ? nextStatus : currentStatuses.idStatus;
+      await updateDoc(doc(db, 'referrals', referral.id), {
+        selfieStatus: nextSelfieStatus,
+        idStatus: nextIdStatus,
+      });
+      setSelectedReferralReview((prev) =>
+        prev && prev.id === referral.id
+          ? { ...prev, selfieStatus: nextSelfieStatus, idStatus: nextIdStatus }
+          : prev
+      );
+      if (nextStatus === 'rejected') {
+        setReferralRejectTarget(
+          nextSelfieStatus === 'rejected' && nextIdStatus === 'rejected'
+            ? 'both'
+            : part === 'selfie'
+              ? 'selfie'
+              : 'id'
+        );
+        setRejectReasonMode(true);
+        setFreezeReasonMode(false);
+        if (!referralRejectReason.trim()) {
+          setReferralRejectReason(
+            part === 'selfie' ? 'Face selfie is blurry or unclear' : 'ID document is blurry or unreadable'
+          );
+        }
+      }
+    } catch (err) {
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${referral.id}`);
+    } finally {
+      setIsSubmittingReferralDecision(false);
+    }
+  };
+
   const handleApproveReferral = async (referral: ReferralJoin) => {
     if (!auth.currentUser || (referral.referrerId !== auth.currentUser.uid && !isMainAdmin)) return;
     setIsSubmittingReferralDecision(true);
@@ -6776,14 +7002,20 @@ export default function App() {
       const reviewedAt = new Date().toISOString();
       await updateDoc(doc(db, 'referrals', referral.id), {
         status: 'approved',
+        selfieStatus: 'approved',
+        idStatus: 'approved',
         rejectionReason: '',
         frozenReason: '',
         reviewedAt
       });
+      if (referral.referredUserId) {
+        void syncProviderVerifiedForUser(referral.referredUserId, true);
+      }
       setSelectedReferralReview(null);
       setRejectReasonMode(false);
       setFreezeReasonMode(false);
       setReferralRejectReason('');
+      setReferralRejectTarget('both');
       setReferralFreezeReason('');
       setFocusedAttachment(null);
       setSuccessMessage(`Referral ${referral.referredName || referral.referredEmail} has been approved!`);
@@ -6806,16 +7038,24 @@ export default function App() {
     setIsSubmittingReferralDecision(true);
     try {
       const reviewedAt = new Date().toISOString();
+      const nextSelfieStatus: 'approved' | 'rejected' = referralRejectTarget === 'id' ? 'approved' : 'rejected';
+      const nextIdStatus: 'approved' | 'rejected' = referralRejectTarget === 'selfie' ? 'approved' : 'rejected';
       await updateDoc(doc(db, 'referrals', selectedReferralReview.id), {
         status: 'rejected',
+        selfieStatus: nextSelfieStatus,
+        idStatus: nextIdStatus,
         rejectionReason: trimmedReason.slice(0, 500),
         frozenReason: '',
         reviewedAt
       });
+      if (selectedReferralReview.referredUserId) {
+        void syncProviderVerifiedForUser(selectedReferralReview.referredUserId, false);
+      }
       setSelectedReferralReview(null);
       setRejectReasonMode(false);
       setFreezeReasonMode(false);
       setReferralRejectReason('');
+      setReferralRejectTarget('both');
       setReferralFreezeReason('');
       setFocusedAttachment(null);
       setSuccessMessage('Rejected');
@@ -7328,7 +7568,7 @@ export default function App() {
       )}
       
       {/* MAIN CONTENT AREA */}
-      <div style={{ position: 'absolute', inset: 0, bottom: '72px' }}>
+      <div style={{ position: 'absolute', inset: 0, bottom: hideBottomNav ? 0 : '72px' }}>
         {/* GiGs Tab (Map View) */}
         <div style={{ display: activeTab === 'gigs' ? 'block' : 'none', width: '100%', height: '100%', position: 'relative', overflow: 'hidden', isolation: 'isolate' }}>
           <div style={{ position: 'absolute', inset: 0, zIndex: 1, isolation: 'isolate', overflow: 'hidden' }}>
@@ -8311,17 +8551,27 @@ export default function App() {
                         >
                           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-                              {service.providerLogo ? (
-                                <img
-                                  src={service.providerLogo}
-                                  alt={service.name}
-                                  style={{ width: '40px', height: '40px', borderRadius: '10px', objectFit: 'cover', border: '1px solid #e2e8f0', flexShrink: 0 }}
-                                />
-                              ) : (
-                                <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#0f172a', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', fontWeight: 800, flexShrink: 0 }}>
-                                  {service.trade.slice(0, 1)}
-                                </div>
-                              )}
+                              {(() => {
+                                const isOwnSvc = Boolean(service.userId && service.userId === (currentUid || auth.currentUser?.uid));
+                                const effectiveSvcLogo = (isOwnSvc && userProfile.selfieUrl) ? userProfile.selfieUrl : service.providerLogo;
+                                const isSvcVerified = isOwnSvc ? isUserProfileVerifiedBadge : Boolean(service.providerVerified);
+                                return (
+                                  <div style={{ position: 'relative', width: '40px', height: '40px', flexShrink: 0 }}>
+                                    {effectiveSvcLogo ? (
+                                      <img
+                                        src={effectiveSvcLogo}
+                                        alt={service.name}
+                                        style={{ width: '40px', height: '40px', borderRadius: '10px', objectFit: 'cover', border: '1px solid #e2e8f0', display: 'block' }}
+                                      />
+                                    ) : (
+                                      <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#0f172a', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', fontWeight: 800 }}>
+                                        {service.trade.slice(0, 1)}
+                                      </div>
+                                    )}
+                                    {isSvcVerified && renderGreenVerifiedBadge(15, -3)}
+                                  </div>
+                                );
+                              })()}
                               <div style={{ minWidth: 0, flex: 1 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -8649,16 +8899,27 @@ export default function App() {
                           cursor: 'pointer'
                         }}
                       >
-                        {/* Left Avatar with Green Online Dot */}
+                        {/* Left Avatar with Green Verification / Online Badge */}
                         <div style={{ position: 'relative', flexShrink: 0 }}>
-                          {service.providerLogo ? (
-                            <img src={service.providerLogo} alt={service.name} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', display: 'block' }} />
-                          ) : (
-                            <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '13px' }}>
-                              {service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <span style={{ position: 'absolute', bottom: 0, right: 0, width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#16a34a', border: '2px solid #ffffff' }} />
+                          {(() => {
+                            const isOwnSeeker = Boolean(service.userId && service.userId === (currentUid || auth.currentUser?.uid));
+                            const effectiveSeekerLogo = (isOwnSeeker && userProfile.selfieUrl) ? userProfile.selfieUrl : service.providerLogo;
+                            const isSeekerVerified = isOwnSeeker ? isUserProfileVerifiedBadge : Boolean(service.providerVerified);
+                            return (
+                              <>
+                                {effectiveSeekerLogo ? (
+                                  <img src={effectiveSeekerLogo} alt={service.name} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', display: 'block' }} />
+                                ) : (
+                                  <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '13px' }}>
+                                    {service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                                  </div>
+                                )}
+                                {isSeekerVerified
+                                  ? renderGreenVerifiedBadge(16, -2)
+                                  : <span style={{ position: 'absolute', bottom: 0, right: 0, width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#16a34a', border: '2px solid #ffffff' }} />}
+                              </>
+                            );
+                          })()}
                         </div>
 
                         {/* Middle Compact Contact Info */}
@@ -10115,6 +10376,9 @@ export default function App() {
                       const displayPrice = item.priceOrReward
                         ? formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)
                         : '';
+                      const sellerLogo = (isOwner && userProfile.selfieUrl) ? userProfile.selfieUrl : item.providerLogo;
+                      const sellerDisplayName = (isOwner ? `${userProfile.name} ${userProfile.surname}`.trim() : '') || item.providerName || 'Seller';
+                      const sellerInitials = sellerDisplayName.split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase() || 'MK';
                       return (
                         <div
                           key={item.id}
@@ -10215,13 +10479,31 @@ export default function App() {
                           {/* Compact Card Details */}
                           <div style={{ padding: '9px 10px 10px 10px', display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, justifyContent: 'space-between', minWidth: 0 }}>
                             <div style={{ minWidth: 0 }}>
-                              <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {item.title}
-                              </h4>
-                              <div style={{ fontSize: '10px', fontWeight: 600, color: '#047857', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {item.category}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+                                <div style={{ position: 'relative', width: '24px', height: '24px', flexShrink: 0 }}>
+                                  {sellerLogo ? (
+                                    <img
+                                      src={sellerLogo}
+                                      alt={sellerDisplayName}
+                                      style={{ width: '24px', height: '24px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #059669', display: 'block', backgroundColor: '#ffffff' }}
+                                    />
+                                  ) : (
+                                    <div style={{ width: '24px', height: '24px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '9px', fontWeight: 800, border: '1.5px solid #ffffff', boxShadow: '0 1px 3px rgba(5, 150, 105, 0.25)' }}>
+                                      {sellerInitials}
+                                    </div>
+                                  )}
+                                  {(isOwner ? isUserProfileVerifiedBadge : Boolean(item.providerVerified)) && renderGreenVerifiedBadge(11, -2)}
+                                </div>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {item.title}
+                                  </h4>
+                                  <div style={{ fontSize: '10px', fontWeight: 600, color: '#047857', marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {item.category}
+                                  </div>
+                                </div>
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: '#64748b', marginTop: '4px', minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: '#64748b', marginTop: '5px', minWidth: 0 }}>
                                 <MapPin style={{ width: '11px', height: '11px', color: '#059669', flexShrink: 0 }} />
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.location}</span>
                               </div>
@@ -10815,18 +11097,21 @@ export default function App() {
                   <div className="flex items-start justify-between gap-4">
                     {authStep === 'verified_profile' ? (
                       <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5 min-w-0 flex-1">
-                        {userProfile.selfieUrl ? (
-                          <img
-                            src={userProfile.selfieUrl}
-                            alt={`${userProfile.name || 'Member'} profile portrait`}
-                            referrerPolicy="no-referrer"
-                            style={{ width: '76px', height: '76px', borderRadius: '18px', objectFit: 'cover', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)', flexShrink: 0 }}
-                          />
-                        ) : (
-                          <div style={{ width: '76px', height: '76px', borderRadius: '18px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '24px', fontWeight: 700, fontFamily: "'Outfit', sans-serif", display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #0f172a', flexShrink: 0 }}>
-                            {initials}
-                          </div>
-                        )}
+                        <div style={{ position: 'relative', width: '76px', height: '76px', flexShrink: 0 }}>
+                          {userProfile.selfieUrl ? (
+                            <img
+                              src={userProfile.selfieUrl}
+                              alt={`${userProfile.name || 'Member'} profile portrait`}
+                              referrerPolicy="no-referrer"
+                              style={{ width: '76px', height: '76px', borderRadius: '18px', objectFit: 'cover', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)', display: 'block' }}
+                            />
+                          ) : (
+                            <div style={{ width: '76px', height: '76px', borderRadius: '18px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '24px', fontWeight: 700, fontFamily: "'Outfit', sans-serif", display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #0f172a' }}>
+                              {initials}
+                            </div>
+                          )}
+                          {isUserProfileVerifiedBadge && renderGreenVerifiedBadge(24, -4)}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                             <h1 style={{ fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif", fontSize: 'clamp(1.375rem, 2.4vw, 1.75rem)', fontWeight: 700, color: '#0f172a', margin: 0, letterSpacing: '-0.025em', lineHeight: 1.2 }}>
@@ -11106,7 +11391,7 @@ export default function App() {
                       <p style={{ fontSize: '13.5px', color: '#64748b', margin: '0 0 20px 0', lineHeight: 1.5 }}>
                         {resubmitMode === 'selfie'
                           ? 'Capture or upload a clearer front-facing photo in good lighting to send your referral back for review.'
-                          : 'Capture a clear front-facing photo in good lighting to attach to your verified provider profile.'}
+                          : 'Capture a clear live front-facing selfie. It will be used as your profile picture, map location pin, Seekers logo, and on your Market items.'}
                       </p>
 
                       <div style={{ position: 'relative', width: '100%', height: '250px', margin: '0 auto 20px auto', borderRadius: '14px', overflow: 'hidden', backgroundColor: '#0f172a', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -11252,8 +11537,10 @@ export default function App() {
                       </h2>
                       <p style={{ fontSize: '13.5px', color: '#64748b', margin: '0 0 20px 0', lineHeight: 1.5 }}>
                         {resubmitMode === 'id'
-                          ? 'Upload clearer images or a PDF of your government-issued ID (up to 3 files) to send your referral back for review.'
-                          : 'Upload clear images or a PDF of your government-issued ID (up to 3 files, such as front and back).'}
+                          ? (myReferralItemStatuses.selfieStatus === 'approved'
+                            ? 'Your face selfie is already approved — no need to capture it again. Upload updated ID document(s) from your device (up to 3 files) to send back for review.'
+                            : 'Upload clearer images or a PDF of your government-issued ID from your device (up to 3 files) to send your referral back for review.')
+                          : 'Upload clear images or a PDF of your government-issued ID from your device (up to 3 files, such as front and back).'}
                       </p>
 
                       <div style={{ width: '100%', border: '1.5px dashed #cbd5e1', borderRadius: '14px', padding: '28px 20px', backgroundColor: '#f8fafc', marginBottom: '16px', textAlign: 'center', boxSizing: 'border-box' }}>
@@ -11270,7 +11557,7 @@ export default function App() {
                             <Upload style={{ width: '18px', height: '18px' }} />
                           </div>
                           <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#0f172a' }}>
-                            {uploadedIdDocs.length > 0 ? 'Add another document (up to 3)' : 'Select ID document(s)'}
+                            {uploadedIdDocs.length > 0 ? 'Add another document from device (up to 3)' : 'Upload ID document(s) from device'}
                           </span>
                           <span style={{ fontSize: '12px', color: '#64748b' }}>PNG, JPG, or PDF accepted</span>
                         </label>
@@ -11381,50 +11668,98 @@ export default function App() {
                               Resubmitted {myReferralRecord.resubmittedItem === 'selfie' ? 'new face selfie' : myReferralRecord.resubmittedItem === 'id_documents' ? 'updated ID documents' : 'new face selfie and ID documents'} — waiting for your referrer to review again.
                             </div>
                           )}
-                          {myReferralRecord.status === 'rejected' && (
-                            <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                              {myReferralRecord.rejectionReason && (
-                                <div style={{ fontSize: '12px', color: '#b91c1c', lineHeight: 1.45 }}>
-                                  <strong>Reason:</strong> {myReferralRecord.rejectionReason}
+                          {myReferralRecord.status === 'rejected' && (() => {
+                            const selfieRejected = myReferralItemStatuses.selfieStatus === 'rejected';
+                            const idRejected = myReferralItemStatuses.idStatus === 'rejected';
+                            const selfieOnlyRejected = selfieRejected && !idRejected;
+                            const idOnlyRejected = idRejected && !selfieRejected;
+                            return (
+                              <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {myReferralRecord.rejectionReason && (
+                                  <div style={{ fontSize: '12px', color: '#b91c1c', lineHeight: 1.45 }}>
+                                    <strong>Reason:</strong> {myReferralRecord.rejectionReason}
+                                  </div>
+                                )}
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', fontSize: '11.5px', fontWeight: 600 }}>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '8px', backgroundColor: myReferralItemStatuses.selfieStatus === 'approved' ? '#ecfdf5' : '#fef2f2', color: myReferralItemStatuses.selfieStatus === 'approved' ? '#047857' : '#b91c1c', border: myReferralItemStatuses.selfieStatus === 'approved' ? '1px solid #a7f3d0' : '1px solid #fecaca' }}>
+                                    {myReferralItemStatuses.selfieStatus === 'approved' ? <CheckCircle2 style={{ width: '13px', height: '13px' }} /> : <XCircle style={{ width: '13px', height: '13px' }} />}
+                                    Face Selfie: {myReferralItemStatuses.selfieStatus === 'approved' ? 'Approved' : 'Rejected'}
+                                  </span>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '8px', backgroundColor: myReferralItemStatuses.idStatus === 'approved' ? '#ecfdf5' : '#fef2f2', color: myReferralItemStatuses.idStatus === 'approved' ? '#047857' : '#b91c1c', border: myReferralItemStatuses.idStatus === 'approved' ? '1px solid #a7f3d0' : '1px solid #fecaca' }}>
+                                    {myReferralItemStatuses.idStatus === 'approved' ? <CheckCircle2 style={{ width: '13px', height: '13px' }} /> : <XCircle style={{ width: '13px', height: '13px' }} />}
+                                    ID Documents: {myReferralItemStatuses.idStatus === 'approved' ? 'Approved' : 'Rejected'}
+                                  </span>
                                 </div>
-                              )}
-                              <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
-                                You can resubmit a clearer face selfie, updated ID documents, or both for your referrer to review again.
+                                <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
+                                  {selfieOnlyRejected
+                                    ? 'Your ID documents are already approved. You only need to capture a new face selfie.'
+                                    : idOnlyRejected
+                                      ? 'Your face selfie is already approved. You only need to upload updated ID documents.'
+                                      : 'Please resubmit both your face selfie and ID documents for your referrer to review again.'}
+                                </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                  {selfieOnlyRejected && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        playClickSound();
+                                        startReferralResubmission('selfie');
+                                      }}
+                                      style={{ flex: '1 1 160px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                    >
+                                      <Camera style={{ width: '14px', height: '14px' }} /> Resubmit Face Selfie
+                                    </button>
+                                  )}
+                                  {idOnlyRejected && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        playClickSound();
+                                        startReferralResubmission('id');
+                                      }}
+                                      style={{ flex: '1 1 160px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                    >
+                                      <Upload style={{ width: '14px', height: '14px' }} /> Resubmit ID Documents
+                                    </button>
+                                  )}
+                                  {!selfieOnlyRejected && !idOnlyRejected && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playClickSound();
+                                          startReferralResubmission('both');
+                                        }}
+                                        style={{ flex: '1 1 160px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                      >
+                                        <ShieldCheck style={{ width: '14px', height: '14px' }} /> Resubmit Both (Selfie &amp; ID)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playClickSound();
+                                          startReferralResubmission('selfie');
+                                        }}
+                                        style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                      >
+                                        <Camera style={{ width: '14px', height: '14px' }} /> Selfie Only
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playClickSound();
+                                          startReferralResubmission('id');
+                                        }}
+                                        style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                      >
+                                        <Upload style={{ width: '14px', height: '14px' }} /> ID Only
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
                               </div>
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playClickSound();
-                                    startReferralResubmission('selfie');
-                                  }}
-                                  style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                                >
-                                  <Camera style={{ width: '14px', height: '14px' }} /> Resubmit Selfie
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playClickSound();
-                                    startReferralResubmission('id');
-                                  }}
-                                  style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                                >
-                                  <Upload style={{ width: '14px', height: '14px' }} /> Resubmit ID
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    playClickSound();
-                                    startReferralResubmission('both');
-                                  }}
-                                  style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                                >
-                                  <ShieldCheck style={{ width: '14px', height: '14px' }} /> Resubmit Both
-                                </button>
-                              </div>
-                            </div>
-                          )}
+                            );
+                          })()}
                           {myReferralRecord.status === 'frozen' && (
                             <div style={{ marginTop: '6px', fontSize: '12px', color: '#0369a1' }}>
                               {myReferralRecord.frozenReason ? `Account Frozen: ${myReferralRecord.frozenReason}` : 'Your referral account has been frozen by your referrer.'}
@@ -11948,13 +12283,23 @@ export default function App() {
                 <X style={{ width: '20px', height: '20px' }} />
               </button>
 
-              {boardService.providerLogo ? (
-                <img src={boardService.providerLogo} alt="Logo" style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb', margin: '0 auto 14px auto', boxShadow: '0 8px 20px rgba(37, 99, 235, 0.3)' }} />
-              ) : (
-                <div style={{ width: '80px', height: '80px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', fontSize: '26px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto', boxShadow: '0 8px 20px rgba(37, 99, 235, 0.3)' }}>
-                  {boardService.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
-                </div>
-              )}
+              {(() => {
+                const isOwnBoardSvc = Boolean(boardService.userId && boardService.userId === (currentUid || auth.currentUser?.uid));
+                const effectiveBoardLogo = (isOwnBoardSvc && userProfile.selfieUrl) ? userProfile.selfieUrl : boardService.providerLogo;
+                const isBoardVerified = isOwnBoardSvc ? isUserProfileVerifiedBadge : Boolean(boardService.providerVerified);
+                return (
+                  <div style={{ position: 'relative', width: '80px', height: '80px', margin: '0 auto 14px auto' }}>
+                    {effectiveBoardLogo ? (
+                      <img src={effectiveBoardLogo} alt="Logo" style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb', display: 'block', boxShadow: '0 8px 20px rgba(37, 99, 235, 0.3)' }} />
+                    ) : (
+                      <div style={{ width: '80px', height: '80px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', fontSize: '26px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 20px rgba(37, 99, 235, 0.3)' }}>
+                        {boardService.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    {isBoardVerified && renderGreenVerifiedBadge(24, -1)}
+                  </div>
+                );
+              })()}
 
               <h3 style={{ fontSize: '21px', fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>{boardService.name}</h3>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
@@ -12518,63 +12863,118 @@ export default function App() {
               <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '21px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>
                 Verification Rejected
               </h3>
-              <p style={{ fontSize: '13.5px', color: '#475569', margin: '0 0 14px 0', lineHeight: 1.5 }}>
-                Your referral verification was rejected. Please resubmit your face selfie or ID documents before continuing to use the app.
-              </p>
+              {(() => {
+                const selfieRejected = myReferralItemStatuses.selfieStatus === 'rejected';
+                const idRejected = myReferralItemStatuses.idStatus === 'rejected';
+                const selfieOnlyRejected = selfieRejected && !idRejected;
+                const idOnlyRejected = idRejected && !selfieRejected;
+                return (
+                  <>
+                    <p style={{ fontSize: '13.5px', color: '#475569', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                      {selfieOnlyRejected
+                        ? 'Your face selfie was rejected, but your ID documents are approved. You only need to capture a new face selfie — no need to upload your ID documents again.'
+                        : idOnlyRejected
+                          ? 'Your ID documents were rejected, but your face selfie is approved. You only need to upload updated ID documents — no need to capture your face selfie again.'
+                          : 'Your referral verification was rejected. Please resubmit both your face selfie and ID documents before continuing to use the app.'}
+                    </p>
 
-              {myReferralRecord.rejectionReason && (
-                <div
-                  style={{
-                    backgroundColor: '#fef2f2',
-                    border: '1px solid #fecaca',
-                    borderRadius: '12px',
-                    padding: '12px 14px',
-                    marginBottom: '18px',
-                    textAlign: 'left',
-                    fontSize: '13px',
-                    color: '#b91c1c',
-                    lineHeight: 1.45
-                  }}
-                >
-                  <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#991b1b', marginBottom: '4px' }}>
-                    Rejection Reason
-                  </div>
-                  <div>{myReferralRecord.rejectionReason}</div>
-                </div>
-              )}
+                    <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '14px', fontSize: '12px', fontWeight: 600 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '5px 10px', borderRadius: '8px', backgroundColor: myReferralItemStatuses.selfieStatus === 'approved' ? '#ecfdf5' : '#fef2f2', color: myReferralItemStatuses.selfieStatus === 'approved' ? '#047857' : '#b91c1c', border: myReferralItemStatuses.selfieStatus === 'approved' ? '1px solid #a7f3d0' : '1px solid #fecaca' }}>
+                        {myReferralItemStatuses.selfieStatus === 'approved' ? <CheckCircle2 style={{ width: '14px', height: '14px' }} /> : <XCircle style={{ width: '14px', height: '14px' }} />}
+                        Face Selfie: {myReferralItemStatuses.selfieStatus === 'approved' ? 'Approved' : 'Rejected'}
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '5px 10px', borderRadius: '8px', backgroundColor: myReferralItemStatuses.idStatus === 'approved' ? '#ecfdf5' : '#fef2f2', color: myReferralItemStatuses.idStatus === 'approved' ? '#047857' : '#b91c1c', border: myReferralItemStatuses.idStatus === 'approved' ? '1px solid #a7f3d0' : '1px solid #fecaca' }}>
+                        {myReferralItemStatuses.idStatus === 'approved' ? <CheckCircle2 style={{ width: '14px', height: '14px' }} /> : <XCircle style={{ width: '14px', height: '14px' }} />}
+                        ID Documents: {myReferralItemStatuses.idStatus === 'approved' ? 'Approved' : 'Rejected'}
+                      </span>
+                    </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    startReferralResubmission('selfie');
-                  }}
-                  style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-                >
-                  <Camera style={{ width: '16px', height: '16px' }} /> Resubmit Face Selfie
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    startReferralResubmission('id');
-                  }}
-                  style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-                >
-                  <Upload style={{ width: '16px', height: '16px' }} /> Resubmit ID Documents
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    startReferralResubmission('both');
-                  }}
-                  style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-                >
-                  <ShieldCheck style={{ width: '16px', height: '16px' }} /> Resubmit Both (Selfie &amp; ID)
-                </button>
-              </div>
+                    {myReferralRecord.rejectionReason && (
+                      <div
+                        style={{
+                          backgroundColor: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          borderRadius: '12px',
+                          padding: '12px 14px',
+                          marginBottom: '18px',
+                          textAlign: 'left',
+                          fontSize: '13px',
+                          color: '#b91c1c',
+                          lineHeight: 1.45
+                        }}
+                      >
+                        <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#991b1b', marginBottom: '4px' }}>
+                          Rejection Reason
+                        </div>
+                        <div>{myReferralRecord.rejectionReason}</div>
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      {selfieOnlyRejected && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            startReferralResubmission('selfie');
+                          }}
+                          style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                        >
+                          <Camera style={{ width: '16px', height: '16px' }} /> Resubmit Face Selfie
+                        </button>
+                      )}
+                      {idOnlyRejected && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            startReferralResubmission('id');
+                          }}
+                          style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                        >
+                          <Upload style={{ width: '16px', height: '16px' }} /> Resubmit ID Documents
+                        </button>
+                      )}
+                      {!selfieOnlyRejected && !idOnlyRejected && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              startReferralResubmission('both');
+                            }}
+                            style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                          >
+                            <ShieldCheck style={{ width: '16px', height: '16px' }} /> Resubmit Both (Selfie &amp; ID)
+                          </button>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                startReferralResubmission('selfie');
+                              }}
+                              style={{ flex: 1, minHeight: '40px', padding: '9px 12px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                            >
+                              <Camera style={{ width: '14px', height: '14px' }} /> Selfie Only
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                startReferralResubmission('id');
+                              }}
+                              style={{ flex: 1, minHeight: '40px', padding: '9px 12px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                            >
+                              <Upload style={{ width: '14px', height: '14px' }} /> ID Only
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
 
               <button
                 type="button"
@@ -12654,7 +13054,8 @@ export default function App() {
                     borderRadius: '50%',
                     objectFit: 'cover',
                     border: '3px solid #10b981',
-                    boxShadow: '0 8px 20px rgba(16, 185, 129, 0.3)'
+                    boxShadow: '0 8px 20px rgba(16, 185, 129, 0.3)',
+                    display: 'block'
                   }}
                 />
               ) : (
@@ -14354,13 +14755,23 @@ export default function App() {
             {/* Circular Loading Spinner Ring around Service Avatar */}
             <div style={{ position: 'relative', width: '96px', height: '96px', margin: '0 auto 20px auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', border: '4px solid #dbeafe', borderTopColor: '#2563eb', animation: 'spin 1s linear infinite' }} />
-              {hiredService.providerLogo ? (
-                <img src={hiredService.providerLogo} alt="Service" style={{ width: '74px', height: '74px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #ffffff' }} />
-              ) : (
-                <div style={{ width: '74px', height: '74px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', fontSize: '22px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  {hiredService.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
-                </div>
-              )}
+              {(() => {
+                const isOwnHiredSvc = Boolean(hiredService.userId && hiredService.userId === (currentUid || auth.currentUser?.uid));
+                const effectiveHiredLogo = (isOwnHiredSvc && userProfile.selfieUrl) ? userProfile.selfieUrl : hiredService.providerLogo;
+                const isHiredVerified = isOwnHiredSvc ? isUserProfileVerifiedBadge : Boolean(hiredService.providerVerified);
+                return (
+                  <div style={{ position: 'relative', width: '74px', height: '74px' }}>
+                    {effectiveHiredLogo ? (
+                      <img src={effectiveHiredLogo} alt="Service" style={{ width: '74px', height: '74px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #ffffff', display: 'block' }} />
+                    ) : (
+                      <div style={{ width: '74px', height: '74px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', fontSize: '22px', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        {hiredService.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    {isHiredVerified && renderGreenVerifiedBadge(22, -2)}
+                  </div>
+                );
+              })()}
             </div>
 
             <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>
@@ -14761,13 +15172,22 @@ export default function App() {
                 <X style={{ width: '20px', height: '20px' }} />
               </button>
 
-              {boardItem.providerLogo ? (
-                <img src={boardItem.providerLogo} alt="Poster" style={{ width: '72px', height: '72px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #059669', margin: '0 auto 12px auto' }} />
-              ) : (
-                <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px auto' }}>
-                  <ShoppingBag style={{ width: '32px', height: '32px' }} />
-                </div>
-              )}
+              {(() => {
+                const effectiveBoardSellerLogo = (isOwner && userProfile.selfieUrl) ? userProfile.selfieUrl : boardItem.providerLogo;
+                const isBoardSellerVerified = isOwner ? isUserProfileVerifiedBadge : Boolean(boardItem.providerVerified);
+                return (
+                  <div style={{ position: 'relative', width: '72px', height: '72px', margin: '0 auto 12px auto' }}>
+                    {effectiveBoardSellerLogo ? (
+                      <img src={effectiveBoardSellerLogo} alt="Seller" style={{ width: '72px', height: '72px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #059669', display: 'block' }} />
+                    ) : (
+                      <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <ShoppingBag style={{ width: '32px', height: '32px' }} />
+                      </div>
+                    )}
+                    {isBoardSellerVerified && renderGreenVerifiedBadge(22, -1)}
+                  </div>
+                );
+              })()}
 
               <h3 style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>{boardItem.title}</h3>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
@@ -16009,6 +16429,40 @@ export default function App() {
                       }}
                       style={{ width: '100%', height: '320px', objectFit: 'contain', backgroundColor: '#020617', borderRadius: '12px', cursor: 'pointer' }}
                     />
+                    {(() => {
+                      const partStatuses = resolveReferralItemStatuses(liveReferral);
+                      return (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', paddingTop: '2px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: partStatuses.selfieStatus === 'approved' ? '#34d399' : partStatuses.selfieStatus === 'rejected' ? '#f87171' : '#fbbf24' }}>
+                            Selfie Status: {partStatuses.selfieStatus === 'approved' ? 'Approved' : partStatuses.selfieStatus === 'rejected' ? 'Rejected' : 'Pending'}
+                          </span>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              disabled={isSubmittingReferralDecision}
+                              onClick={() => {
+                                playClickSound();
+                                handleSetReferralPartStatus(liveReferral, 'selfie', 'approved');
+                              }}
+                              style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #059669', backgroundColor: partStatuses.selfieStatus === 'approved' ? '#059669' : 'rgba(5,150,105,0.18)', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Approve Selfie
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSubmittingReferralDecision}
+                              onClick={() => {
+                                playClickSound();
+                                handleSetReferralPartStatus(liveReferral, 'selfie', 'rejected');
+                              }}
+                              style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #dc2626', backgroundColor: partStatuses.selfieStatus === 'rejected' ? '#dc2626' : 'rgba(220,38,38,0.18)', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Reject Selfie
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Attached ID Document Cards */}
@@ -16069,6 +16523,40 @@ export default function App() {
                           style={{ width: '100%', height: '320px', border: 'none', borderRadius: '12px', backgroundColor: '#ffffff' }}
                         />
                       )}
+                      {idx === liveReferral.idDocuments.length - 1 && (() => {
+                        const partStatuses = resolveReferralItemStatuses(liveReferral);
+                        return (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', paddingTop: '2px' }}>
+                            <span style={{ fontSize: '12px', fontWeight: 700, color: partStatuses.idStatus === 'approved' ? '#34d399' : partStatuses.idStatus === 'rejected' ? '#f87171' : '#fbbf24' }}>
+                              ID Documents Status: {partStatuses.idStatus === 'approved' ? 'Approved' : partStatuses.idStatus === 'rejected' ? 'Rejected' : 'Pending'}
+                            </span>
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                disabled={isSubmittingReferralDecision}
+                                onClick={() => {
+                                  playClickSound();
+                                  handleSetReferralPartStatus(liveReferral, 'id', 'approved');
+                                }}
+                                style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #059669', backgroundColor: partStatuses.idStatus === 'approved' ? '#059669' : 'rgba(5,150,105,0.18)', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                Approve ID
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSubmittingReferralDecision}
+                                onClick={() => {
+                                  playClickSound();
+                                  handleSetReferralPartStatus(liveReferral, 'id', 'rejected');
+                                }}
+                                style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #dc2626', backgroundColor: partStatuses.idStatus === 'rejected' ? '#dc2626' : 'rgba(220,38,38,0.18)', color: '#ffffff', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                Reject ID
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))}
 
@@ -16182,6 +16670,39 @@ export default function App() {
                     <div style={{ fontSize: '13px', fontWeight: 700, color: '#fca5a5' }}>
                       Give a reason for rejecting {liveReferral.referredName || liveReferral.referredEmail}:
                     </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#cbd5e1' }}>
+                        What must the user resubmit?
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {([
+                          { id: 'selfie', label: 'Face Selfie Only (ID Approved)' },
+                          { id: 'id', label: 'ID Documents Only (Selfie Approved)' },
+                          { id: 'both', label: 'Both Selfie & ID' },
+                        ] as const).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setReferralRejectTarget(opt.id);
+                            }}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '8px',
+                              border: referralRejectTarget === opt.id ? '1.5px solid #f87171' : '1px solid #334155',
+                              backgroundColor: referralRejectTarget === opt.id ? '#991b1b' : '#1e293b',
+                              color: '#ffffff',
+                              fontSize: '11.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                       {REFERRAL_REJECT_SUGGESTIONS.map((s) => (
                         <button
@@ -16190,6 +16711,7 @@ export default function App() {
                           onClick={() => {
                             playClickSound();
                             setReferralRejectReason(s);
+                            setReferralRejectTarget(inferReferralRejectTarget(s));
                           }}
                           style={{
                             padding: '5px 10px',
@@ -16307,6 +16829,14 @@ export default function App() {
                       disabled={isSubmittingReferralDecision}
                       onClick={() => {
                         playClickSound();
+                        const currentStatuses = resolveReferralItemStatuses(liveReferral);
+                        if (currentStatuses.selfieStatus === 'rejected' && currentStatuses.idStatus !== 'rejected') {
+                          setReferralRejectTarget('selfie');
+                        } else if (currentStatuses.idStatus === 'rejected' && currentStatuses.selfieStatus !== 'rejected') {
+                          setReferralRejectTarget('id');
+                        } else {
+                          setReferralRejectTarget('both');
+                        }
                         setRejectReasonMode(true);
                         setFreezeReasonMode(false);
                       }}
@@ -16644,13 +17174,22 @@ export default function App() {
                   key={`sa_svc_${service.id}`}
                   style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '14px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}
                 >
-                  {service.providerLogo ? (
-                    <img src={service.providerLogo} alt={service.name} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', flexShrink: 0 }} />
-                  ) : (
-                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '13px', flexShrink: 0 }}>
-                      {service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
-                    </div>
-                  )}
+                  {(() => {
+                    const effectiveSearchSvcLogo = (isOwner && userProfile.selfieUrl) ? userProfile.selfieUrl : service.providerLogo;
+                    const isSearchSvcVerified = isOwner ? isUserProfileVerifiedBadge : Boolean(service.providerVerified);
+                    return (
+                      <div style={{ position: 'relative', width: '40px', height: '40px', flexShrink: 0 }}>
+                        {effectiveSearchSvcLogo ? (
+                          <img src={effectiveSearchSvcLogo} alt={service.name} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', display: 'block' }} />
+                        ) : (
+                          <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '13px' }}>
+                            {service.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        {isSearchSvcVerified && renderGreenVerifiedBadge(14, -2)}
+                      </div>
+                    );
+                  })()}
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{service.name}</span>
@@ -16695,6 +17234,8 @@ export default function App() {
               })}
 
               {(searchedResultsTab === 'all' || searchedResultsTab === 'market') && searchedAreaMarketItems.map((item) => {
+                const isMarketOwner = Boolean(item.userId && item.userId === (currentUid || auth.currentUser?.uid));
+                const marketSellerLogo = (isMarketOwner && userProfile.selfieUrl) ? userProfile.selfieUrl : item.providerLogo;
                 const displayPrice = item.priceOrReward
                   ? formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)
                   : '';
@@ -16703,13 +17244,25 @@ export default function App() {
                     key={`sa_mkt_${item.id}`}
                     style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '14px', backgroundColor: '#f8fafc', border: '1px solid #d1fae5' }}
                   >
-                    {item.images && item.images.length > 0 ? (
-                      <img src={item.images[0]} alt={item.title} style={{ width: '42px', height: '42px', borderRadius: '10px', objectFit: 'cover', border: '2px solid #059669', flexShrink: 0 }} />
-                    ) : (
-                      <div style={{ width: '42px', height: '42px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <ShoppingBag style={{ width: '18px', height: '18px' }} />
-                      </div>
-                    )}
+                    <div style={{ position: 'relative', width: '42px', height: '42px', flexShrink: 0 }}>
+                      {item.images && item.images.length > 0 ? (
+                        <img src={item.images[0]} alt={item.title} style={{ width: '42px', height: '42px', borderRadius: '10px', objectFit: 'cover', border: '2px solid #059669', display: 'block' }} />
+                      ) : (
+                        <div style={{ width: '42px', height: '42px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <ShoppingBag style={{ width: '18px', height: '18px' }} />
+                        </div>
+                      )}
+                      {marketSellerLogo && (
+                        <div style={{ position: 'absolute', bottom: '-4px', right: '-4px', width: '18px', height: '18px' }}>
+                          <img
+                            src={marketSellerLogo}
+                            alt={item.providerName || 'Seller'}
+                            style={{ width: '18px', height: '18px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #ffffff', backgroundColor: '#ffffff', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.3)', display: 'block' }}
+                          />
+                          {(isMarketOwner ? isUserProfileVerifiedBadge : Boolean(item.providerVerified)) && renderGreenVerifiedBadge(10, -2)}
+                        </div>
+                      )}
+                    </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
@@ -17117,7 +17670,7 @@ export default function App() {
       })()}
 
       {/* FIXED 2D BOLT-STYLE WHITE BOTTOM NAVIGATION BAR (GiGs strictly in the middle) */}
-      {(() => {
+      {!hideBottomNav && (() => {
         const isRegisteredMember = Boolean(currentUid && userProfile.isVerified && !userProfile.accountDisabled && !isReferralRejectedGate);
         const handleNavClick = (tab: 'seekers' | 'referrals' | 'gigs' | 'market' | 'profile') => {
           playClickSound();
@@ -17211,19 +17764,22 @@ export default function App() {
 
           if (userProfile.selfieUrl) {
             return (
-              <img
-                src={userProfile.selfieUrl}
-                alt="Profile"
-                style={{
-                  width: '26px',
-                  height: '26px',
-                  borderRadius: '50%',
-                  objectFit: 'cover',
-                  display: 'block',
-                  border: active ? '2px solid #000000' : '1.5px solid #a1a1aa',
-                  boxSizing: 'border-box'
-                }}
-              />
+              <div style={{ position: 'relative', width: '26px', height: '26px' }}>
+                <img
+                  src={userProfile.selfieUrl}
+                  alt="Profile"
+                  style={{
+                    width: '26px',
+                    height: '26px',
+                    borderRadius: '50%',
+                    objectFit: 'cover',
+                    display: 'block',
+                    border: active ? '2px solid #000000' : '1.5px solid #a1a1aa',
+                    boxSizing: 'border-box'
+                  }}
+                />
+                {isUserProfileVerifiedBadge && renderGreenVerifiedBadge(12, -2)}
+              </div>
             );
           }
 
