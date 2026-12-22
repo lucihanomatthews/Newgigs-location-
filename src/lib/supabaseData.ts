@@ -1,5 +1,5 @@
 import { type User as SupabaseUser } from '@supabase/supabase-js';
-import { isSupabaseConfigured, supabase } from './supabase';
+import { ensureSupabaseClient, isSupabaseConfigured, missingSupabaseEnvVars, supabase, supabaseHost } from './supabase';
 
 export interface DbRef {
   path: string;
@@ -151,61 +151,75 @@ export const db = {};
 export function onAuthStateChanged(_authObj: any, callback: (user: AppAuthUser | null) => void) {
   localAuthListeners.add(callback);
 
-  if (!supabase || !isSupabaseConfigured) {
-    const current = auth.currentUser || getLocalAuthUser();
-    callback(current);
-    return () => {
-      localAuthListeners.delete(callback);
-    };
-  }
-
   let active = true;
+  let unsubscribeAuth: (() => void) | null = null;
 
-  supabase.auth
-    .getSession()
-    .then(({ data }) => {
-      if (!active) return;
-      if (data?.session?.user) {
-        const mapped = mapSupabaseUser(data.session.user);
-        auth.currentUser = mapped;
-        setLocalAuthUser(mapped);
-        callback(mapped);
-      } else {
-        auth.currentUser = null;
-        setLocalAuthUser(null);
-        callback(null);
-      }
-    })
-    .catch(() => {
-      if (!active) return;
-      const current = auth.currentUser || getLocalAuthUser();
-      callback(current);
-    });
-
-  const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+  const attachSupabaseAuth = (client: NonNullable<typeof supabase>) => {
     if (!active) return;
-    const mapped = session?.user ? mapSupabaseUser(session.user) : null;
-    auth.currentUser = mapped;
-    setLocalAuthUser(mapped);
-    callback(mapped);
-  });
+
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        if (data?.session?.user) {
+          const mapped = mapSupabaseUser(data.session.user);
+          auth.currentUser = mapped;
+          setLocalAuthUser(mapped);
+          callback(mapped);
+        } else {
+          auth.currentUser = null;
+          setLocalAuthUser(null);
+          callback(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        const current = auth.currentUser || getLocalAuthUser();
+        callback(current);
+      });
+
+    const { data: subscription } = client.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      const mapped = session?.user ? mapSupabaseUser(session.user) : null;
+      auth.currentUser = mapped;
+      setLocalAuthUser(mapped);
+      callback(mapped);
+    });
+    unsubscribeAuth = () => subscription.subscription.unsubscribe();
+  };
+
+  if (supabase && isSupabaseConfigured) {
+    attachSupabaseAuth(supabase);
+  } else {
+    ensureSupabaseClient().then((client) => {
+      if (!active) return;
+      if (client) {
+        attachSupabaseAuth(client);
+      } else {
+        const current = auth.currentUser || getLocalAuthUser();
+        callback(current);
+      }
+    });
+  }
 
   return () => {
     active = false;
     localAuthListeners.delete(callback);
-    subscription.subscription.unsubscribe();
+    if (unsubscribeAuth) unsubscribeAuth();
   };
 }
 
 export async function signInWithGoogleOAuth() {
-  if (!supabase || !isSupabaseConfigured) {
-    throw new Error('Supabase is not configured. Please check your environment variables.');
+  const client = (await ensureSupabaseClient()) || supabase;
+  if (!client || !isSupabaseConfigured) {
+    const missing = missingSupabaseEnvVars.length ? ` (Missing: ${missingSupabaseEnvVars.join(', ')})` : '';
+    throw new Error(`Supabase is not configured. Please check your environment variables${missing}.`);
   }
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const redirectTarget = typeof window !== 'undefined' ? window.location.origin : undefined;
 
-  const { data, error } = await supabase.auth.signInWithOAuth({
+  const { data, error } = await client.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo: redirectTarget,
@@ -246,6 +260,43 @@ export async function signOutUser(_authObj?: any) {
   }
 }
 
+function isNetworkFetchError(err: any): boolean {
+  const msg = String(err?.message || err || '');
+  const status = typeof err?.status === 'number' ? err.status : undefined;
+  return status === 0 || /failed to fetch|networkerror|load failed|network request failed/i.test(msg);
+}
+
+async function callSameOriginAuthProxy(
+  endpoint: '/api/supabase-auth/signup' | '/api/supabase-auth/signin',
+  body: Record<string, any>
+): Promise<any> {
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let payload: any = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    payload = { message: text || `HTTP ${res.status}` };
+  }
+  if (!res.ok) {
+    const errMsg =
+      payload?.msg ||
+      payload?.error_description ||
+      payload?.message ||
+      payload?.error ||
+      `Authentication request failed (HTTP ${res.status})`;
+    const err = new Error(errMsg) as Error & { status?: number; code?: string };
+    err.status = res.status;
+    err.code = payload?.error_code || payload?.code;
+    throw err;
+  }
+  return payload;
+}
+
 export async function signUpWithEmailPassword(_authObj: any, email: string, password: string): Promise<{
   user: AppAuthUser | null;
   session: any;
@@ -253,24 +304,67 @@ export async function signUpWithEmailPassword(_authObj: any, email: string, pass
   alreadyRegistered: boolean;
 }> {
   const cleanEmail = email.trim();
-  if (!supabase || !isSupabaseConfigured) {
-    throw new Error('Supabase is not configured. Please check your environment variables.');
+  const client = (await ensureSupabaseClient()) || supabase;
+  if (!client || !isSupabaseConfigured) {
+    const missing = missingSupabaseEnvVars.length ? ` (Missing: ${missingSupabaseEnvVars.join(', ')})` : '';
+    throw new Error(`Supabase is not configured. Please check your environment variables${missing}.`);
   }
 
   const redirectTarget = typeof window !== 'undefined' ? window.location.origin : undefined;
-  const { data, error } = await supabase.auth.signUp({
+  let user: any = null;
+  let session: any = null;
+
+  const { data, error } = await client.auth.signUp({
     email: cleanEmail,
     password,
     options: redirectTarget ? { emailRedirectTo: redirectTarget } : undefined,
   });
 
   if (error) {
-    throw error;
+    if (!isNetworkFetchError(error)) {
+      throw error;
+    }
+
+    try {
+      const proxyData = await callSameOriginAuthProxy('/api/supabase-auth/signup', {
+        email: cleanEmail,
+        password,
+        emailRedirectTo: redirectTarget,
+      });
+
+      // GoTrue /auth/v1/signup returns either { user, session } or a flat user object (when email confirmation is required)
+      user = proxyData?.user || (proxyData?.id ? proxyData : null);
+      if (proxyData?.access_token && proxyData?.refresh_token) {
+        session = {
+          access_token: proxyData.access_token,
+          refresh_token: proxyData.refresh_token,
+          user,
+        };
+      } else if (proxyData?.session?.access_token && proxyData?.session?.refresh_token) {
+        session = proxyData.session;
+      }
+
+      if (session?.access_token && session?.refresh_token) {
+        await client.auth.setSession({
+          access_token: session.access_token,
+          refresh_token: session.refresh_token,
+        });
+      }
+    } catch (proxyErr: any) {
+      if (isNetworkFetchError(proxyErr)) {
+        const target = supabaseHost || 'Supabase';
+        throw new Error(`Could not connect to ${target}. Please check your internet connection, disable ad blockers/VPN, and hard-refresh the app.`);
+      }
+      throw proxyErr;
+    }
+  } else {
+    user = data.user;
+    session = data.session;
   }
 
   // Supabase returns an obfuscated user with empty identities if the email is already registered
   const alreadyRegistered = Boolean(
-    data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0
+    user && Array.isArray(user.identities) && user.identities.length === 0
   );
 
   if (alreadyRegistered) {
@@ -282,14 +376,14 @@ export async function signUpWithEmailPassword(_authObj: any, email: string, pass
     };
   }
 
-  const mapped = mapSupabaseUser(data.user);
+  const mapped = mapSupabaseUser(user);
 
   // Only set active auth session if Supabase returned a real session (i.e. email confirmation disabled or auto-confirmed)
-  if (data.session && mapped) {
+  if (session && mapped) {
     notifyLocalAuth(mapped);
     return {
       user: mapped,
-      session: data.session,
+      session,
       needsEmailConfirmation: false,
       alreadyRegistered: false,
     };
@@ -298,28 +392,66 @@ export async function signUpWithEmailPassword(_authObj: any, email: string, pass
   return {
     user: mapped,
     session: null,
-    needsEmailConfirmation: Boolean(data.user && !data.session),
+    needsEmailConfirmation: Boolean(user && !session),
     alreadyRegistered: false,
   };
 }
 
 export async function signInWithEmailPassword(_authObj: any, email: string, password: string) {
   const cleanEmail = email.trim();
-  if (!supabase || !isSupabaseConfigured) {
-    throw new Error('Supabase is not configured. Please check your environment variables.');
+  const client = (await ensureSupabaseClient()) || supabase;
+  if (!client || !isSupabaseConfigured) {
+    const missing = missingSupabaseEnvVars.length ? ` (Missing: ${missingSupabaseEnvVars.join(', ')})` : '';
+    throw new Error(`Supabase is not configured. Please check your environment variables${missing}.`);
   }
 
-  const { data, error } = await supabase.auth.signInWithPassword({
+  let user: any = null;
+  let session: any = null;
+
+  const { data, error } = await client.auth.signInWithPassword({
     email: cleanEmail,
     password,
   });
-  if (error) throw error;
 
-  const mapped = mapSupabaseUser(data.user);
-  if (mapped && data.session) {
+  if (error) {
+    if (!isNetworkFetchError(error)) {
+      throw error;
+    }
+
+    try {
+      const proxyData = await callSameOriginAuthProxy('/api/supabase-auth/signin', {
+        email: cleanEmail,
+        password,
+      });
+      user = proxyData?.user || null;
+      if (proxyData?.access_token && proxyData?.refresh_token) {
+        session = {
+          access_token: proxyData.access_token,
+          refresh_token: proxyData.refresh_token,
+          user,
+        };
+        await client.auth.setSession({
+          access_token: session.access_token,
+          refresh_token: session.refresh_token,
+        });
+      }
+    } catch (proxyErr: any) {
+      if (isNetworkFetchError(proxyErr)) {
+        const target = supabaseHost || 'Supabase';
+        throw new Error(`Could not connect to ${target}. Please check your internet connection, disable ad blockers/VPN, and hard-refresh the app.`);
+      }
+      throw proxyErr;
+    }
+  } else {
+    user = data.user;
+    session = data.session;
+  }
+
+  const mapped = mapSupabaseUser(user);
+  if (mapped && session) {
     notifyLocalAuth(mapped);
   }
-  return { user: mapped, session: data.session };
+  return { user: mapped, session };
 }
 
 export function doc(_dbObj: any, collection: string, id: string): DbRef {

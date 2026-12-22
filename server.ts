@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import Database from 'better-sqlite3';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -412,6 +413,171 @@ app.get('/api/geocode/suggest', async (req, res) => {
   return res.json(payload);
 });
 
+// Same-origin Supabase Auth proxy fallback (bypasses browser CORS/extension/ISP blocks on *.supabase.co
+// and surfaces real upstream Supabase HTTP status & error messages instead of "Failed to fetch").
+function getSupabaseServerConfig() {
+  const rawUrl = (process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const publishableKey = (
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  if (!rawUrl || !publishableKey || publishableKey.startsWith('sb_secret_')) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return { baseUrl: parsed.origin, host: parsed.host, publishableKey };
+  } catch {
+    return null;
+  }
+}
+
+app.get('/api/supabase-config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const config = getSupabaseServerConfig();
+  if (!config) {
+    return res.status(503).json({ error: 'Supabase is not configured on the server.' });
+  }
+  return res.json({ url: config.baseUrl, publishableKey: config.publishableKey });
+});
+
+function injectRuntimeSupabaseConfig(html: string): string {
+  const config = getSupabaseServerConfig();
+  if (!config) return html;
+  const serialized = JSON.stringify({
+    url: config.baseUrl,
+    publishableKey: config.publishableKey,
+  }).replace(/</g, '\\u003c');
+  const scriptTag = `<script>window.__NEWGIGS_SUPABASE_CONFIG__=${serialized};</script>`;
+  return html.includes('</head>') ? html.replace('</head>', `${scriptTag}</head>`) : `${scriptTag}${html}`;
+}
+
+function getSafeRedirectTo(req: express.Request, candidate: unknown): string | undefined {
+  if (typeof candidate !== 'string' || !candidate.trim()) return undefined;
+  try {
+    const parsed = new URL(candidate.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    const reqHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    if (reqHost && parsed.host === reqHost) {
+      return parsed.origin;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+app.post('/api/supabase-auth/signup', async (req, res) => {
+  const config = getSupabaseServerConfig();
+  if (!config) {
+    return res.status(503).json({ message: 'Authentication service is not configured on the server.' });
+  }
+
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ message: 'Please enter a valid email address.' });
+  }
+  if (password.length < 6 || password.length > 256) {
+    return res.status(400).json({ message: 'Password must be at least 6 characters long.' });
+  }
+
+  const safeRedirect = getSafeRedirectTo(req, req.body?.emailRedirectTo);
+  const targetUrl = new URL('/auth/v1/signup', config.baseUrl);
+  if (safeRedirect) {
+    targetUrl.searchParams.set('redirect_to', safeRedirect);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const upstream = await fetch(targetUrl.toString(), {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json;charset=UTF-8',
+        apikey: config.publishableKey,
+        Authorization: `Bearer ${config.publishableKey}`,
+        'X-Supabase-Api-Version': '2024-01-01',
+      },
+      body: JSON.stringify({
+        email,
+        password,
+        data: {},
+        gotrue_meta_security: {},
+      }),
+    });
+
+    const text = await upstream.text();
+    let payload: any = {};
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      payload = { message: text || `Upstream returned HTTP ${upstream.status}` };
+    }
+    return res.status(upstream.status).json(payload);
+  } catch (err: any) {
+    const msg = err?.name === 'AbortError'
+      ? `Authentication request to ${config.host} timed out.`
+      : `Server could not reach ${config.host}: ${err?.message || 'network error'}`;
+    return res.status(502).json({ message: msg });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+app.post('/api/supabase-auth/signin', async (req, res) => {
+  const config = getSupabaseServerConfig();
+  if (!config) {
+    return res.status(503).json({ message: 'Authentication service is not configured on the server.' });
+  }
+
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!email || email.length > 254 || !password || password.length > 256) {
+    return res.status(400).json({ message: 'Please enter a valid email and password.' });
+  }
+
+  const targetUrl = new URL('/auth/v1/token', config.baseUrl);
+  targetUrl.searchParams.set('grant_type', 'password');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const upstream = await fetch(targetUrl.toString(), {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json;charset=UTF-8',
+        apikey: config.publishableKey,
+        Authorization: `Bearer ${config.publishableKey}`,
+        'X-Supabase-Api-Version': '2024-01-01',
+      },
+      body: JSON.stringify({ email, password }),
+    });
+
+    const text = await upstream.text();
+    let payload: any = {};
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      payload = { message: text || `Upstream returned HTTP ${upstream.status}` };
+    }
+    return res.status(upstream.status).json(payload);
+  } catch (err: any) {
+    const msg = err?.name === 'AbortError'
+      ? `Authentication request to ${config.host} timed out.`
+      : `Server could not reach ${config.host}: ${err?.message || 'network error'}`;
+    return res.status(502).json({ message: msg });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 // Setup Vite middleware in development or static serve in production
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
@@ -421,9 +587,18 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+    const distDir = path.join(__dirname, 'dist');
+    const indexPath = path.join(distDir, 'index.html');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (_req, res) => {
+      try {
+        const html = fs.readFileSync(indexPath, 'utf8');
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.send(injectRuntimeSupabaseConfig(html));
+      } catch {
+        return res.sendFile(indexPath);
+      }
     });
   }
 

@@ -1,18 +1,50 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const supabasePublishableKey = (
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  import.meta.env.VITE_SUPABASE_ANON_KEY ||
-  ''
-).trim();
+interface RuntimeSupabaseConfig {
+  url?: string;
+  publishableKey?: string;
+}
 
-export const missingSupabaseEnvVars: string[] = [
+function readWindowConfig(): RuntimeSupabaseConfig {
+  if (typeof window === 'undefined') return {};
+  const cfg = (window as any).__NEWGIGS_SUPABASE_CONFIG__;
+  if (!cfg || typeof cfg !== 'object') return {};
+  return {
+    url: typeof cfg.url === 'string' ? cfg.url.trim() : '',
+    publishableKey: typeof cfg.publishableKey === 'string' ? cfg.publishableKey.trim() : '',
+  };
+}
+
+function sanitizePublicKey(rawKey: string): string {
+  const trimmed = rawKey.trim();
+  return trimmed && !trimmed.startsWith('sb_secret_') ? trimmed : '';
+}
+
+const initialWindowConfig = readWindowConfig();
+let supabaseUrl = (initialWindowConfig.url || import.meta.env.VITE_SUPABASE_URL || '').trim();
+let supabasePublishableKey = sanitizePublicKey(
+  initialWindowConfig.publishableKey ||
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    import.meta.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+);
+
+function parseSupabaseHost(url: string): string {
+  try {
+    return url ? new URL(url).host : '';
+  } catch {
+    return '';
+  }
+}
+
+export let missingSupabaseEnvVars: string[] = [
   ...(!supabaseUrl ? ['VITE_SUPABASE_URL'] : []),
   ...(!supabasePublishableKey ? ['VITE_SUPABASE_PUBLISHABLE_KEY'] : []),
 ];
 
-export const isSupabaseConfigured = missingSupabaseEnvVars.length === 0;
+export let supabaseHost = parseSupabaseHost(supabaseUrl);
+
+export let isSupabaseConfigured = missingSupabaseEnvVars.length === 0;
 
 export const SUPABASE_BUCKETS = {
   PROFILE_PICTURES: 'profile-pictures',
@@ -20,36 +52,98 @@ export const SUPABASE_BUCKETS = {
 } as const;
 
 let singletonClient: SupabaseClient | null = null;
+let configFetchPromise: Promise<SupabaseClient | null> | null = null;
+
+function createSingleton(url: string, key: string): SupabaseClient {
+  return createClient(url, key, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+    realtime: {
+      params: {
+        eventsPerSecond: 10,
+      },
+    },
+  });
+}
+
+function applyConfig(url: string, key: string): SupabaseClient | null {
+  const cleanUrl = url.trim();
+  const cleanKey = sanitizePublicKey(key);
+  supabaseUrl = cleanUrl;
+  supabasePublishableKey = cleanKey;
+  missingSupabaseEnvVars = [
+    ...(!supabaseUrl ? ['VITE_SUPABASE_URL'] : []),
+    ...(!supabasePublishableKey ? ['VITE_SUPABASE_PUBLISHABLE_KEY'] : []),
+  ];
+  supabaseHost = parseSupabaseHost(supabaseUrl);
+  isSupabaseConfigured = missingSupabaseEnvVars.length === 0;
+  if (!isSupabaseConfigured) {
+    return null;
+  }
+  if (!singletonClient) {
+    singletonClient = createSingleton(supabaseUrl, supabasePublishableKey);
+  }
+  supabase = singletonClient;
+  return singletonClient;
+}
 
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) {
     return null;
   }
   if (!singletonClient) {
-    singletonClient = createClient(supabaseUrl, supabasePublishableKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-      },
-      realtime: {
-        params: {
-          eventsPerSecond: 10,
-        },
-      },
-    });
+    singletonClient = createSingleton(supabaseUrl, supabasePublishableKey);
   }
   return singletonClient;
 }
 
-export const supabase: SupabaseClient | null = getSupabaseClient();
+export let supabase: SupabaseClient | null = getSupabaseClient();
+
+export async function ensureSupabaseClient(): Promise<SupabaseClient | null> {
+  if (singletonClient) {
+    supabase = singletonClient;
+    return singletonClient;
+  }
+
+  const winCfg = readWindowConfig();
+  if (winCfg.url && winCfg.publishableKey) {
+    const client = applyConfig(winCfg.url, winCfg.publishableKey);
+    if (client) return client;
+  }
+
+  if (typeof fetch === 'undefined') {
+    return null;
+  }
+
+  if (!configFetchPromise) {
+    configFetchPromise = fetch('/api/supabase-config', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as RuntimeSupabaseConfig;
+        if (data?.url && data?.publishableKey) {
+          return applyConfig(data.url, data.publishableKey);
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        configFetchPromise = null;
+      });
+  }
+
+  return configFetchPromise;
+}
 
 export async function checkSupabaseConnection(): Promise<{
   connected: boolean;
   missingEnvVars: string[];
   error?: string;
 }> {
-  if (!supabase) {
+  const client = await ensureSupabaseClient();
+  if (!client) {
     return {
       connected: false,
       missingEnvVars: missingSupabaseEnvVars,
@@ -57,7 +151,7 @@ export async function checkSupabaseConnection(): Promise<{
     };
   }
   try {
-    const { error } = await supabase.from('services').select('id').limit(1);
+    const { error } = await client.from('services').select('id').limit(1);
     if (error) {
       return {
         connected: false,
