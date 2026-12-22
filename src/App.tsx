@@ -2845,22 +2845,20 @@ export default function App() {
         track.enabled = !navCallMicMutedRef.current;
         pc.addTrack(track, localStream);
       });
-    } else {
-      try {
-        pc.addTransceiver('audio', { direction: 'recvonly' });
-      } catch {}
     }
+    try {
+      pc.addTransceiver('audio', { direction: 'sendrecv' });
+    } catch {}
 
     if (localVideoTracks.length > 0 && localStream) {
       localVideoTracks.forEach((track) => {
         track.enabled = !navCallCameraOffRef.current;
         pc.addTrack(track, localStream);
       });
-    } else if (mode === 'video') {
-      try {
-        pc.addTransceiver('video', { direction: 'recvonly' });
-      } catch {}
     }
+    try {
+      pc.addTransceiver('video', { direction: 'sendrecv' });
+    } catch {}
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
@@ -23159,7 +23157,7 @@ export default function App() {
                           if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
                         }}
                         onPlaying={() => setNavCallRemoteHasVideo(true)}
-                        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
+                        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
                       />
                       {!(navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff) && (
                         <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '16px', textAlign: 'center' }}>
@@ -23264,7 +23262,7 @@ export default function App() {
                         if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
                       }}
                       onPlaying={() => setNavCallRemoteHasVideo(true)}
-                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
+                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
                     />
                     {!(navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff) && (
                       <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', padding: '20px', textAlign: 'center' }}>
@@ -23439,7 +23437,7 @@ export default function App() {
                       if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
                     }}
                     onPlaying={() => setNavCallRemoteHasVideo(true)}
-                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
+                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
                   />
                   {!(navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff) && (
                     <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px', padding: '10px', textAlign: 'center' }}>
