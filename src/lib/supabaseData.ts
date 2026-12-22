@@ -566,6 +566,63 @@ function getSelectColumns(table: string): string {
   return table === 'referrals' ? 'id, payload, status, referred_user_id, referrer_id' : 'id, payload';
 }
 
+function mergeIceCandidates(
+  existingList: any[] | undefined,
+  incomingList: any[] | undefined
+): any[] {
+  const seen = new Set<string>();
+  const out: any[] = [];
+  const pushAll = (list?: any[]) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const key = typeof item?.candidate === 'string' ? item.candidate : '';
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        out.push(item);
+      }
+    }
+  };
+  pushAll(existingList);
+  pushAll(incomingList);
+  return out;
+}
+
+function mergeActiveCallPayload(existingCall: any, incomingCall: any) {
+  if (incomingCall === null) return null;
+  if (!incomingCall || typeof incomingCall !== 'object') return existingCall;
+  if (!existingCall || typeof existingCall !== 'object') return incomingCall;
+  if (existingCall.callId && incomingCall.callId && existingCall.callId !== incomingCall.callId) {
+    const prevTs = existingCall.updatedAt ? new Date(existingCall.updatedAt).getTime() : 0;
+    const nextTs = incomingCall.updatedAt ? new Date(incomingCall.updatedAt).getTime() : 0;
+    return nextTs >= prevTs ? incomingCall : existingCall;
+  }
+
+  const rank: Record<string, number> = {
+    ringing: 1,
+    accepted: 2,
+    rejected: 3,
+    ended: 3,
+  };
+  const prevRank = rank[existingCall.status] || 0;
+  const nextRank = rank[incomingCall.status] || 0;
+  const resolvedStatus = prevRank > nextRank ? existingCall.status : (incomingCall.status || existingCall.status);
+
+  return {
+    ...existingCall,
+    ...incomingCall,
+    status: resolvedStatus,
+    mode: incomingCall.mode === 'video' || existingCall.mode === 'video' ? 'video' : (incomingCall.mode || existingCall.mode),
+    offerSdp: incomingCall.offerSdp?.sdp ? incomingCall.offerSdp : (existingCall.offerSdp ?? null),
+    answerSdp: incomingCall.answerSdp?.sdp ? incomingCall.answerSdp : (existingCall.answerSdp ?? null),
+    callerIce: mergeIceCandidates(existingCall.callerIce, incomingCall.callerIce),
+    calleeIce: mergeIceCandidates(existingCall.calleeIce, incomingCall.calleeIce),
+    callerMuted: typeof incomingCall.callerMuted === 'boolean' ? incomingCall.callerMuted : Boolean(existingCall.callerMuted),
+    callerCameraOff: typeof incomingCall.callerCameraOff === 'boolean' ? incomingCall.callerCameraOff : Boolean(existingCall.callerCameraOff),
+    calleeMuted: typeof incomingCall.calleeMuted === 'boolean' ? incomingCall.calleeMuted : Boolean(existingCall.calleeMuted),
+    calleeCameraOff: typeof incomingCall.calleeCameraOff === 'boolean' ? incomingCall.calleeCameraOff : Boolean(existingCall.calleeCameraOff),
+  };
+}
+
 export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { merge?: boolean }) {
   const table = resolveTableName(ref.collection);
   const id = ref.id || ref.path.split('/')[1];
@@ -594,6 +651,17 @@ export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { 
       ...(remotePayload || {}),
       ...data,
     };
+    if (table === 'hire_requests') {
+      const hasIncomingActiveCall = Object.prototype.hasOwnProperty.call(data, 'activeCall');
+      if (!hasIncomingActiveCall) {
+        if (remotePayload && Object.prototype.hasOwnProperty.call(remotePayload, 'activeCall')) {
+          payload.activeCall = remotePayload.activeCall;
+        }
+      } else {
+        const baseCall = remotePayload?.activeCall ?? existingLocal?.activeCall ?? null;
+        payload.activeCall = mergeActiveCallPayload(baseCall, data.activeCall);
+      }
+    }
   }
 
   setLocalDoc(ref.path, payload);

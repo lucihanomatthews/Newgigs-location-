@@ -840,6 +840,7 @@ interface HireRequest {
   cancelledBy?: 'user' | 'service';
   cancelNotified?: boolean;
   serviceNotified?: boolean;
+  ownerNavNotified?: boolean;
   rating?: number;
   ratingComment?: string;
   createdAt: string;
@@ -1382,7 +1383,9 @@ export default function App() {
     currencyCode?: string;
   } | null>(null);
   const [isLoadingBuyerProfile, setIsLoadingBuyerProfile] = useState(false);
+  const [ownerNavNotification, setOwnerNavNotification] = useState<HireRequest | null>(null);
   const dismissedOwnerMarketPopupIdsRef = useRef<Set<string>>(new Set());
+  const dismissedOwnerNavNotifIdsRef = useRef<Set<string>>(new Set());
   const ackedBuyerMarketAlertIdsRef = useRef<Set<string>>(new Set());
   const alertedOwnerMarketReqIdsRef = useRef<Set<string>>(new Set());
 
@@ -2375,7 +2378,7 @@ export default function App() {
   const [navCallRemoteCameraOff, setNavCallRemoteCameraOff] = useState(false);
   const [navCallCameraFacing, setNavCallCameraFacing] = useState<'user' | 'environment'>('user');
   const [navCallExpanded, setNavCallExpanded] = useState(false);
-  const [navCallSplitView, setNavCallSplitView] = useState(false);
+  const [navCallSplitView, setNavCallSplitView] = useState(true);
   const [navCallDurationSec, setNavCallDurationSec] = useState(0);
   const [navCallStatusHint, setNavCallStatusHint] = useState<string>('');
   const [navCallNotice, setNavCallNotice] = useState<string | null>(null);
@@ -2407,9 +2410,13 @@ export default function App() {
   const navCallAnswerSdpSentRef = useRef<{ callId: string; sdp: { type: RTCSdpType; sdp: string } } | null>(null);
   const navCallLocalIceSentRef = useRef<{ callId: string; ice: RTCIceCandidateInit[] }>({ callId: '', ice: [] });
 
+  const navCallMicMutedRef = useRef<boolean>(false);
+  const navCallCameraOffRef = useRef<boolean>(false);
   useEffect(() => { navCallIdRef.current = navCallId; }, [navCallId]);
   useEffect(() => { navCallStatusRef.current = navCallStatus; }, [navCallStatus]);
   useEffect(() => { navCallModeRef.current = navCallMode; }, [navCallMode]);
+  useEffect(() => { navCallMicMutedRef.current = navCallMicMuted; }, [navCallMicMuted]);
+  useEffect(() => { navCallCameraOffRef.current = navCallCameraOff; }, [navCallCameraOff]);
 
   const unlockNavCallAudio = () => {
     try {
@@ -2726,12 +2733,14 @@ export default function App() {
     setNavCallId(null);
     setNavCallStatus('idle');
     setNavCallPeer(null);
+    navCallMicMutedRef.current = false;
+    navCallCameraOffRef.current = false;
     setNavCallMicMuted(false);
     setNavCallCameraOff(false);
     setNavCallRemoteMuted(false);
     setNavCallRemoteCameraOff(false);
     setNavCallExpanded(false);
-    setNavCallSplitView(false);
+    setNavCallSplitView(true);
     setNavCallDurationSec(0);
     setNavCallStatusHint('');
     if (!navigationActiveRef.current && activeHireRequestRef.current?.soloNavigation) {
@@ -2833,7 +2842,7 @@ export default function App() {
 
     if (localAudioTracks.length > 0 && localStream) {
       localAudioTracks.forEach((track) => {
-        track.enabled = !navCallMicMuted;
+        track.enabled = !navCallMicMutedRef.current;
         pc.addTrack(track, localStream);
       });
     } else {
@@ -2844,7 +2853,7 @@ export default function App() {
 
     if (localVideoTracks.length > 0 && localStream) {
       localVideoTracks.forEach((track) => {
-        track.enabled = !navCallCameraOff;
+        track.enabled = !navCallCameraOffRef.current;
         pc.addTrack(track, localStream);
       });
     } else if (mode === 'video') {
@@ -2978,9 +2987,14 @@ export default function App() {
     }
   };
 
-  const startNavigationCall = async (mode: NavCallMode) => {
-    const req = activeHireRequestRef.current;
-    if (!navigationActiveRef.current || !req) return;
+  const startNavigationCall = async (mode: NavCallMode, overrideReq?: HireRequest) => {
+    const req = overrideReq || activeHireRequestRef.current;
+    if (!req) return;
+    if (!overrideReq && !navigationActiveRef.current && req.requestKind !== 'market_buy') return;
+    if (overrideReq && activeHireRequestRef.current?.id !== overrideReq.id) {
+      activeHireRequestRef.current = overrideReq;
+      setActiveHireRequest(overrideReq);
+    }
     if (navCallStatusRef.current !== 'idle') {
       unlockNavCallAudio();
       setNavCallExpanded(true);
@@ -3001,6 +3015,8 @@ export default function App() {
     navCallIdRef.current = newCallId;
     navCallStatusRef.current = 'outgoing';
     navCallModeRef.current = mode;
+    navCallMicMutedRef.current = false;
+    navCallCameraOffRef.current = false;
     setNavCallId(newCallId);
     setNavCallMode(mode);
     setNavCallPeer(peer);
@@ -3011,6 +3027,7 @@ export default function App() {
     setNavCallCameraOff(false);
     setNavCallRemoteMuted(false);
     setNavCallRemoteCameraOff(false);
+    setNavCallSplitView(true);
     setNavCallExpanded(mode === 'video');
     setNavCallDurationSec(0);
     setNavCallStatusHint(`Calling ${peer.name}...`);
@@ -3054,6 +3071,7 @@ export default function App() {
     setNavCallStatus('connecting');
     setNavCallAudioBlocked(false);
     setNavCallStatusHint('Connecting...');
+    setNavCallSplitView(true);
     setNavCallExpanded(chosenMode === 'video');
 
     const mediaPromise = acquireNavCallMedia(chosenMode, navCallCameraFacing);
@@ -3066,21 +3084,28 @@ export default function App() {
     navCallLocalStreamRef.current = stream;
     setNavCallLocalStream(stream);
     if (chosenMode === 'video' && !actualVideo) {
+      navCallCameraOffRef.current = true;
       setNavCallCameraOff(true);
     }
     if (hint) setNavCallStatusHint(hint);
 
     // Reuse existing PeerConnection if offer arrived concurrently instead of destroying negotiated state
+    let needsRenegotiation = false;
     if (!navCallPcRef.current || navCallPcRef.current.connectionState === 'closed') {
       createNavCallPeerConnection(callId, peer.uid, chosenMode);
     } else if (stream) {
       const existingPc = navCallPcRef.current;
       stream.getTracks().forEach((track) => {
-        const sender = existingPc.getSenders().find(s => s.track?.kind === track.kind || (!s.track && existingPc.getTransceivers().some(tr => tr.sender === s && tr.receiver.track?.kind === track.kind)));
-        if (sender) {
-          void sender.replaceTrack(track).catch(() => {});
+        const transceiver = existingPc.getTransceivers().find(tr => tr.receiver.track?.kind === track.kind || tr.sender.track?.kind === track.kind);
+        if (transceiver) {
+          if (transceiver.direction === 'recvonly' || transceiver.direction === 'inactive') {
+            transceiver.direction = 'sendrecv';
+            needsRenegotiation = true;
+          }
+          void transceiver.sender.replaceTrack(track).catch(() => {});
         } else {
           existingPc.addTrack(track, stream);
+          needsRenegotiation = true;
         }
       });
     }
@@ -3091,17 +3116,30 @@ export default function App() {
       mode: chosenMode
     });
 
-    // If caller's SDP offer already landed in DB while this device was acquiring mic/camera permissions, apply it immediately
-    const existingOffer = req?.activeCall?.callId === callId ? req.activeCall.offerSdp : null;
+    // Read fresh ref after awaiting media permissions so any offer that landed mid-prompt is applied immediately
+    const freshReq = activeHireRequestRef.current;
+    const existingOffer = freshReq?.activeCall?.callId === callId ? freshReq.activeCall.offerSdp : null;
     if (existingOffer?.sdp && peer.uid) {
-      void handleNavWebRtcSignalRef.current({
+      await handleNavWebRtcSignalRef.current({
         type: 'rtc_offer',
         callId,
         fromUid: peer.uid,
         toUid: currentUid || auth.currentUser?.uid || '',
-        mode: req?.activeCall?.mode || chosenMode,
+        mode: freshReq?.activeCall?.mode || chosenMode,
         sdp: existingOffer
       });
+    } else if (needsRenegotiation && navCallPcRef.current && navCallPcRef.current.signalingState === 'stable') {
+      try {
+        const offer = await navCallPcRef.current.createOffer();
+        await navCallPcRef.current.setLocalDescription(offer);
+        await sendNavWebRtcSignal({
+          type: 'rtc_offer',
+          callId,
+          toUid: peer.uid,
+          mode: chosenMode,
+          sdp: { type: offer.type, sdp: offer.sdp || '' }
+        });
+      } catch {}
     }
   };
 
@@ -3676,6 +3714,47 @@ export default function App() {
     return () => clearInterval(timer);
   }, [navCallStatus]);
 
+  // Remote video playback watchdog: ensures incoming video tracks always attach & play on phone browsers
+  useEffect(() => {
+    if (navCallStatus !== 'connecting' && navCallStatus !== 'connected') return;
+    const watchdog = setInterval(() => {
+      const pc = navCallPcRef.current;
+      if (pc) {
+        try {
+          const rxTracks = pc
+            .getReceivers()
+            .map(r => r.track)
+            .filter((t): t is MediaStreamTrack => Boolean(t && t.readyState !== 'ended'));
+          if (rxTracks.length > 0) {
+            const curTracks = navCallRemoteStreamRef.current?.getTracks() || [];
+            const changed =
+              rxTracks.length !== curTracks.length ||
+              rxTracks.some(t => !curTracks.some(c => c.id === t.id));
+            if (changed) {
+              const nextStream = new MediaStream(rxTracks);
+              navCallRemoteStreamRef.current = nextStream;
+              setNavCallRemoteStream(nextStream);
+            }
+            if (rxTracks.some(t => t.kind === 'video' && t.enabled)) {
+              setNavCallRemoteHasVideo(true);
+            }
+          }
+        } catch {}
+      }
+      const remoteEl = navCallRemoteVideoRef.current;
+      if (remoteEl && navCallRemoteStreamRef.current) {
+        const vidTracks = navCallRemoteStreamRef.current.getVideoTracks().filter(t => t.readyState !== 'ended');
+        if (vidTracks.length > 0) {
+          syncVideoElementStream(remoteEl, navCallRemoteStreamRef.current);
+          if (remoteEl.videoWidth > 0) {
+            setNavCallRemoteHasVideo(true);
+          }
+        }
+      }
+    }, 1200);
+    return () => clearInterval(watchdog);
+  }, [navCallStatus]);
+
   // Attach MediaStreams cleanly via helper so remounts (PIP <-> Split <-> Mini) bind instantly
   const syncVideoElementStream = (el: HTMLVideoElement | null, stream: MediaStream | null) => {
     if (!el) return;
@@ -3742,6 +3821,12 @@ export default function App() {
     }, 3200);
     return () => clearInterval(repeatTimer);
   }, [incomingHireRequest?.id, gigBellSoundEnabled, soundEnabled]);
+
+  // Play bell chime once when buyer starts navigating to item owner's location
+  useEffect(() => {
+    if (!ownerNavNotification?.id || !soundEnabled) return;
+    playLoudHireRequestBell();
+  }, [ownerNavNotification?.id, soundEnabled]);
 
   // Cancellation Modal State
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -6139,7 +6224,21 @@ export default function App() {
               setWaitingForAccept(true);
             }
           } else if (data.status === 'accepted' || data.status === 'in_progress') {
-            if (!data.soloNavigation && !endedNavRequestIdsRef.current.has(data.id)) {
+            if (data.soloNavigation) {
+              // Item owner MUST NOT be navigated — only notified with a pop-up message
+              if (
+                isMarketBuy &&
+                data.serviceProviderId !== currentUid &&
+                !data.ownerNavNotified &&
+                !dismissedOwnerNavNotifIdsRef.current.has(data.id) &&
+                !endedNavRequestIdsRef.current.has(data.id)
+              ) {
+                const ageMs = data.createdAt ? Date.now() - new Date(data.createdAt).getTime() : 0;
+                if (ageMs < 30 * 60 * 1000) {
+                  setOwnerNavNotification(data);
+                }
+              }
+            } else if (!endedNavRequestIdsRef.current.has(data.id)) {
               setWaitingForAccept(false);
               setActiveHireRequest(data);
               setNearbyGigsDrawerOpen(false);
@@ -6161,6 +6260,7 @@ export default function App() {
               reason: isMarketBuy ? 'The buyer cancelled this purchase.' : (isGigApp ? 'The GiG poster declined your application.' : 'The service provider declined this request.')
             });
           } else if (data.status === 'completed') {
+            setOwnerNavNotification(prev => (prev?.id === data.id ? null : prev));
             if (activeHireRequestRef.current?.id === data.id || (change.type === 'modified' && !data.soloNavigation)) {
               setWaitingForAccept(false);
               setNavigationActive(false);
@@ -6180,6 +6280,7 @@ export default function App() {
               });
             }
           } else if (data.status === 'cancelled' && !data.cancelNotified && (change.type === 'modified' || data.cancelledBy === 'service')) {
+            setOwnerNavNotification(prev => (prev?.id === data.id ? null : prev));
             setWaitingForAccept(false);
             if (!data.soloNavigation || activeHireRequestRef.current?.id === data.id) {
               setNavigationActive(false);
@@ -9716,6 +9817,7 @@ export default function App() {
     const navPayload = {
       requestKind: 'market_buy' as const,
       soloNavigation: true,
+      ownerNavNotified: false,
       buyerDisplayName: myFullName,
       serviceId: item.id,
       serviceName: item.title,
@@ -22839,6 +22941,106 @@ export default function App() {
         document.body
       )}
 
+      {/* ITEM OWNER POP-UP NOTIFICATION WHEN BUYER STARTS NAVIGATING TO ITEM LOCATION */}
+      {ownerNavNotification && typeof document !== 'undefined' && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Buyer Navigating to Item"
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.7)', backdropFilter: 'blur(8px)', zIndex: 9995, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+        >
+          <div style={{ width: '100%', maxWidth: '380px', backgroundColor: '#ffffff', color: '#0f172a', borderRadius: '26px', padding: '24px 20px', border: '2px solid #bfdbfe', boxShadow: '0 25px 60px rgba(0,0,0,0.45)', textAlign: 'center', position: 'relative', animation: 'bounceIn 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275)' }}>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                const req = ownerNavNotification;
+                dismissedOwnerNavNotifIdsRef.current.add(req.id);
+                setOwnerNavNotification(null);
+                updateDoc(doc(db, 'hireRequests', req.id), { ownerNavNotified: true }).catch(() => {});
+              }}
+              style={{ position: 'absolute', top: '12px', right: '12px', width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#f1f5f9', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#475569' }}
+              title="Close"
+            >
+              <X style={{ width: '16px', height: '16px' }} />
+            </button>
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '4px 12px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '14px' }}>
+              <Navigation style={{ width: '13px', height: '13px' }} />
+              <span>Buyer On The Way</span>
+            </div>
+
+            <div style={{ position: 'relative', width: '74px', height: '74px', margin: '0 auto 12px' }}>
+              {ownerNavNotification.serviceProviderLogo ? (
+                <img
+                  src={ownerNavNotification.serviceProviderLogo}
+                  alt={ownerNavNotification.buyerDisplayName || 'Buyer'}
+                  style={{ width: '74px', height: '74px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb' }}
+                />
+              ) : (
+                <div style={{ width: '74px', height: '74px', borderRadius: '50%', backgroundColor: '#dbeafe', color: '#1d4ed8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '24px', fontWeight: 800, border: '3px solid #2563eb' }}>
+                  {(ownerNavNotification.buyerDisplayName || 'B').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+            </div>
+
+            <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
+              {ownerNavNotification.buyerDisplayName || 'A buyer'} is navigating to your item
+            </h3>
+            <p style={{ fontSize: '13px', color: '#475569', margin: '0 0 14px 0', lineHeight: 1.45 }}>
+              <strong>{ownerNavNotification.serviceName}</strong>
+              {ownerNavNotification.destination ? ` • ${ownerNavNotification.destination}` : ''}
+            </p>
+
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  const req = ownerNavNotification;
+                  dismissedOwnerNavNotifIdsRef.current.add(req.id);
+                  setOwnerNavNotification(null);
+                  updateDoc(doc(db, 'hireRequests', req.id), { ownerNavNotified: true }).catch(() => {});
+                  void startNavigationCall('audio', req);
+                }}
+                style={{ flex: 1, padding: '11px 10px', borderRadius: '12px', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', fontSize: '12.5px', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+              >
+                <Phone style={{ width: '15px', height: '15px' }} /> Voice Call
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  const req = ownerNavNotification;
+                  dismissedOwnerNavNotifIdsRef.current.add(req.id);
+                  setOwnerNavNotification(null);
+                  updateDoc(doc(db, 'hireRequests', req.id), { ownerNavNotified: true }).catch(() => {});
+                  void startNavigationCall('video', req);
+                }}
+                style={{ flex: 1.15, padding: '11px 10px', borderRadius: '12px', backgroundColor: '#059669', color: '#ffffff', border: 'none', fontSize: '12.5px', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)' }}
+              >
+                <Video style={{ width: '15px', height: '15px' }} /> Video Call
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                const req = ownerNavNotification;
+                dismissedOwnerNavNotifIdsRef.current.add(req.id);
+                setOwnerNavNotification(null);
+                updateDoc(doc(db, 'hireRequests', req.id), { ownerNavNotified: true }).catch(() => {});
+              }}
+              style={{ width: '100%', padding: '11px', borderRadius: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Got It
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* INCOMING VOICE / VIDEO CALL POP-UP (ACCEPT OR REJECT FROM ANY SCREEN) */}
       {navCallStatus === 'incoming' && navCallPeer && typeof document !== 'undefined' && createPortal(
         <div
@@ -22946,6 +23148,13 @@ export default function App() {
                           e.currentTarget.play().catch(() => {});
                           if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
                         }}
+                        onCanPlay={(e) => {
+                          e.currentTarget.play().catch(() => {});
+                          if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
+                        }}
+                        onResize={(e) => {
+                          if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
+                        }}
                         onPlaying={() => setNavCallRemoteHasVideo(true)}
                         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
                       />
@@ -23042,6 +23251,13 @@ export default function App() {
                       playsInline
                       onLoadedMetadata={(e) => {
                         e.currentTarget.play().catch(() => {});
+                        if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
+                      }}
+                      onCanPlay={(e) => {
+                        e.currentTarget.play().catch(() => {});
+                        if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
+                      }}
+                      onResize={(e) => {
                         if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
                       }}
                       onPlaying={() => setNavCallRemoteHasVideo(true)}
@@ -23210,6 +23426,13 @@ export default function App() {
                     playsInline
                     onLoadedMetadata={(e) => {
                       e.currentTarget.play().catch(() => {});
+                      if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
+                    }}
+                    onCanPlay={(e) => {
+                      e.currentTarget.play().catch(() => {});
+                      if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
+                    }}
+                    onResize={(e) => {
                       if (e.currentTarget.videoWidth > 0) setNavCallRemoteHasVideo(true);
                     }}
                     onPlaying={() => setNavCallRemoteHasVideo(true)}
