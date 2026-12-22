@@ -3753,13 +3753,23 @@ export default function App() {
   // Attach MediaStreams cleanly via helper so remounts (PIP <-> Split <-> Mini) bind instantly
   const syncVideoElementStream = (el: HTMLVideoElement | null, stream: MediaStream | null, isLocal = false) => {
     if (!el) return;
-    el.muted = isLocal;
+    el.muted = true; // muted = true is required on remote video elements in WebRTC to prevent audio feedback while navCallRemoteAudioRef handles audio
+    el.autoplay = true;
+    el.playsInline = true;
+
     const vidTracks = stream ? stream.getVideoTracks().filter(t => t.readyState !== 'ended') : [];
     const hasVideo = vidTracks.length > 0;
-    const streamToSet = hasVideo ? stream : null;
-    if (el.srcObject !== streamToSet) {
-      el.srcObject = streamToSet;
+    const videoOnlyStream = hasVideo ? new MediaStream(vidTracks.map(t => {
+      t.onunmute = () => {
+        el.play().catch(() => {});
+      };
+      return t;
+    })) : null;
+
+    if (el.srcObject !== videoOnlyStream) {
+      el.srcObject = videoOnlyStream;
     }
+
     if (hasVideo) {
       el.onloadedmetadata = () => {
         el.play().catch(() => {});
@@ -3768,6 +3778,8 @@ export default function App() {
       if (p && typeof p.catch === 'function') {
         p.catch(() => {});
       }
+    } else {
+      el.srcObject = null;
     }
   };
 
@@ -23142,7 +23154,6 @@ export default function App() {
                       <video
                         ref={attachRemoteVideoEl}
                         autoPlay
-                        muted
                         playsInline
                         onLoadedMetadata={(e) => {
                           e.currentTarget.play().catch(() => {});
@@ -23247,7 +23258,6 @@ export default function App() {
                     <video
                       ref={attachRemoteVideoEl}
                       autoPlay
-                      muted
                       playsInline
                       onLoadedMetadata={(e) => {
                         e.currentTarget.play().catch(() => {});
@@ -23422,7 +23432,6 @@ export default function App() {
                   <video
                     ref={attachRemoteVideoEl}
                     autoPlay
-                    muted
                     playsInline
                     onLoadedMetadata={(e) => {
                       e.currentTarget.play().catch(() => {});
