@@ -813,6 +813,8 @@ interface NavCallDbRecord {
 interface HireRequest {
   id: string;
   requestKind?: 'hire' | 'gig_application' | 'market_buy';
+  soloNavigation?: boolean;
+  buyerDisplayName?: string;
   serviceId: string;
   serviceName: string;
   serviceTrade?: string;
@@ -2338,6 +2340,9 @@ export default function App() {
   const lastDriverDbWriteAtRef = useRef<number>(0);
   const lastDriverDbWriteCoordsRef = useRef<[number, number] | null>(null);
   const lastRerouteAtRef = useRef<number>(0);
+  const lastGpsFixAtRef = useRef<number>(0);
+  const lastUserMapPanAtRef = useRef<number>(0);
+  const wasNavigationActiveForCallRef = useRef<boolean>(false);
   const navRealtimeChannelRef = useRef<any>(null);
   useEffect(() => {
     activeHireRequestRef.current = activeHireRequest;
@@ -2363,6 +2368,7 @@ export default function App() {
   const [navCallRemoteCameraOff, setNavCallRemoteCameraOff] = useState(false);
   const [navCallCameraFacing, setNavCallCameraFacing] = useState<'user' | 'environment'>('user');
   const [navCallExpanded, setNavCallExpanded] = useState(false);
+  const [navCallSplitView, setNavCallSplitView] = useState(false);
   const [navCallDurationSec, setNavCallDurationSec] = useState(0);
   const [navCallStatusHint, setNavCallStatusHint] = useState<string>('');
   const [navCallNotice, setNavCallNotice] = useState<string | null>(null);
@@ -2430,12 +2436,12 @@ export default function App() {
     return isDriver
       ? {
           uid: req.clientId,
-          name: req.clientName || 'Client',
+          name: req.clientName || (req.requestKind === 'market_buy' ? 'Item Owner' : 'Client'),
           avatar: req.clientSelfieUrl
         }
       : {
           uid: req.serviceProviderId,
-          name: req.serviceName || 'Provider',
+          name: req.buyerDisplayName || req.serviceName || 'User',
           avatar: req.serviceProviderLogo
         };
   };
@@ -2714,8 +2720,12 @@ export default function App() {
     setNavCallRemoteMuted(false);
     setNavCallRemoteCameraOff(false);
     setNavCallExpanded(false);
+    setNavCallSplitView(false);
     setNavCallDurationSec(0);
     setNavCallStatusHint('');
+    if (!navigationActiveRef.current && activeHireRequestRef.current?.soloNavigation) {
+      setActiveHireRequest(null);
+    }
     if (noticeMsg) showNavCallNotice(noticeMsg);
   };
 
@@ -2732,13 +2742,21 @@ export default function App() {
         return { stream, actualVideo: true, hint: '' };
       } catch {
         try {
-          const audioOnly = await navigator.mediaDevices.getUserMedia({
+          const genericVideoStream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-            video: false
+            video: true
           });
-          return { stream: audioOnly, actualVideo: false, hint: 'Camera unavailable — voice active' };
+          return { stream: genericVideoStream, actualVideo: true, hint: '' };
         } catch {
-          return { stream: null, actualVideo: false, hint: 'Mic/camera blocked — receive-only mode' };
+          try {
+            const audioOnly = await navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+              video: false
+            });
+            return { stream: audioOnly, actualVideo: false, hint: 'Camera unavailable — voice active' };
+          } catch {
+            return { stream: null, actualVideo: false, hint: 'Mic/camera blocked — receive-only mode' };
+          }
         }
       }
     }
@@ -2769,6 +2787,8 @@ export default function App() {
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
         { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun3.l.google.com:19302' },
+        { urls: 'stun:stun4.l.google.com:19302' },
         { urls: 'stun:stun.cloudflare.com:3478' }
       ],
       iceCandidatePoolSize: 4
@@ -2816,7 +2836,7 @@ export default function App() {
       const cloned = new MediaStream(source.getTracks());
       navCallRemoteStreamRef.current = cloned;
       setNavCallRemoteStream(cloned);
-      const hasLiveVideo = cloned.getVideoTracks().some(t => t.readyState === 'live' && t.enabled);
+      const hasLiveVideo = cloned.getVideoTracks().some(t => t.readyState !== 'ended' && t.enabled);
       setNavCallRemoteHasVideo(hasLiveVideo);
       if (hasLiveVideo) {
         setNavCallMode('video');
@@ -2925,7 +2945,12 @@ export default function App() {
       return;
     }
     const peer = getNavCallPeer(req);
+    const myUid = currentUid || auth.currentUser?.uid || '';
     if (!peer?.uid) return;
+    if (peer.uid === myUid) {
+      showNavCallNotice('This is your own listing.');
+      return;
+    }
 
     // Unlock audio element & WebAudio context synchronously during the user click gesture
     unlockNavCallAudio();
@@ -3068,10 +3093,18 @@ export default function App() {
     if (navCallModeRef.current === 'audio' || !stream || stream.getVideoTracks().length === 0) {
       // Upgrade voice call or enable camera dynamically
       try {
-        const camStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: navCallCameraFacing, width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false
-        });
+        let camStream: MediaStream;
+        try {
+          camStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: navCallCameraFacing, width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false
+          });
+        } catch {
+          camStream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false
+          });
+        }
         const camTrack = camStream.getVideoTracks()[0];
         if (!camTrack) return;
         const baseStream = stream ? new MediaStream([...stream.getTracks(), camTrack]) : new MediaStream([camTrack]);
@@ -3414,20 +3447,30 @@ export default function App() {
     }
   };
 
-  // End call automatically when navigation stops or active hire request changes
+  // End call automatically only when activeHireRequest clears or user stops an active navigation
   useEffect(() => {
-    if (!navigationActive || !activeHireRequest?.id) {
+    if (!activeHireRequest?.id) {
+      wasNavigationActiveForCallRef.current = false;
       if (navCallStatusRef.current !== 'idle') {
         teardownNavCall(false);
+      }
+      return;
+    }
+    if (navigationActive) {
+      wasNavigationActiveForCallRef.current = true;
+    } else if (wasNavigationActiveForCallRef.current) {
+      wasNavigationActiveForCallRef.current = false;
+      if (navCallStatusRef.current !== 'idle') {
+        teardownNavCall(true);
       }
     }
   }, [navigationActive, activeHireRequest?.id]);
 
-  // Fast fallback DB poll during active navigation/call so Accept, Reject, and Video/Voice rings never stall even if Realtime WebSocket lags
+  // Fast fallback DB poll whenever navigation OR a voice/video call is active (works even if callee answered from Market/Home tab)
   useEffect(() => {
-    if (!navigationActive || !activeHireRequest?.id || !currentUid) return;
+    if ((!navigationActive && navCallStatus === 'idle') || !activeHireRequest?.id || !currentUid) return;
     const reqId = activeHireRequest.id;
-    const pollMs = (navCallStatus === 'outgoing' || navCallStatus === 'connecting') ? 1000 : 2000;
+    const pollMs = (navCallStatus === 'outgoing' || navCallStatus === 'connecting') ? 900 : 2000;
     const timer = setInterval(async () => {
       try {
         const snap = await getDoc(doc(db, 'hireRequests', reqId));
@@ -3602,7 +3645,7 @@ export default function App() {
         }
       }
     }
-  }, [navCallLocalStream, navCallRemoteStream, navCallExpanded, navCallMode, navCallStatus, navCallRemoteHasVideo, navCallCameraOff, navCallRemoteCameraOff]);
+  }, [navCallLocalStream, navCallRemoteStream, navCallExpanded, navCallSplitView, navCallMode, navCallStatus, navCallRemoteHasVideo, navCallCameraOff, navCallRemoteCameraOff]);
 
   // Ring loud realistic bell immediately and repeat while incoming hire request / GiG application popup is visible
   useEffect(() => {
@@ -4142,8 +4185,11 @@ export default function App() {
 
     setNavGpsStatus(navRouteDirectFallbackRef.current ? 'direct' : 'live');
 
-    // Stationary filter: ignore indoor browser GPS jitter (< 6m drift when speed < 2.5 km/h) so user pin NEVER moves while parked!
-    if (prevFix && movedM < 6 && reportedSpeedKmh < 2.5) {
+    // Real-time stationary jitter guard vs genuine motion
+    const accuracyGateM = typeof accuracyMeters === 'number' && isFinite(accuracyMeters) && accuracyMeters > 35
+      ? Math.min(14, accuracyMeters * 0.45)
+      : 3.0;
+    if (prevFix && movedM < accuracyGateM && reportedSpeedKmh < 1.5) {
       driverIsMovingRef.current = false;
       setNavDriverIsMoving(false);
       setNavSpeedKmh(0);
@@ -4151,12 +4197,12 @@ export default function App() {
       return;
     }
 
-    const isActuallyMoving = reportedSpeedKmh >= 2.5 || (prevFix !== null && movedM >= 10);
+    const isActuallyMoving = reportedSpeedKmh >= 1.5 || (prevFix !== null && movedM >= accuracyGateM);
     let resolvedHeading = lastDriverHeadingRef.current;
     if (isActuallyMoving) {
-      if (typeof headingDegInput === 'number' && isFinite(headingDegInput) && reportedSpeedKmh >= 2.0) {
+      if (typeof headingDegInput === 'number' && isFinite(headingDegInput) && reportedSpeedKmh >= 1.5) {
         resolvedHeading = headingDegInput;
-      } else if (prevFix && movedM >= 10) {
+      } else if (prevFix && movedM >= 3.0) {
         resolvedHeading = calcHeadingDeg(prevFix, currentPt);
       }
       lastDriverHeadingRef.current = resolvedHeading;
@@ -4169,19 +4215,20 @@ export default function App() {
     setNavSpeedKmh(isActuallyMoving ? Math.max(1, Math.round(reportedSpeedKmh)) : 0);
 
     // Move or create the real user navigation marker
+    const myUidNow = currentUid || auth.currentUser?.uid;
+    const isThisDriver = Boolean(myUidNow && req.serviceProviderId === myUidNow);
+    const driverLabel = req.buyerDisplayName || (isThisDriver ? (`${userProfileRef.current.name} ${userProfileRef.current.surname}`.trim() || 'You') : req.serviceName) || 'Live User';
+    const driverAvatarNow = (isThisDriver ? userProfileRef.current.selfieUrl : null) || req.serviceProviderLogo;
     if (serviceMovingMarkerRef.current) {
       serviceMovingMarkerRef.current.setLatLng(currentPt);
       updateNavMarkerDirectionVisual(serviceMovingMarkerRef.current, isActuallyMoving, resolvedHeading);
     } else if (mapInstanceRef.current) {
-      const myUid = currentUid || auth.currentUser?.uid;
-      const isDriverHere = Boolean(myUid && req.serviceProviderId === myUid);
-      const driverAvatar = (isDriverHere ? userProfileRef.current.selfieUrl : null) || req.serviceProviderLogo;
       const driverIcon = L.divIcon({
         className: 'service-nav-pin',
         html: buildNavUserMarkerHtml({
-          avatarUrl: driverAvatar,
-          name: req.serviceName || 'Driver',
-          label: req.serviceName || 'Live User',
+          avatarUrl: driverAvatarNow,
+          name: driverLabel,
+          label: driverLabel,
           ringColor: '#2563eb',
           isMoving: isActuallyMoving,
           headingDeg: resolvedHeading
@@ -4189,8 +4236,15 @@ export default function App() {
         iconSize: [0, 0]
       });
       const sMarker = L.marker(currentPt, { icon: driverIcon }).addTo(mapInstanceRef.current);
-      sMarker.bindPopup(`<b>${req.serviceName}</b><br/>${req.serviceTrade || 'Live GPS'}`);
+      sMarker.bindPopup(`<b>${driverLabel}</b><br/>${req.serviceTrade || 'Live GPS'}`);
       serviceMovingMarkerRef.current = sMarker;
+    }
+
+    // Smoothly follow the user's real-time movement across the map unless user manually panned within the last 10s
+    if (isThisDriver && isActuallyMoving && mapInstanceRef.current && Date.now() - lastUserMapPanAtRef.current > 10000) {
+      try {
+        mapInstanceRef.current.panTo(currentPt, { animate: true, duration: 0.65 });
+      } catch {}
     }
 
     // Compute real straight-line remaining distance & nearest point on OSRM road route
@@ -4256,9 +4310,9 @@ export default function App() {
         }
       }
 
-      // If driver genuinely moves > 75m off the road polyline, fetch updated OSRM road route
+      // If user moves > 45m off the plotted road polyline, fetch live OSRM road route from current exact location
       const now = Date.now();
-      if (minVertexDistM > 75 && directRemainingM > 60 && now - lastRerouteAtRef.current > 8500) {
+      if (minVertexDistM > 45 && directRemainingM > 60 && now - lastRerouteAtRef.current > 6500) {
         lastRerouteAtRef.current = now;
         setNavGpsStatus('rerouting');
         speakLadyVoice('Recalculating route');
@@ -4279,6 +4333,13 @@ export default function App() {
           if (routePolylineRef.current) routePolylineRef.current.setLatLngs(rerouted.coords);
         }
         return;
+      }
+
+      // Visually trim the remaining road route from user's exact live position -> destination
+      const activeRemainingPolyline: [number, number][] = [currentPt, ...coords.slice(Math.min(nearestIdx + 1, coords.length - 1))];
+      if (activeRemainingPolyline.length >= 2) {
+        if (routeLineCasingRef.current) routeLineCasingRef.current.setLatLngs(activeRemainingPolyline);
+        if (routePolylineRef.current) routePolylineRef.current.setLatLngs(activeRemainingPolyline);
       }
 
       // Sum remaining road meters along OSRM geometry from nearest vertex
@@ -4373,8 +4434,9 @@ export default function App() {
     const isClientHere = Boolean(myUid && request.clientId === myUid);
 
     let endPt: [number, number] = [Number(request.clientLat), Number(request.clientLng)];
-    if (isClientHere) {
-      const myClientPt = userLatLngRef.current && userLocationSourceRef.current === 'gps'
+    // Never overwrite fixed item destination when navigating to a Market item
+    if (isClientHere && request.requestKind !== 'market_buy') {
+      const myClientPt = userLatLngRef.current && userLocationSourceRef.current === 'gps' && (Date.now() - lastGpsFixAtRef.current < 10000)
         ? userLatLngRef.current
         : await resolveBestCurrentUserLatLng(false);
       if (myClientPt) {
@@ -4389,15 +4451,19 @@ export default function App() {
     clientCurrentDestRef.current = endPt;
     lastClientFixRef.current = endPt;
 
-    // Use real driver GPS coordinate: if current user is driver, prefer live GPS (fetching fresh if not acquired yet).
-    // If current user is client, NEVER substitute local client's userLatLng for the remote driver!
+    // Always resolve fresh exact GPS for moving user; never substitute remote peer's local browser GPS
     let startPt: [number, number] = [
       Number(request.driverLat ?? request.serviceLat),
       Number(request.driverLng ?? request.serviceLng)
     ];
     let hasDriverRealCoord = isFinite(startPt[0]) && isFinite(startPt[1]);
     if (isDriverHere) {
-      const myDriverPt = userLatLngRef.current && userLocationSourceRef.current === 'gps'
+      const hasVeryFreshGps = Boolean(
+        userLatLngRef.current &&
+        userLocationSourceRef.current === 'gps' &&
+        (Date.now() - lastGpsFixAtRef.current < 8000)
+      );
+      const myDriverPt = hasVeryFreshGps && userLatLngRef.current
         ? userLatLngRef.current
         : await resolveBestCurrentUserLatLng(true);
       if (myDriverPt) {
@@ -4409,14 +4475,18 @@ export default function App() {
 
     const driverAvatarUrl = (isDriverHere ? userProfileRef.current.selfieUrl : null) || request.serviceProviderLogo;
     const clientAvatarUrl = (isClientHere ? userProfileRef.current.selfieUrl : null) || request.clientSelfieUrl;
+    const movingUserName = request.buyerDisplayName || (isDriverHere ? (`${userProfileRef.current.name} ${userProfileRef.current.surname}`.trim() || 'You') : request.serviceName) || 'Live User';
 
-    // Destination / Client Real User Pin (always rendered accurately)
+    // Destination / Item / Client Real Pin
+    const destLabel = request.requestKind === 'market_buy'
+      ? `🎯 ${request.serviceName || 'Item Destination'}`
+      : `🎯 ${request.clientName || request.destination || 'Destination'}`;
     const destIcon = L.divIcon({
       className: 'dest-pin',
       html: buildNavUserMarkerHtml({
         avatarUrl: clientAvatarUrl,
-        name: request.clientName || 'Client',
-        label: `🎯 ${request.clientName || request.destination || 'Destination'}`,
+        name: request.clientName || 'Destination',
+        label: destLabel,
         ringColor: '#ef4444',
         isMoving: false,
         headingDeg: 0
@@ -4424,7 +4494,7 @@ export default function App() {
       iconSize: [0, 0]
     });
     const destMarker = L.marker(endPt, { icon: destIcon }).addTo(map);
-    destMarker.bindPopup(`<b>${request.clientName}</b><br/>${request.destination}`);
+    destMarker.bindPopup(`<b>${request.requestKind === 'market_buy' ? request.serviceName : request.clientName}</b><br/>${request.destination}`);
     destMarkerRef.current = destMarker;
 
     if (!hasDriverRealCoord) {
@@ -4498,13 +4568,13 @@ export default function App() {
     const initialHeading = coords.length > 1 ? calcHeadingDeg(coords[0], coords[1]) : 0;
     lastDriverHeadingRef.current = initialHeading;
 
-    // Real User Moving Marker (Stationary by default until real GPS speed/displacement detects actual movement)
+    // Real User Moving Marker
     const serviceIcon = L.divIcon({
       className: 'service-nav-pin',
       html: buildNavUserMarkerHtml({
         avatarUrl: driverAvatarUrl,
-        name: request.serviceName || 'Driver',
-        label: request.serviceName || 'Driver',
+        name: movingUserName,
+        label: movingUserName,
         ringColor: '#2563eb',
         isMoving: false,
         headingDeg: initialHeading
@@ -4512,7 +4582,7 @@ export default function App() {
       iconSize: [0, 0]
     });
     const sMarker = L.marker(startPt, { icon: serviceIcon }).addTo(map);
-    sMarker.bindPopup(`<b>${request.serviceName}</b><br/>${request.serviceTrade || 'Live GPS'}`);
+    sMarker.bindPopup(`<b>${movingUserName}</b><br/>${request.serviceTrade || 'Live GPS'}`);
     serviceMovingMarkerRef.current = sMarker;
 
     try {
@@ -5913,18 +5983,20 @@ export default function App() {
               setWaitingForAccept(true);
             }
           } else if (data.status === 'accepted' || data.status === 'in_progress') {
-            setWaitingForAccept(false);
-            setActiveHireRequest(data);
-            setNearbyGigsDrawerOpen(false);
-            if (isMarketBuy) {
-              setMarketRequestsDrawerOpen(false);
-              setActiveOwnerMarketPopup(null);
-              setActiveBuyerMarketAlert(null);
-              setSelectedMarketListing(null);
-              setFocusedMapMarketItem(null);
+            if (!data.soloNavigation) {
+              setWaitingForAccept(false);
+              setActiveHireRequest(data);
+              setNearbyGigsDrawerOpen(false);
+              if (isMarketBuy) {
+                setMarketRequestsDrawerOpen(false);
+                setActiveOwnerMarketPopup(null);
+                setActiveBuyerMarketAlert(null);
+                setSelectedMarketListing(null);
+                setFocusedMapMarketItem(null);
+              }
+              setNavigationActive(true);
+              setActiveTab('gigs');
             }
-            setNavigationActive(true);
-            setActiveTab('gigs');
           } else if (data.status === 'declined' && change.type === 'modified') {
             setWaitingForAccept(false);
             setActiveHireRequest(null);
@@ -5933,14 +6005,14 @@ export default function App() {
               reason: isMarketBuy ? 'The buyer cancelled this purchase.' : (isGigApp ? 'The GiG poster declined your application.' : 'The service provider declined this request.')
             });
           } else if (data.status === 'completed') {
-            if (activeHireRequestRef.current?.id === data.id || change.type === 'modified') {
+            if (activeHireRequestRef.current?.id === data.id || (change.type === 'modified' && !data.soloNavigation)) {
               setWaitingForAccept(false);
               setNavigationActive(false);
               setRatingModalOpen(false);
               setActiveHireRequest(null);
               clearNavigationFromMap();
             }
-            if (isMarketBuy && data.clientId === currentUid && !dismissedPurchasedRemovalIdsRef.current.has(data.id)) {
+            if (isMarketBuy && data.clientId === currentUid && !data.soloNavigation && !dismissedPurchasedRemovalIdsRef.current.has(data.id)) {
               dismissedPurchasedRemovalIdsRef.current.add(data.id);
               const matchingListing = marketListings.find(m => m.id === data.serviceId);
               setPurchasedItemRemovalModal({
@@ -5948,15 +6020,17 @@ export default function App() {
                 itemTitle: data.serviceName || matchingListing?.title || 'Purchased Item',
                 image: matchingListing?.images?.[0] || data.serviceProviderLogo,
                 price: matchingListing?.priceOrReward,
-                buyerName: data.clientName || 'Buyer'
+                buyerName: data.buyerDisplayName || data.clientName || 'Buyer'
               });
             }
           } else if (data.status === 'cancelled' && !data.cancelNotified && (change.type === 'modified' || data.cancelledBy === 'service')) {
             setWaitingForAccept(false);
-            setNavigationActive(false);
-            setActiveHireRequest(null);
-            clearNavigationFromMap();
-            if (data.cancelledBy === 'service') {
+            if (!data.soloNavigation || activeHireRequestRef.current?.id === data.id) {
+              setNavigationActive(false);
+              setActiveHireRequest(null);
+              clearNavigationFromMap();
+            }
+            if (data.cancelledBy === 'service' && !data.soloNavigation) {
               setCancellationAlert({
                 cancelledBy: isMarketBuy ? 'Buyer' : (isGigApp ? 'GiG Poster' : 'Service Provider'),
                 reason: data.cancelReason || 'No reason provided'
@@ -6039,9 +6113,10 @@ export default function App() {
     }
   }, [activeTab, navigationActive, activeHireRequest?.id]);
 
-  // Real Live GPS Streaming & WebRTC Call Signaling Channel (Both users stream real live GPS; both users signal voice/video calls)
+  // Real Live GPS Streaming & WebRTC Call Signaling Channel (Call signaling runs whenever navigating OR a call is open on any screen)
+  const hasNavOrCallChannel = Boolean((navigationActive || navCallStatus !== 'idle') && activeHireRequest?.id);
   useEffect(() => {
-    if (!navigationActive || !activeHireRequest?.id) return;
+    if (!hasNavOrCallChannel || !activeHireRequest?.id) return;
     const reqId = activeHireRequest.id;
     const activeUid = currentUid || auth.currentUser?.uid;
     const isDriverDevice = Boolean(activeUid && activeHireRequest.serviceProviderId === activeUid);
@@ -6062,7 +6137,7 @@ export default function App() {
         .on('broadcast', { event: 'gps_update' }, (msg: any) => {
           const p = msg?.payload;
           if (!p || !isFinite(Number(p.lat)) || !isFinite(Number(p.lng))) return;
-          if (!isDriverDevice) {
+          if (!isDriverDevice && navigationActiveRef.current) {
             void applyRealGpsTelemetry(
               Number(p.lat),
               Number(p.lng),
@@ -6075,7 +6150,7 @@ export default function App() {
         .on('broadcast', { event: 'client_gps_update' }, (msg: any) => {
           const p = msg?.payload;
           if (!p || !isFinite(Number(p.lat)) || !isFinite(Number(p.lng))) return;
-          if (!isClientDevice) {
+          if (!isClientDevice && navigationActiveRef.current && activeHireRequestRef.current?.requestKind !== 'market_buy') {
             applyRealClientGpsTelemetry(
               Number(p.lat),
               Number(p.lng),
@@ -6123,11 +6198,11 @@ export default function App() {
         } catch {}
       }
 
-      // Persisted DB sync (throttled every 4s or >15m moved)
+      // Persisted DB sync (throttled every 3.5s or >10m moved)
       const now = Date.now();
       const lastCoords = lastDriverDbWriteCoordsRef.current;
       const movedM = lastCoords ? calculateDistanceMiles(lastCoords[0], lastCoords[1], lat, lng) * 1609.344 : Infinity;
-      if (now - lastDriverDbWriteAtRef.current >= 4000 || movedM >= 15) {
+      if (now - lastDriverDbWriteAtRef.current >= 3500 || movedM >= 10) {
         lastDriverDbWriteAtRef.current = now;
         lastDriverDbWriteCoordsRef.current = [lat, lng];
         updateDoc(doc(db, 'hireRequests', reqId), {
@@ -6149,6 +6224,8 @@ export default function App() {
       accuracy?: number | null
     ) => {
       if (!navigationActiveRef.current) return;
+      // Keep item destination pinned for market item navigation
+      if (activeHireRequestRef.current?.requestKind === 'market_buy') return;
       applyRealClientGpsTelemetry(lat, lng, heading, speedKmh, accuracy);
 
       if (typeof accuracy === 'number' && isFinite(accuracy) && accuracy > 120 && lastClientDbWriteCoordsRef.current) {
@@ -6182,7 +6259,7 @@ export default function App() {
       }
     };
 
-    if ((isDriverDevice || isClientDevice) && typeof navigator !== 'undefined' && navigator.geolocation) {
+    if (navigationActive && (isDriverDevice || isClientDevice) && typeof navigator !== 'undefined' && navigator.geolocation) {
       if (isDriverDevice && userLatLngRef.current && userLocationSourceRef.current === 'gps') {
         publishDriverPosition(
           userLatLngRef.current[0],
@@ -6236,7 +6313,7 @@ export default function App() {
         navRealtimeChannelRef.current = null;
       }
     };
-  }, [navigationActive, activeHireRequest?.id, currentUid]);
+  }, [hasNavOrCallChannel, navigationActive, activeHireRequest?.id, currentUid]);
 
   // Apply real DB coordinate updates synced via hireRequests snapshot
   useEffect(() => {
@@ -7013,6 +7090,9 @@ export default function App() {
         map.on('zoomend', () => {
           updateAllMapMarkersRef.current();
         });
+        map.on('dragstart', () => {
+          lastUserMapPanAtRef.current = Date.now();
+        });
 
         tileLayerRef.current = tileLayer;
         mapInstanceRef.current = map;
@@ -7533,6 +7613,9 @@ export default function App() {
 
       const latLng: [number, number] = [lat, lng];
       const wasFirstRealGps = source === 'gps' && userLocationSourceRef.current !== 'gps';
+      if (source === 'gps') {
+        lastGpsFixAtRef.current = Date.now();
+      }
       userLocationSourceRef.current = source;
       userLocationAccuracyRef.current = validAccuracy;
       userLatLngRef.current = latLng;
@@ -9418,6 +9501,100 @@ export default function App() {
     }, 260);
   };
 
+  const handleStartNavigateToItem = async (item: MarketListing) => {
+    const activeUid = currentUid || auth.currentUser?.uid;
+    if (!activeUid) {
+      setSelectedMarketListing(null);
+      setActiveTab('profile');
+      setSuccessMessage('Please sign in first to navigate to an item and call the owner.');
+      setSuccessModalOpen(true);
+      return;
+    }
+
+    let itemLat = Number(item.lat);
+    let itemLng = Number(item.lng);
+    if ((!isFinite(itemLat) || !isFinite(itemLng) || (itemLat === 0 && itemLng === 0)) && item.location) {
+      const geocoded = await geocodeAddressTextToLatLng(item.location);
+      if (geocoded) {
+        itemLat = geocoded[0];
+        itemLng = geocoded[1];
+      }
+    }
+    if (!isFinite(itemLat) || !isFinite(itemLng)) {
+      setSuccessMessage('This item listing does not have valid map destination coordinates yet.');
+      setSuccessModalOpen(true);
+      return;
+    }
+
+    const myExactLoc = await resolveBestCurrentUserLatLng(true);
+    if (!myExactLoc) {
+      setSuccessMessage('Unable to detect your exact live location. Please enable GPS permission or set your address in Profile.');
+      setSuccessModalOpen(true);
+      return;
+    }
+
+    let resolvedOwnerAvatar = item.providerLogo || item.images?.[0] || '';
+    let resolvedOwnerName = item.providerName || 'Item Owner';
+    if (item.userId && item.userId !== activeUid) {
+      try {
+        const ownerSnap = await getDoc(doc(db, 'users', item.userId));
+        if (ownerSnap.exists()) {
+          const ownerData = ownerSnap.data() as UserProfile;
+          if (ownerData.selfieUrl) resolvedOwnerAvatar = ownerData.selfieUrl;
+          const fullOwnerName = `${ownerData.name || ''} ${ownerData.surname || ''}`.trim();
+          if (fullOwnerName) resolvedOwnerName = fullOwnerName;
+        }
+      } catch {}
+    }
+
+    const nowIso = new Date().toISOString();
+    const myFullName = `${userProfile.name} ${userProfile.surname}`.trim() || auth.currentUser?.displayName || 'User';
+    const navPayload = {
+      requestKind: 'market_buy' as const,
+      soloNavigation: true,
+      buyerDisplayName: myFullName,
+      serviceId: item.id,
+      serviceName: item.title,
+      serviceTrade: 'Item Destination',
+      serviceProviderId: activeUid,
+      serviceProviderLogo: userProfile.selfieUrl || '',
+      clientId: item.userId || activeUid,
+      clientName: resolvedOwnerName,
+      clientEmail: '',
+      clientSelfieUrl: resolvedOwnerAvatar,
+      clientLat: itemLat,
+      clientLng: itemLng,
+      destination: item.location || item.title,
+      serviceLat: myExactLoc[0],
+      serviceLng: myExactLoc[1],
+      driverLat: myExactLoc[0],
+      driverLng: myExactLoc[1],
+      driverUpdatedAt: nowIso,
+      status: 'accepted' as const,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+
+    let navRequest: HireRequest;
+    try {
+      const navDoc = await addDoc(collection(db, 'hireRequests'), navPayload);
+      navRequest = { id: navDoc.id, ...navPayload };
+    } catch {
+      navRequest = { id: `item_nav_${Date.now()}`, ...navPayload };
+    }
+
+    setMarketRequestsDrawerOpen(false);
+    setSelectedMarketListing(null);
+    setFocusedMapMarketItem(null);
+    setNearbyGigsDrawerOpen(false);
+    setActiveBuyerMarketAlert(null);
+    setWaitingForAccept(false);
+    setIncomingHireRequest(null);
+    setActiveHireRequest(navRequest);
+    setNavigationActive(true);
+    setActiveTab('gigs');
+  };
+
   const handleOpenMarketActionModal = (item: MarketListing, mode: 'viewing' | 'buy') => {
     if (!auth.currentUser || !userProfile.isVerified) {
       setSelectedMarketListing(null);
@@ -9450,6 +9627,11 @@ export default function App() {
 
     setIsSendingMarketRequest(true);
     try {
+      const exactBuyerLoc = (await resolveBestCurrentUserLatLng(true)) || (
+        userLatLngRef.current && isFinite(userLatLngRef.current[0]) && isFinite(userLatLngRef.current[1])
+          ? userLatLngRef.current
+          : null
+      );
       let safeBuyerSelfie = userProfile.selfieUrl || '';
       if (safeBuyerSelfie.length > 340000) {
         safeBuyerSelfie = await compressImageDataUrl(safeBuyerSelfie, 360, 0.7);
@@ -9476,8 +9658,8 @@ export default function App() {
         buyerEmail: (userProfile.email || auth.currentUser.email || 'user@app').slice(0, 128),
         ...(userProfile.contact ? { buyerContact: userProfile.contact.slice(0, 64) } : {}),
         ...(userProfile.location ? { buyerLocation: userProfile.location.slice(0, 256) } : {}),
-        ...(userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
-          ? { buyerLat: userLatLng[0], buyerLng: userLatLng[1] }
+        ...(exactBuyerLoc && isFinite(exactBuyerLoc[0]) && isFinite(exactBuyerLoc[1])
+          ? { buyerLat: exactBuyerLoc[0], buyerLng: exactBuyerLoc[1] }
           : {}),
         ...(safeBuyerSelfie && safeBuyerSelfie.length <= 350000 ? { buyerSelfieUrl: safeBuyerSelfie } : {}),
         buyerIsVerified: Boolean(userProfile.isVerified),
@@ -9557,32 +9739,29 @@ export default function App() {
       setOwnerPopupReplyInput('');
       setActiveOwnerMarketPopup(null);
 
-      if (decision === 'accepted' && req.requestType === 'buy') {
+      if (decision === 'accepted' && (req.requestType === 'buy' || req.requestType === 'viewing')) {
         const listing = marketListings.find(m => m.id === req.listingId);
         let ownerLat = listing && isFinite(Number(listing.lat)) && Number(listing.lat) !== 0 ? Number(listing.lat) : NaN;
         let ownerLng = listing && isFinite(Number(listing.lng)) && Number(listing.lng) !== 0 ? Number(listing.lng) : NaN;
-        const ownerDestination = listing?.location || req.listingLocation || userProfile.location || 'Item Owner Location';
+        const ownerDestination = listing?.location || req.listingLocation || userProfile.location || 'Item Destination';
+        if ((!isFinite(ownerLat) || !isFinite(ownerLng)) && ownerDestination) {
+          const geocodedOwner = await geocodeAddressTextToLatLng(ownerDestination);
+          if (geocodedOwner) {
+            ownerLat = geocodedOwner[0];
+            ownerLng = geocodedOwner[1];
+          }
+        }
         if (!isFinite(ownerLat) || !isFinite(ownerLng)) {
           const resolvedOwner = await resolveBestCurrentUserLatLng(false);
           if (resolvedOwner) {
             ownerLat = resolvedOwner[0];
             ownerLng = resolvedOwner[1];
-          } else if (ownerDestination) {
-            const geocodedOwner = await geocodeAddressTextToLatLng(ownerDestination);
-            if (geocodedOwner) {
-              ownerLat = geocodedOwner[0];
-              ownerLng = geocodedOwner[1];
-            }
           }
         }
-        if (!isFinite(ownerLat) || !isFinite(ownerLng)) {
-          ownerLat = defaultCenter[0];
-          ownerLng = defaultCenter[1];
-        }
 
-        let buyerStartLat = typeof req.buyerLat === 'number' && isFinite(req.buyerLat) ? req.buyerLat : ownerLat;
-        let buyerStartLng = typeof req.buyerLng === 'number' && isFinite(req.buyerLng) ? req.buyerLng : ownerLng;
-        if ((!isFinite(Number(req.buyerLat)) || !isFinite(Number(req.buyerLng))) && req.buyerLocation && req.buyerLocation.trim().length >= 3) {
+        let buyerStartLat = typeof req.buyerLat === 'number' && isFinite(req.buyerLat) ? req.buyerLat : NaN;
+        let buyerStartLng = typeof req.buyerLng === 'number' && isFinite(req.buyerLng) ? req.buyerLng : NaN;
+        if ((!isFinite(buyerStartLat) || !isFinite(buyerStartLng)) && req.buyerLocation && req.buyerLocation.trim().length >= 3) {
           try {
             const ctrl = new AbortController();
             const tid = setTimeout(() => ctrl.abort(), 3500);
@@ -9597,22 +9776,28 @@ export default function App() {
         }
 
         const ownerDisplayName = req.ownerName || `${userProfile.name} ${userProfile.surname}`.trim() || 'Item Owner';
+        const ownerAvatar = userProfile.selfieUrl || listing?.providerLogo || req.listingImage || '';
         const navPayload = {
           requestKind: 'market_buy' as const,
+          soloNavigation: false,
+          buyerDisplayName: req.buyerName || 'Buyer',
           serviceId: req.listingId,
           serviceName: req.listingTitle,
-          serviceTrade: 'Market Purchase',
+          serviceTrade: req.requestType === 'viewing' ? 'Item Viewing' : 'Market Purchase',
           serviceProviderId: req.buyerId,
-          serviceProviderLogo: req.listingImage || listing?.images?.[0] || '',
+          serviceProviderLogo: req.buyerSelfieUrl || '',
           clientId: req.ownerId,
           clientName: ownerDisplayName,
           clientEmail: userProfile.email || auth.currentUser.email || '',
-          clientSelfieUrl: userProfile.selfieUrl || '',
-          clientLat: ownerLat,
-          clientLng: ownerLng,
+          clientSelfieUrl: ownerAvatar,
+          clientLat: isFinite(ownerLat) ? ownerLat : defaultCenter[0],
+          clientLng: isFinite(ownerLng) ? ownerLng : defaultCenter[1],
           destination: ownerDestination,
           serviceLat: buyerStartLat,
           serviceLng: buyerStartLng,
+          ...(isFinite(buyerStartLat) && isFinite(buyerStartLng)
+            ? { driverLat: buyerStartLat, driverLng: buyerStartLng, driverUpdatedAt: nowIso }
+            : {}),
           status: 'accepted' as const,
           createdAt: nowIso,
           updatedAt: nowIso
@@ -11041,7 +11226,11 @@ export default function App() {
                         aria-label="Video Call"
                       >
                         <Video style={{ width: '14px', height: '14px' }} />
-                        <span>Video</span>
+                        <span>
+                          {activeHireRequest.requestKind === 'market_buy' && activeHireRequest.serviceProviderId === (currentUid || auth.currentUser?.uid)
+                            ? 'Video Owner'
+                            : 'Video'}
+                        </span>
                       </button>
                     </>
                   ) : (
@@ -11100,69 +11289,118 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Navigation Actions: Cancel (Hidden once arrived at location) + GiG Completed (User Only) */}
+              {/* Navigation Actions: Solo Item Navigation OR Standard Hire/Market Request Actions */}
               <div style={{ display: 'flex', gap: '8px' }}>
-                {!hasArrived && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      handleOpenCancelModal();
-                    }}
-                    style={{ flex: 1, padding: '9px 10px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
-                  >
-                    <X style={{ width: '14px', height: '14px' }} /> Cancel Navigation
-                  </button>
-                )}
-
-                {activeHireRequest.clientId === (currentUid || auth.currentUser?.uid) ? (
+                {activeHireRequest.soloNavigation ? (
                   <button
                     type="button"
                     onClick={async () => {
                       playClickSound();
-                      if (activeHireRequest.requestKind === 'market_buy') {
-                        const completedId = activeHireRequest.id;
-                        const completedTitle = activeHireRequest.serviceName;
-                        const listingId = activeHireRequest.serviceId;
-                        const matchingListing = marketListings.find(m => m.id === listingId);
+                      const reqId = activeHireRequest.id;
+                      const finalStatus = hasArrived ? 'completed' : 'cancelled';
+                      if (reqId && !reqId.startsWith('item_nav_')) {
                         try {
-                          await updateDoc(doc(db, 'hireRequests', completedId), {
-                            status: 'completed',
-                            serviceNotified: false,
+                          await updateDoc(doc(db, 'hireRequests', reqId), {
+                            status: finalStatus,
                             updatedAt: new Date().toISOString()
                           });
-                        } catch (err) {
-                          console.warn('Error completing market buy navigation:', err);
-                        }
-                        setWaitingForAccept(false);
-                        setIncomingHireRequest(null);
-                        setNavigationActive(false);
-                        setRatingModalOpen(false);
-                        setActiveHireRequest(null);
-                        clearNavigationFromMap();
-                        dismissedPurchasedRemovalIdsRef.current.add(completedId);
-                        setPurchasedItemRemovalModal({
-                          listingId: listingId || '',
-                          itemTitle: completedTitle || matchingListing?.title || 'Purchased Item',
-                          image: matchingListing?.images?.[0] || activeHireRequest.serviceProviderLogo,
-                          price: matchingListing?.priceOrReward,
-                          buyerName: activeHireRequest.clientName || 'Buyer'
-                        });
-                        return;
+                        } catch {}
                       }
-                      setSelectedRating(5);
-                      setHoverRating(0);
-                      setRatingFeedback('');
-                      setRatingModalOpen(true);
+                      if (navCallStatusRef.current !== 'idle') {
+                        teardownNavCall(true, 'Call ended.');
+                      }
+                      setWaitingForAccept(false);
+                      setIncomingHireRequest(null);
+                      setNavigationActive(false);
+                      setRatingModalOpen(false);
+                      setActiveHireRequest(null);
+                      clearNavigationFromMap();
                     }}
-                    style={{ flex: 1, padding: '9px 10px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', boxShadow: '0 4px 10px rgba(5, 150, 105, 0.3)' }}
+                    style={{
+                      flex: 1,
+                      padding: '10px 12px',
+                      backgroundColor: hasArrived ? '#059669' : '#fef2f2',
+                      color: hasArrived ? '#ffffff' : '#dc2626',
+                      border: hasArrived ? 'none' : '1px solid #fecaca',
+                      borderRadius: '10px',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      boxShadow: hasArrived ? '0 4px 10px rgba(5, 150, 105, 0.3)' : 'none'
+                    }}
                   >
-                    <CheckCircle2 style={{ width: '14px', height: '14px' }} /> {activeHireRequest.requestKind === 'market_buy' ? 'Purchase Completed' : 'GiG Completed'}
+                    {hasArrived ? <CheckCircle2 style={{ width: '15px', height: '15px' }} /> : <X style={{ width: '15px', height: '15px' }} />}
+                    {hasArrived ? 'Arrived • Finish Navigation' : 'End Navigation'}
                   </button>
                 ) : (
-                  <div style={{ flex: 1, padding: '9px 10px', backgroundColor: '#f1f5f9', color: '#64748b', borderRadius: '10px', fontSize: '11px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-                    {activeHireRequest.requestKind === 'market_buy' ? 'Owner confirms purchase' : 'Client completes GiG'}
-                  </div>
+                  <>
+                    {!hasArrived && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          handleOpenCancelModal();
+                        }}
+                        style={{ flex: 1, padding: '9px 10px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                      >
+                        <X style={{ width: '14px', height: '14px' }} /> Cancel Navigation
+                      </button>
+                    )}
+
+                    {activeHireRequest.clientId === (currentUid || auth.currentUser?.uid) ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          playClickSound();
+                          if (activeHireRequest.requestKind === 'market_buy') {
+                            const completedId = activeHireRequest.id;
+                            const completedTitle = activeHireRequest.serviceName;
+                            const listingId = activeHireRequest.serviceId;
+                            const matchingListing = marketListings.find(m => m.id === listingId);
+                            try {
+                              await updateDoc(doc(db, 'hireRequests', completedId), {
+                                status: 'completed',
+                                serviceNotified: false,
+                                updatedAt: new Date().toISOString()
+                              });
+                            } catch (err) {
+                              console.warn('Error completing market buy navigation:', err);
+                            }
+                            setWaitingForAccept(false);
+                            setIncomingHireRequest(null);
+                            setNavigationActive(false);
+                            setRatingModalOpen(false);
+                            setActiveHireRequest(null);
+                            clearNavigationFromMap();
+                            dismissedPurchasedRemovalIdsRef.current.add(completedId);
+                            setPurchasedItemRemovalModal({
+                              listingId: listingId || '',
+                              itemTitle: completedTitle || matchingListing?.title || 'Purchased Item',
+                              image: matchingListing?.images?.[0] || activeHireRequest.serviceProviderLogo,
+                              price: matchingListing?.priceOrReward,
+                              buyerName: activeHireRequest.clientName || 'Buyer'
+                            });
+                            return;
+                          }
+                          setSelectedRating(5);
+                          setHoverRating(0);
+                          setRatingFeedback('');
+                          setRatingModalOpen(true);
+                        }}
+                        style={{ flex: 1, padding: '9px 10px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', boxShadow: '0 4px 10px rgba(5, 150, 105, 0.3)' }}
+                      >
+                        <CheckCircle2 style={{ width: '14px', height: '14px' }} /> {activeHireRequest.requestKind === 'market_buy' ? 'Purchase Completed' : 'GiG Completed'}
+                      </button>
+                    ) : (
+                      <div style={{ flex: 1, padding: '9px 10px', backgroundColor: '#f1f5f9', color: '#64748b', borderRadius: '10px', fontSize: '11px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+                        {activeHireRequest.requestKind === 'market_buy' ? 'Owner confirms purchase' : 'Client completes GiG'}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -11673,27 +11911,39 @@ export default function App() {
                   </div>
 
                   {!isMapItemOwner ? (
-                    <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '2px' }}>
                       <button
                         type="button"
                         onClick={() => {
                           playClickSound();
-                          handleOpenMarketActionModal(liveMapItem, 'viewing');
+                          void handleStartNavigateToItem(liveMapItem);
                         }}
-                        style={{ flex: 1, padding: '7px 6px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                        style={{ width: '100%', padding: '8px 8px', backgroundColor: '#1d4ed8', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', boxShadow: '0 3px 10px rgba(29, 78, 216, 0.28)' }}
                       >
-                        <Calendar style={{ width: '12px', height: '12px' }} /> Arrange Viewing
+                        <Navigation style={{ width: '13px', height: '13px' }} /> Navigate to Item (Live GPS)
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          handleOpenMarketActionModal(liveMapItem, 'buy');
-                        }}
-                        style={{ flex: 1, padding: '7px 6px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
-                      >
-                        <ShoppingBag style={{ width: '12px', height: '12px' }} /> Buy Item
-                      </button>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleOpenMarketActionModal(liveMapItem, 'viewing');
+                          }}
+                          style={{ flex: 1, padding: '7px 6px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                        >
+                          <Calendar style={{ width: '12px', height: '12px' }} /> Arrange Viewing
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            handleOpenMarketActionModal(liveMapItem, 'buy');
+                          }}
+                          style={{ flex: 1, padding: '7px 6px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
+                        >
+                          <ShoppingBag style={{ width: '12px', height: '12px' }} /> Buy Item
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
@@ -14568,6 +14818,19 @@ export default function App() {
                                 style={{ flex: 1, backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '7px', padding: '5px 4px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', minWidth: 0 }}
                               >
                                 <MapPin style={{ width: '12px', height: '12px', flexShrink: 0 }} /> Map
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playClickSound();
+                                  void handleStartNavigateToItem(item);
+                                }}
+                                title="Navigate to Item (Live GPS)"
+                                aria-label="Navigate to Item"
+                                style={{ width: '28px', backgroundColor: '#1d4ed8', color: '#ffffff', border: 'none', borderRadius: '7px', padding: '5px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                              >
+                                <Navigation style={{ width: '12px', height: '12px' }} />
                               </button>
                               <button
                                 type="button"
@@ -19550,6 +19813,19 @@ export default function App() {
                 </div>
               )}
 
+              {!isOwner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    void handleStartNavigateToItem(boardItem);
+                  }}
+                  style={{ width: '100%', padding: '12px', backgroundColor: '#1d4ed8', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 800, cursor: 'pointer', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px', boxShadow: '0 4px 12px rgba(29, 78, 216, 0.3)' }}
+                >
+                  <Navigation style={{ width: '16px', height: '16px' }} /> Navigate to Item (Live GPS)
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -19941,11 +20217,15 @@ export default function App() {
               type="button"
               onClick={() => {
                 playClickSound();
+                const isAccepted = activeBuyerMarketAlert.status === 'accepted';
                 handleDismissBuyerMarketAlert(activeBuyerMarketAlert);
+                if (isAccepted) {
+                  setActiveTab('gigs');
+                }
               }}
               style={{ width: '100%', padding: '12px', backgroundColor: activeBuyerMarketAlert.status === 'accepted' ? '#059669' : '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}
             >
-              Got It
+              {activeBuyerMarketAlert.status === 'accepted' ? 'Start Live Navigation' : 'Got It'}
             </button>
           </div>
         </div>
@@ -22448,98 +22728,215 @@ export default function App() {
         />
       )}
 
-      {/* ACTIVE ON-SCREEN VOICE / VIDEO CALL OVERLAY WHILE NAVIGATING */}
-      {(navCallStatus === 'outgoing' || navCallStatus === 'connecting' || navCallStatus === 'connected') && navCallPeer && (
+      {/* ACTIVE ON-SCREEN VOICE / VIDEO CALL OVERLAY ACROSS ALL TABS & NAVIGATIONS */}
+      {(navCallStatus === 'outgoing' || navCallStatus === 'connecting' || navCallStatus === 'connected') && navCallPeer && typeof document !== 'undefined' && createPortal(
         <>
           {navCallMode === 'video' ? (
             navCallExpanded ? (
-              /* EXPANDED ON-SCREEN VIDEO CALL VIEW */
+              /* EXPANDED ON-SCREEN VIDEO CALL VIEW (SPLIT SCREEN OR FULL + SELF-VIEW PIP) */
               <div
-                style={{ position: 'fixed', inset: '14px 14px 86px 14px', zIndex: 2980, backgroundColor: '#020617', borderRadius: '24px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.18)', boxShadow: '0 25px 60px rgba(0,0,0,0.55)', display: 'flex', flexDirection: 'column', maxWidth: '500px', margin: '0 auto' }}
+                style={{ position: 'fixed', inset: '14px 14px 86px 14px', zIndex: 9990, backgroundColor: '#020617', borderRadius: '24px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.18)', boxShadow: '0 25px 60px rgba(0,0,0,0.55)', display: 'flex', flexDirection: 'column', maxWidth: '500px', margin: '0 auto' }}
               >
-                {/* Remote Video Area */}
-                <div style={{ position: 'relative', flex: 1, backgroundColor: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                  {navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? (
-                    <video
-                      ref={navCallRemoteVideoRef}
-                      autoPlay
-                      muted
-                      playsInline
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                    />
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', padding: '20px', textAlign: 'center' }}>
-                      {navCallPeer.avatar ? (
-                        <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '96px', height: '96px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb' }} />
+                {navCallSplitView ? (
+                  /* 50/50 SPLIT SCREEN SO USER & ITEM OWNER CLEARLY SEE EACH OTHER SIDE-BY-SIDE */
+                  <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', gap: '4px', backgroundColor: '#020617', overflow: 'hidden', padding: '4px' }}>
+                    {/* Top Half: Remote User / Item Owner */}
+                    <div style={{ position: 'relative', flex: 1, borderRadius: '16px', overflow: 'hidden', backgroundColor: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? (
+                        <video
+                          ref={navCallRemoteVideoRef}
+                          autoPlay
+                          muted
+                          playsInline
+                          onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        />
                       ) : (
-                        <div style={{ width: '96px', height: '96px', borderRadius: '50%', backgroundColor: '#1e293b', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '30px', fontWeight: 800, border: '3px solid #2563eb' }}>
-                          {navCallPeer.name.slice(0, 2).toUpperCase()}
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '16px', textAlign: 'center' }}>
+                          {navCallPeer.avatar ? (
+                            <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '72px', height: '72px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb' }} />
+                          ) : (
+                            <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#1e293b', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '24px', fontWeight: 800, border: '3px solid #2563eb' }}>
+                              {navCallPeer.name.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div style={{ color: '#ffffff', fontSize: '15px', fontWeight: 800 }}>{navCallPeer.name}</div>
+                          <div style={{ color: '#94a3b8', fontSize: '11.5px', fontWeight: 600 }}>
+                            {navCallStatus === 'outgoing'
+                              ? 'Calling...'
+                              : navCallStatus === 'connecting'
+                                ? 'Connecting live video...'
+                                : navCallRemoteCameraOff
+                                  ? 'Camera turned off'
+                                  : 'Waiting for video stream...'}
+                          </div>
                         </div>
                       )}
-                      <div style={{ color: '#ffffff', fontSize: '18px', fontWeight: 800 }}>{navCallPeer.name}</div>
-                      <div style={{ color: '#94a3b8', fontSize: '12.5px', fontWeight: 600 }}>
-                        {navCallStatus === 'outgoing'
-                          ? 'Calling...'
-                          : navCallStatus === 'connecting'
-                            ? 'Connecting live video...'
-                            : navCallRemoteCameraOff
-                              ? 'Camera turned off'
-                              : 'Waiting for video stream...'}
+                      <div style={{ position: 'absolute', top: '10px', left: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px', backgroundColor: 'rgba(15, 23, 42, 0.78)', backdropFilter: 'blur(8px)', color: '#ffffff', padding: '4px 10px', borderRadius: '9999px', fontSize: '11.5px', fontWeight: 700, pointerEvents: 'none' }}>
+                        <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: navCallStatus === 'connected' ? '#10b981' : '#f59e0b' }} />
+                        <span>{navCallPeer.name}</span>
+                        {navCallStatus === 'connected' && <span style={{ color: '#6ee7b7' }}>• {formatCallDuration(navCallDurationSec)}</span>}
                       </div>
+                      <div style={{ position: 'absolute', top: '10px', right: '10px', display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setNavCallSplitView(false);
+                          }}
+                          style={{ height: '32px', padding: '0 10px', borderRadius: '9999px', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                          title="Switch to Full + PIP View"
+                        >
+                          PIP View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setNavCallExpanded(false);
+                          }}
+                          style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                          title="Show Map & Mini Video"
+                        >
+                          <Minimize2 style={{ width: '15px', height: '15px' }} />
+                        </button>
+                      </div>
+                      {navCallAudioBlocked && (
+                        <button
+                          type="button"
+                          onClick={() => unlockNavCallAudio()}
+                          style={{ position: 'absolute', bottom: '10px', left: '10px', backgroundColor: '#f59e0b', color: '#0f172a', border: 'none', padding: '5px 11px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, cursor: 'pointer' }}
+                        >
+                          Tap to Hear Audio
+                        </button>
+                      )}
                     </div>
-                  )}
 
-                  {/* Top Call Info Overlay */}
-                  <div style={{ position: 'absolute', top: '12px', left: '12px', right: '116px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', color: '#ffffff', padding: '5px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700, pointerEvents: 'none' }}>
-                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: navCallStatus === 'connected' ? '#10b981' : '#f59e0b' }} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '150px' }}>{navCallPeer.name}</span>
-                      {navCallStatus === 'connected' && <span style={{ color: '#6ee7b7' }}>• {formatCallDuration(navCallDurationSec)}</span>}
-                    </div>
-                    {navCallAudioBlocked && (
-                      <button
-                        type="button"
-                        onClick={() => unlockNavCallAudio()}
-                        style={{ alignSelf: 'flex-start', backgroundColor: '#f59e0b', color: '#0f172a', border: 'none', padding: '5px 11px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, cursor: 'pointer', boxShadow: '0 4px 12px rgba(0,0,0,0.35)' }}
-                      >
-                        Tap to Hear Audio
-                      </button>
-                    )}
-                    {(navCallRemoteMuted || navCallStatusHint) && (
-                      <div style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#fde68a', padding: '3px 9px', borderRadius: '9999px', fontSize: '10.5px', fontWeight: 700, pointerEvents: 'none' }}>
-                        {navCallRemoteMuted ? 'Peer microphone muted' : navCallStatusHint}
+                    {/* Bottom Half: Your Live Camera */}
+                    <div style={{ position: 'relative', flex: 1, borderRadius: '16px', overflow: 'hidden', backgroundColor: '#1e293b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {navCallLocalStream && !navCallCameraOff ? (
+                        <video
+                          ref={navCallLocalVideoRef}
+                          autoPlay
+                          muted
+                          playsInline
+                          onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: navCallCameraFacing === 'user' ? 'scaleX(-1)' : 'none', display: 'block' }}
+                        />
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', color: '#94a3b8' }}>
+                          <VideoOff style={{ width: '26px', height: '26px' }} />
+                          <span style={{ fontSize: '11.5px', fontWeight: 700 }}>Your camera is off</span>
+                        </div>
+                      )}
+                      <div style={{ position: 'absolute', bottom: '10px', left: '10px', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', padding: '3px 9px', borderRadius: '9999px', fontSize: '11px', fontWeight: 700, pointerEvents: 'none' }}>
+                        You
                       </div>
-                    )}
+                    </div>
                   </div>
-
-                  {/* Minimize back to map PIP */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      setNavCallExpanded(false);
-                    }}
-                    style={{ position: 'absolute', top: '12px', left: '12px', marginTop: '36px', width: '36px', height: '36px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                    title="Show Map & Mini Video"
-                  >
-                    <Minimize2 style={{ width: '16px', height: '16px' }} />
-                  </button>
-
-                  {/* Local Camera Self-View PIP */}
-                  <div style={{ position: 'absolute', top: '12px', right: '12px', width: '96px', height: '132px', borderRadius: '14px', overflow: 'hidden', backgroundColor: '#1e293b', border: '2px solid rgba(255,255,255,0.45)', boxShadow: '0 8px 20px rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    {navCallLocalStream && !navCallCameraOff ? (
+                ) : (
+                  /* REMOTE FULL + LOCAL CAMERA SELF-VIEW PIP */
+                  <div style={{ position: 'relative', flex: 1, backgroundColor: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                    {navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? (
                       <video
-                        ref={navCallLocalVideoRef}
+                        ref={navCallRemoteVideoRef}
                         autoPlay
                         muted
                         playsInline
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', transform: navCallCameraFacing === 'user' ? 'scaleX(-1)' : 'none', display: 'block' }}
+                        onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                       />
                     ) : (
-                      <VideoOff style={{ width: '22px', height: '22px', color: '#94a3b8' }} />
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', padding: '20px', textAlign: 'center' }}>
+                        {navCallPeer.avatar ? (
+                          <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '96px', height: '96px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb' }} />
+                        ) : (
+                          <div style={{ width: '96px', height: '96px', borderRadius: '50%', backgroundColor: '#1e293b', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '30px', fontWeight: 800, border: '3px solid #2563eb' }}>
+                            {navCallPeer.name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div style={{ color: '#ffffff', fontSize: '18px', fontWeight: 800 }}>{navCallPeer.name}</div>
+                        <div style={{ color: '#94a3b8', fontSize: '12.5px', fontWeight: 600 }}>
+                          {navCallStatus === 'outgoing'
+                            ? 'Calling...'
+                            : navCallStatus === 'connecting'
+                              ? 'Connecting live video...'
+                              : navCallRemoteCameraOff
+                                ? 'Camera turned off'
+                                : 'Waiting for video stream...'}
+                        </div>
+                      </div>
                     )}
+
+                    {/* Top Call Info Overlay */}
+                    <div style={{ position: 'absolute', top: '12px', left: '12px', right: '116px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', color: '#ffffff', padding: '5px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700, pointerEvents: 'none' }}>
+                        <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: navCallStatus === 'connected' ? '#10b981' : '#f59e0b' }} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '150px' }}>{navCallPeer.name}</span>
+                        {navCallStatus === 'connected' && <span style={{ color: '#6ee7b7' }}>• {formatCallDuration(navCallDurationSec)}</span>}
+                      </div>
+                      {navCallAudioBlocked && (
+                        <button
+                          type="button"
+                          onClick={() => unlockNavCallAudio()}
+                          style={{ alignSelf: 'flex-start', backgroundColor: '#f59e0b', color: '#0f172a', border: 'none', padding: '5px 11px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, cursor: 'pointer', boxShadow: '0 4px 12px rgba(0,0,0,0.35)' }}
+                        >
+                          Tap to Hear Audio
+                        </button>
+                      )}
+                      {(navCallRemoteMuted || navCallStatusHint) && (
+                        <div style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#fde68a', padding: '3px 9px', borderRadius: '9999px', fontSize: '10.5px', fontWeight: 700, pointerEvents: 'none' }}>
+                          {navCallRemoteMuted ? 'Peer microphone muted' : navCallStatusHint}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Minimize & Split View Toggle */}
+                    <div style={{ position: 'absolute', top: '48px', left: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setNavCallExpanded(false);
+                        }}
+                        style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                        title="Show Map & Mini Video"
+                      >
+                        <Minimize2 style={{ width: '16px', height: '16px' }} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setNavCallSplitView(true);
+                        }}
+                        style={{ height: '36px', padding: '0 11px', borderRadius: '9999px', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                        title="View Both Cameras 50/50 Split Screen"
+                      >
+                        Split View
+                      </button>
+                    </div>
+
+                    {/* Local Camera Self-View PIP */}
+                    <div style={{ position: 'absolute', top: '12px', right: '12px', width: '96px', height: '132px', borderRadius: '14px', overflow: 'hidden', backgroundColor: '#1e293b', border: '2px solid rgba(255,255,255,0.45)', boxShadow: '0 8px 20px rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {navCallLocalStream && !navCallCameraOff ? (
+                        <video
+                          ref={navCallLocalVideoRef}
+                          autoPlay
+                          muted
+                          playsInline
+                          onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: navCallCameraFacing === 'user' ? 'scaleX(-1)' : 'none', display: 'block' }}
+                        />
+                      ) : (
+                        <VideoOff style={{ width: '22px', height: '22px', color: '#94a3b8' }} />
+                      )}
+                      <span style={{ position: 'absolute', bottom: '4px', left: '4px', backgroundColor: 'rgba(15, 23, 42, 0.75)', color: '#ffffff', fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '9999px' }}>
+                        You
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Call Controls Footer */}
                 <div style={{ backgroundColor: 'rgba(15, 23, 42, 0.96)', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-around', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
@@ -22595,7 +22992,7 @@ export default function App() {
             ) : (
               /* COMPACT PICTURE-IN-PICTURE ON-SCREEN VIDEO CALL WINDOW OVER LIVE MAP */
               <div
-                style={{ position: 'fixed', bottom: '86px', right: '14px', width: '176px', height: '234px', zIndex: 2980, backgroundColor: '#0f172a', borderRadius: '20px', overflow: 'hidden', border: '2px solid rgba(255,255,255,0.28)', boxShadow: '0 16px 36px rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column' }}
+                style={{ position: 'fixed', bottom: '86px', right: '14px', width: '176px', height: '234px', zIndex: 9990, backgroundColor: '#0f172a', borderRadius: '20px', overflow: 'hidden', border: '2px solid rgba(255,255,255,0.28)', boxShadow: '0 16px 36px rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column' }}
               >
                 <div
                   onClick={() => {
@@ -22611,6 +23008,7 @@ export default function App() {
                       autoPlay
                       muted
                       playsInline
+                      onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }}
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
                   ) : (
@@ -22654,11 +23052,15 @@ export default function App() {
                         autoPlay
                         muted
                         playsInline
+                        onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }}
                         style={{ width: '100%', height: '100%', objectFit: 'cover', transform: navCallCameraFacing === 'user' ? 'scaleX(-1)' : 'none', display: 'block' }}
                       />
                     ) : (
                       <VideoOff style={{ width: '14px', height: '14px', color: '#94a3b8' }} />
                     )}
+                    <span style={{ position: 'absolute', bottom: '2px', left: '3px', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', fontSize: '8px', fontWeight: 800, padding: '0 4px', borderRadius: '9999px' }}>
+                      You
+                    </span>
                   </div>
                 </div>
 
@@ -22715,7 +23117,7 @@ export default function App() {
           ) : (
             /* VOICE CALL FLOATING BAR OVER LIVE MAP */
             <div
-              style={{ position: 'fixed', bottom: '86px', left: '50%', transform: 'translateX(-50%)', width: '92%', maxWidth: '420px', zIndex: 2980, backgroundColor: '#0f172a', color: '#ffffff', borderRadius: '9999px', padding: '8px 10px 8px 14px', border: '1px solid rgba(255,255,255,0.18)', boxShadow: '0 14px 34px rgba(0,0,0,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', boxSizing: 'border-box' }}
+              style={{ position: 'fixed', bottom: '86px', left: '50%', transform: 'translateX(-50%)', width: '92%', maxWidth: '420px', zIndex: 9990, backgroundColor: '#0f172a', color: '#ffffff', borderRadius: '9999px', padding: '8px 10px 8px 14px', border: '1px solid rgba(255,255,255,0.18)', boxShadow: '0 14px 34px rgba(0,0,0,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', boxSizing: 'border-box' }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0, flex: 1 }}>
                 {navCallPeer.avatar ? (
@@ -22785,7 +23187,8 @@ export default function App() {
               </div>
             </div>
           )}
-        </>
+        </>,
+        document.body
       )}
 
       {/* FIXED 2D BOLT-STYLE WHITE BOTTOM NAVIGATION BAR (GiGs strictly in the middle) */}
