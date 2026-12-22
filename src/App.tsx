@@ -2366,6 +2366,7 @@ export default function App() {
   const [navCallDurationSec, setNavCallDurationSec] = useState(0);
   const [navCallStatusHint, setNavCallStatusHint] = useState<string>('');
   const [navCallNotice, setNavCallNotice] = useState<string | null>(null);
+  const [navCallAudioBlocked, setNavCallAudioBlocked] = useState(false);
 
   const navCallPcRef = useRef<RTCPeerConnection | null>(null);
   const navCallLocalStreamRef = useRef<MediaStream | null>(null);
@@ -2388,10 +2389,33 @@ export default function App() {
   const processedRemoteIceRef = useRef<Set<string>>(new Set());
   const pendingDbIceBatchRef = useRef<RTCIceCandidateInit[]>([]);
   const pendingDbIceFlushTimerRef = useRef<any>(null);
+  const navCallOfferSdpSentRef = useRef<{ callId: string; sdp: { type: RTCSdpType; sdp: string } } | null>(null);
+  const navCallAnswerSdpSentRef = useRef<{ callId: string; sdp: { type: RTCSdpType; sdp: string } } | null>(null);
+  const navCallLocalIceSentRef = useRef<{ callId: string; ice: RTCIceCandidateInit[] }>({ callId: '', ice: [] });
 
   useEffect(() => { navCallIdRef.current = navCallId; }, [navCallId]);
   useEffect(() => { navCallStatusRef.current = navCallStatus; }, [navCallStatus]);
   useEffect(() => { navCallModeRef.current = navCallMode; }, [navCallMode]);
+
+  const unlockNavCallAudio = () => {
+    try {
+      const ctx = getOrCreateAudioCtx();
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+    } catch {}
+    const audioEl = navCallRemoteAudioRef.current;
+    if (audioEl) {
+      try {
+        audioEl.muted = false;
+        audioEl.volume = 1.0;
+        const p = audioEl.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => setNavCallAudioBlocked(false)).catch(() => {});
+        }
+      } catch {}
+    }
+  };
 
   const formatCallDuration = (sec: number) => {
     const mins = Math.floor(sec / 60);
@@ -2512,9 +2536,10 @@ export default function App() {
             updatedAt: nowIso
           };
         }
+        const keepStatus = (prev.status === 'rejected' || prev.status === 'ended') ? prev.status : 'accepted';
         return {
           ...prev,
-          status: 'accepted',
+          status: keepStatus,
           mode: payload.mode === 'audio' ? 'audio' : (payload.mode === 'video' ? 'video' : prev.mode),
           updatedAt: nowIso
         };
@@ -2529,26 +2554,42 @@ export default function App() {
       );
     } else if (sigType === 'rtc_offer' && payload.sdp) {
       const plainOffer = { type: payload.sdp.type as RTCSdpType, sdp: String(payload.sdp.sdp || '') };
+      navCallOfferSdpSentRef.current = { callId, sdp: plainOffer };
+      if (payload.isRetryPing) return;
       void queueActiveCallDbPatch(req.id, (prev) => {
         if (!prev || prev.callId !== callId) return prev ?? null;
+        const keepStatus = (prev.status === 'rejected' || prev.status === 'ended') ? prev.status : 'accepted';
         return {
           ...prev,
+          status: keepStatus,
           mode: payload.mode === 'video' ? 'video' : prev.mode,
           offerSdp: plainOffer,
+          answerSdp: prev.answerSdp ?? null,
           updatedAt: nowIso
         };
       });
     } else if (sigType === 'rtc_answer' && payload.sdp) {
       const plainAnswer = { type: payload.sdp.type as RTCSdpType, sdp: String(payload.sdp.sdp || '') };
+      navCallAnswerSdpSentRef.current = { callId, sdp: plainAnswer };
+      if (payload.isRetryPing) return;
       void queueActiveCallDbPatch(req.id, (prev) => {
         if (!prev || prev.callId !== callId) return prev ?? null;
+        const keepStatus = (prev.status === 'rejected' || prev.status === 'ended') ? prev.status : 'accepted';
         return {
           ...prev,
+          status: keepStatus,
+          offerSdp: prev.offerSdp ?? null,
           answerSdp: plainAnswer,
           updatedAt: nowIso
         };
       });
     } else if (sigType === 'rtc_ice' && payload.candidate) {
+      if (navCallLocalIceSentRef.current.callId !== callId) {
+        navCallLocalIceSentRef.current = { callId, ice: [] };
+      }
+      if (!navCallLocalIceSentRef.current.ice.some(c => c.candidate === payload.candidate.candidate)) {
+        navCallLocalIceSentRef.current.ice.push(payload.candidate);
+      }
       pendingDbIceBatchRef.current.push(payload.candidate);
       if (!pendingDbIceFlushTimerRef.current) {
         pendingDbIceFlushTimerRef.current = setTimeout(() => {
@@ -2562,9 +2603,10 @@ export default function App() {
             if (!prev || prev.callId !== activeCallId) return prev ?? null;
             const iAmCaller = prev.callerUid === myUid;
             const existingIce = iAmCaller ? (prev.callerIce || []) : (prev.calleeIce || []);
+            const localAll = navCallLocalIceSentRef.current.callId === activeCallId ? navCallLocalIceSentRef.current.ice : batch;
             const seen = new Set(existingIce.map(c => c.candidate));
             const merged = [...existingIce];
-            batch.forEach(c => {
+            [...localAll, ...batch].forEach(c => {
               if (c.candidate && !seen.has(c.candidate)) {
                 seen.add(c.candidate);
                 merged.push(c);
@@ -2572,6 +2614,8 @@ export default function App() {
             });
             return {
               ...prev,
+              offerSdp: prev.offerSdp ?? (iAmCaller && navCallOfferSdpSentRef.current?.callId === activeCallId ? navCallOfferSdpSentRef.current.sdp : null),
+              answerSdp: prev.answerSdp ?? (!iAmCaller && navCallAnswerSdpSentRef.current?.callId === activeCallId ? navCallAnswerSdpSentRef.current.sdp : null),
               ...(iAmCaller ? { callerIce: merged } : { calleeIce: merged }),
               updatedAt: new Date().toISOString()
             };
@@ -2622,12 +2666,16 @@ export default function App() {
     pendingDbIceBatchRef.current = [];
     lastAppliedOfferSdpRef.current = '';
     lastAppliedAnswerSdpRef.current = '';
+    navCallOfferSdpSentRef.current = null;
+    navCallAnswerSdpSentRef.current = null;
+    navCallLocalIceSentRef.current = { callId: '', ice: [] };
 
     if (navCallPcRef.current) {
       try {
         navCallPcRef.current.onicecandidate = null;
         navCallPcRef.current.ontrack = null;
         navCallPcRef.current.onconnectionstatechange = null;
+        navCallPcRef.current.oniceconnectionstatechange = null;
         navCallPcRef.current.close();
       } catch {}
       navCallPcRef.current = null;
@@ -2657,6 +2705,7 @@ export default function App() {
     setNavCallLocalStream(null);
     setNavCallRemoteStream(null);
     setNavCallRemoteHasVideo(false);
+    setNavCallAudioBlocked(false);
     setNavCallId(null);
     setNavCallStatus('idle');
     setNavCallPeer(null);
@@ -2710,6 +2759,7 @@ export default function App() {
         navCallPcRef.current.onicecandidate = null;
         navCallPcRef.current.ontrack = null;
         navCallPcRef.current.onconnectionstatechange = null;
+        navCallPcRef.current.oniceconnectionstatechange = null;
         navCallPcRef.current.close();
       } catch {}
     }
@@ -2720,21 +2770,34 @@ export default function App() {
         { urls: 'stun:stun1.l.google.com:19302' },
         { urls: 'stun:stun2.l.google.com:19302' },
         { urls: 'stun:stun.cloudflare.com:3478' }
-      ]
+      ],
+      iceCandidatePoolSize: 4
     });
     navCallPcRef.current = pc;
 
     const localStream = navCallLocalStreamRef.current;
-    if (localStream) {
-      localStream.getTracks().forEach((track) => {
+    const localAudioTracks = localStream ? localStream.getAudioTracks() : [];
+    const localVideoTracks = localStream ? localStream.getVideoTracks() : [];
+
+    if (localAudioTracks.length > 0 && localStream) {
+      localAudioTracks.forEach((track) => {
+        track.enabled = true;
         pc.addTrack(track, localStream);
       });
     } else {
       try {
         pc.addTransceiver('audio', { direction: 'recvonly' });
-        if (mode === 'video') {
-          pc.addTransceiver('video', { direction: 'recvonly' });
-        }
+      } catch {}
+    }
+
+    if (localVideoTracks.length > 0 && localStream) {
+      localVideoTracks.forEach((track) => {
+        track.enabled = true;
+        pc.addTrack(track, localStream);
+      });
+    } else if (mode === 'video') {
+      try {
+        pc.addTransceiver('video', { direction: 'recvonly' });
       } catch {}
     }
 
@@ -2749,39 +2812,84 @@ export default function App() {
       }
     };
 
-    pc.ontrack = (event) => {
-      let targetStream = navCallRemoteStreamRef.current;
-      if (!targetStream) {
-        targetStream = new MediaStream();
-      }
-      if (event.streams && event.streams[0]) {
-        event.streams[0].getTracks().forEach((t) => {
-          if (!targetStream!.getTracks().some(existing => existing.id === t.id)) {
-            targetStream!.addTrack(t);
-          }
-        });
-      } else if (event.track && !targetStream.getTracks().some(existing => existing.id === event.track.id)) {
-        targetStream.addTrack(event.track);
-      }
-
-      const cloned = new MediaStream(targetStream.getTracks());
+    const syncRemoteStreamState = (source: MediaStream) => {
+      const cloned = new MediaStream(source.getTracks());
       navCallRemoteStreamRef.current = cloned;
       setNavCallRemoteStream(cloned);
       const hasLiveVideo = cloned.getVideoTracks().some(t => t.readyState === 'live' && t.enabled);
       setNavCallRemoteHasVideo(hasLiveVideo);
       if (hasLiveVideo) {
         setNavCallMode('video');
+        navCallModeRef.current = 'video';
       }
+    };
+
+    pc.ontrack = (event) => {
+      let targetStream = navCallRemoteStreamRef.current;
+      if (!targetStream) {
+        targetStream = new MediaStream();
+      }
+      const incomingTracks: MediaStreamTrack[] = [];
+      if (event.streams && event.streams[0]) {
+        event.streams[0].getTracks().forEach((t) => {
+          incomingTracks.push(t);
+          if (!targetStream!.getTracks().some(existing => existing.id === t.id)) {
+            targetStream!.addTrack(t);
+          }
+        });
+      } else if (event.track) {
+        incomingTracks.push(event.track);
+        if (!targetStream.getTracks().some(existing => existing.id === event.track.id)) {
+          targetStream.addTrack(event.track);
+        }
+      }
+
+      incomingTracks.forEach((track) => {
+        track.onunmute = () => {
+          if (navCallRemoteStreamRef.current) {
+            syncRemoteStreamState(navCallRemoteStreamRef.current);
+          }
+        };
+        track.onmute = () => {
+          if (navCallRemoteStreamRef.current) {
+            syncRemoteStreamState(navCallRemoteStreamRef.current);
+          }
+        };
+        track.onended = () => {
+          if (navCallRemoteStreamRef.current) {
+            syncRemoteStreamState(navCallRemoteStreamRef.current);
+          }
+        };
+      });
+
+      syncRemoteStreamState(targetStream);
+      navCallStatusRef.current = 'connected';
       setNavCallStatus('connected');
       setNavCallStatusHint('');
     };
 
+    pc.oniceconnectionstatechange = () => {
+      const iceState = pc.iceConnectionState;
+      if (iceState === 'connected' || iceState === 'completed') {
+        navCallStatusRef.current = 'connected';
+        setNavCallStatus('connected');
+        setNavCallStatusHint('');
+      } else if (iceState === 'failed') {
+        setNavCallStatusHint('Reconnecting...');
+        try {
+          if (typeof pc.restartIce === 'function') pc.restartIce();
+        } catch {}
+      }
+    };
+
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
+        navCallStatusRef.current = 'connected';
         setNavCallStatus('connected');
         setNavCallStatusHint('');
       } else if (pc.connectionState === 'connecting') {
         if (navCallStatusRef.current !== 'connected') {
+          navCallStatusRef.current = 'connecting';
           setNavCallStatus('connecting');
           setNavCallStatusHint('Connecting media...');
         }
@@ -2812,11 +2920,15 @@ export default function App() {
     const req = activeHireRequestRef.current;
     if (!navigationActiveRef.current || !req) return;
     if (navCallStatusRef.current !== 'idle') {
+      unlockNavCallAudio();
       setNavCallExpanded(true);
       return;
     }
     const peer = getNavCallPeer(req);
     if (!peer?.uid) return;
+
+    // Unlock audio element & WebAudio context synchronously during the user click gesture
+    unlockNavCallAudio();
 
     const newCallId = `navcall_${req.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     navCallIdRef.current = newCallId;
@@ -2826,6 +2938,8 @@ export default function App() {
     setNavCallMode(mode);
     setNavCallPeer(peer);
     setNavCallStatus('outgoing');
+    setNavCallAudioBlocked(false);
+    setNavCallRemoteHasVideo(false);
     setNavCallMicMuted(false);
     setNavCallCameraOff(false);
     setNavCallRemoteMuted(false);
@@ -2861,10 +2975,15 @@ export default function App() {
     if (!callId || !peer?.uid) return;
     acceptedNavCallIdsRef.current.add(callId);
 
+    // Unlock audio element & WebAudio context synchronously during the user click gesture
+    unlockNavCallAudio();
+
     const chosenMode: NavCallMode = answerMode || navCallModeRef.current;
     navCallModeRef.current = chosenMode;
+    navCallStatusRef.current = 'connecting';
     setNavCallMode(chosenMode);
     setNavCallStatus('connecting');
+    setNavCallAudioBlocked(false);
     setNavCallStatusHint('Connecting...');
     setNavCallExpanded(chosenMode === 'video');
 
@@ -2887,6 +3006,19 @@ export default function App() {
       toUid: peer.uid,
       mode: chosenMode
     });
+
+    // If caller's SDP offer already landed in DB while this device was acquiring mic/camera permissions, apply it immediately
+    const existingOffer = req?.activeCall?.callId === callId ? req.activeCall.offerSdp : null;
+    if (existingOffer?.sdp && peer.uid) {
+      void handleNavWebRtcSignalRef.current({
+        type: 'rtc_offer',
+        callId,
+        fromUid: peer.uid,
+        toUid: currentUid || auth.currentUser?.uid || '',
+        mode: req?.activeCall?.mode || chosenMode,
+        sdp: existingOffer
+      });
+    }
   };
 
   const declineIncomingNavigationCall = () => {
@@ -2906,6 +3038,7 @@ export default function App() {
   };
 
   const toggleNavCallMic = () => {
+    unlockNavCallAudio();
     const nextMuted = !navCallMicMuted;
     setNavCallMicMuted(nextMuted);
     if (navCallLocalStreamRef.current) {
@@ -3091,7 +3224,7 @@ export default function App() {
       if (typeof payload.cameraOff === 'boolean') setNavCallRemoteCameraOff(payload.cameraOff);
       if (payload.mode === 'video') {
         setNavCallMode('video');
-        setNavCallRemoteHasVideo(true);
+        navCallModeRef.current = 'video';
       }
       return;
     }
@@ -3100,6 +3233,7 @@ export default function App() {
       offerCreatedForCallIdsRef.current.add(callId);
       const peerUid = payload.fromUid || navCallPeer?.uid || '';
       const mode: NavCallMode = payload.mode === 'audio' ? 'audio' : navCallModeRef.current;
+      navCallStatusRef.current = 'connecting';
       setNavCallStatus('connecting');
       setNavCallStatusHint('Connecting video & audio...');
       try {
@@ -3331,6 +3465,43 @@ export default function App() {
     };
   }, [navCallStatus, navCallId, navCallPeer?.uid]);
 
+  // Retry signaling if WebRTC handshake is still connecting after permission prompt / packet drop
+  useEffect(() => {
+    if (navCallStatus !== 'connecting' || !navCallId || !navCallPeer?.uid) return;
+    const retryTimer = setInterval(() => {
+      const pc = navCallPcRef.current;
+      if (!pc || pc.connectionState === 'connected') return;
+      if (acceptedNavCallIdsRef.current.has(navCallId) && !pc.remoteDescription) {
+        void sendNavWebRtcSignal({
+          type: 'call_accept',
+          callId: navCallId,
+          toUid: navCallPeer.uid,
+          mode: navCallModeRef.current,
+          isRetryPing: true
+        });
+      } else if (navCallOfferSdpSentRef.current?.callId === navCallId && !pc.remoteDescription) {
+        void sendNavWebRtcSignal({
+          type: 'rtc_offer',
+          callId: navCallId,
+          toUid: navCallPeer.uid,
+          mode: navCallModeRef.current,
+          sdp: navCallOfferSdpSentRef.current.sdp,
+          isRetryPing: true
+        });
+      } else if (navCallAnswerSdpSentRef.current?.callId === navCallId && pc.iceConnectionState !== 'connected') {
+        void sendNavWebRtcSignal({
+          type: 'rtc_answer',
+          callId: navCallId,
+          toUid: navCallPeer.uid,
+          mode: navCallModeRef.current,
+          sdp: navCallAnswerSdpSentRef.current.sdp,
+          isRetryPing: true
+        });
+      }
+    }, 2200);
+    return () => clearInterval(retryTimer);
+  }, [navCallStatus, navCallId, navCallPeer?.uid]);
+
   // Play soft Web Audio ringtone / ringback while calling or receiving a call
   useEffect(() => {
     if ((navCallStatus !== 'incoming' && navCallStatus !== 'outgoing') || !soundEnabled) return;
@@ -3378,33 +3549,60 @@ export default function App() {
     return () => clearInterval(timer);
   }, [navCallStatus]);
 
-  // Attach MediaStreams to <video> and <audio> elements cleanly whenever UI layout toggles
+  // Attach MediaStreams cleanly: video elements stay muted for guaranteed autoplay while dedicated <audio> plays remote speech continuously across expanded/PIP switches
   useEffect(() => {
+    const hasSameTrackIds = (a: MediaStream | null, bTracks: MediaStreamTrack[]) => {
+      if (!a) return bTracks.length === 0;
+      const aTracks = a.getTracks();
+      if (aTracks.length !== bTracks.length) return false;
+      return aTracks.every((t, i) => t.id === bTracks[i]?.id);
+    };
+
     if (navCallLocalVideoRef.current) {
-      if (navCallLocalVideoRef.current.srcObject !== navCallLocalStream) {
-        navCallLocalVideoRef.current.srcObject = navCallLocalStream;
+      const localEl = navCallLocalVideoRef.current;
+      localEl.muted = true;
+      const localVidTracks = navCallLocalStream ? navCallLocalStream.getVideoTracks() : [];
+      const curLocal = localEl.srcObject instanceof MediaStream ? localEl.srcObject : null;
+      if (!hasSameTrackIds(curLocal, localVidTracks)) {
+        localEl.srcObject = localVidTracks.length > 0 ? new MediaStream(localVidTracks) : null;
       }
-      if (navCallLocalStream) {
-        navCallLocalVideoRef.current.play().catch(() => {});
+      if (localVidTracks.length > 0) {
+        localEl.play().catch(() => {});
       }
     }
+
     if (navCallRemoteVideoRef.current) {
-      if (navCallRemoteVideoRef.current.srcObject !== navCallRemoteStream) {
-        navCallRemoteVideoRef.current.srcObject = navCallRemoteStream;
+      const remoteVidEl = navCallRemoteVideoRef.current;
+      remoteVidEl.muted = true;
+      const remoteVidTracks = navCallRemoteStream ? navCallRemoteStream.getVideoTracks() : [];
+      const curRemoteVid = remoteVidEl.srcObject instanceof MediaStream ? remoteVidEl.srcObject : null;
+      if (!hasSameTrackIds(curRemoteVid, remoteVidTracks)) {
+        remoteVidEl.srcObject = remoteVidTracks.length > 0 ? new MediaStream(remoteVidTracks) : null;
       }
-      if (navCallRemoteStream) {
-        navCallRemoteVideoRef.current.play().catch(() => {});
+      if (remoteVidTracks.length > 0) {
+        remoteVidEl.play().catch(() => {});
       }
     }
+
     if (navCallRemoteAudioRef.current) {
-      if (navCallRemoteAudioRef.current.srcObject !== navCallRemoteStream) {
-        navCallRemoteAudioRef.current.srcObject = navCallRemoteStream;
+      const audioEl = navCallRemoteAudioRef.current;
+      audioEl.muted = false;
+      audioEl.volume = 1.0;
+      const remoteAudioTracks = navCallRemoteStream ? navCallRemoteStream.getAudioTracks() : [];
+      const curRemoteAudio = audioEl.srcObject instanceof MediaStream ? audioEl.srcObject : null;
+      if (!hasSameTrackIds(curRemoteAudio, remoteAudioTracks)) {
+        audioEl.srcObject = remoteAudioTracks.length > 0 ? new MediaStream(remoteAudioTracks) : null;
       }
-      if (navCallRemoteStream) {
-        navCallRemoteAudioRef.current.play().catch(() => {});
+      if (remoteAudioTracks.length > 0) {
+        const playPromise = audioEl.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => setNavCallAudioBlocked(false))
+            .catch(() => setNavCallAudioBlocked(true));
+        }
       }
     }
-  }, [navCallLocalStream, navCallRemoteStream, navCallExpanded, navCallMode, navCallStatus, navCallRemoteHasVideo, navCallCameraOff]);
+  }, [navCallLocalStream, navCallRemoteStream, navCallExpanded, navCallMode, navCallStatus, navCallRemoteHasVideo, navCallCameraOff, navCallRemoteCameraOff]);
 
   // Ring loud realistic bell immediately and repeat while incoming hire request / GiG application popup is visible
   useEffect(() => {
@@ -22240,14 +22438,19 @@ export default function App() {
         document.body
       )}
 
+      {/* PERMANENTLY MOUNTED REMOTE CALL AUDIO OUTPUT DURING NAVIGATION / CALLS */}
+      {(navigationActive || navCallStatus !== 'idle') && (
+        <audio
+          ref={navCallRemoteAudioRef}
+          autoPlay
+          playsInline
+          style={{ position: 'fixed', width: '1px', height: '1px', opacity: 0.001, pointerEvents: 'none', left: '-9999px' }}
+        />
+      )}
+
       {/* ACTIVE ON-SCREEN VOICE / VIDEO CALL OVERLAY WHILE NAVIGATING */}
       {(navCallStatus === 'outgoing' || navCallStatus === 'connecting' || navCallStatus === 'connected') && navCallPeer && (
         <>
-          {/* Audio output element only when in audio-only mode or remote video is absent */}
-          {(navCallMode === 'audio' || !navCallRemoteHasVideo) && (
-            <audio ref={navCallRemoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
-          )}
-
           {navCallMode === 'video' ? (
             navCallExpanded ? (
               /* EXPANDED ON-SCREEN VIDEO CALL VIEW */
@@ -22260,6 +22463,7 @@ export default function App() {
                     <video
                       ref={navCallRemoteVideoRef}
                       autoPlay
+                      muted
                       playsInline
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
@@ -22286,14 +22490,23 @@ export default function App() {
                   )}
 
                   {/* Top Call Info Overlay */}
-                  <div style={{ position: 'absolute', top: '12px', left: '12px', right: '116px', display: 'flex', flexDirection: 'column', gap: '4px', pointerEvents: 'none' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', color: '#ffffff', padding: '5px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700 }}>
+                  <div style={{ position: 'absolute', top: '12px', left: '12px', right: '116px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', color: '#ffffff', padding: '5px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700, pointerEvents: 'none' }}>
                       <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: navCallStatus === 'connected' ? '#10b981' : '#f59e0b' }} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '150px' }}>{navCallPeer.name}</span>
                       {navCallStatus === 'connected' && <span style={{ color: '#6ee7b7' }}>• {formatCallDuration(navCallDurationSec)}</span>}
                     </div>
+                    {navCallAudioBlocked && (
+                      <button
+                        type="button"
+                        onClick={() => unlockNavCallAudio()}
+                        style={{ alignSelf: 'flex-start', backgroundColor: '#f59e0b', color: '#0f172a', border: 'none', padding: '5px 11px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, cursor: 'pointer', boxShadow: '0 4px 12px rgba(0,0,0,0.35)' }}
+                      >
+                        Tap to Hear Audio
+                      </button>
+                    )}
                     {(navCallRemoteMuted || navCallStatusHint) && (
-                      <div style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#fde68a', padding: '3px 9px', borderRadius: '9999px', fontSize: '10.5px', fontWeight: 700 }}>
+                      <div style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#fde68a', padding: '3px 9px', borderRadius: '9999px', fontSize: '10.5px', fontWeight: 700, pointerEvents: 'none' }}>
                         {navCallRemoteMuted ? 'Peer microphone muted' : navCallStatusHint}
                       </div>
                     )}
@@ -22387,6 +22600,7 @@ export default function App() {
                 <div
                   onClick={() => {
                     playClickSound();
+                    unlockNavCallAudio();
                     setNavCallExpanded(true);
                   }}
                   style={{ position: 'relative', flex: 1, cursor: 'pointer', backgroundColor: '#1e293b', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
@@ -22395,6 +22609,7 @@ export default function App() {
                     <video
                       ref={navCallRemoteVideoRef}
                       autoPlay
+                      muted
                       playsInline
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
@@ -22417,6 +22632,19 @@ export default function App() {
                   <div style={{ position: 'absolute', top: '6px', left: '6px', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', padding: '2px 7px', borderRadius: '9999px', fontSize: '10px', fontWeight: 700, maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {navCallStatus === 'connected' ? formatCallDuration(navCallDurationSec) : navCallPeer.name}
                   </div>
+
+                  {navCallAudioBlocked && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        unlockNavCallAudio();
+                      }}
+                      style={{ position: 'absolute', bottom: '6px', left: '6px', right: '6px', backgroundColor: '#f59e0b', color: '#0f172a', border: 'none', padding: '4px 6px', borderRadius: '9999px', fontSize: '10px', fontWeight: 800, cursor: 'pointer', zIndex: 2 }}
+                    >
+                      Tap for Audio
+                    </button>
+                  )}
 
                   {/* Mini Local Camera PIP */}
                   <div style={{ position: 'absolute', top: '6px', right: '6px', width: '48px', height: '64px', borderRadius: '10px', overflow: 'hidden', backgroundColor: '#0f172a', border: '1.5px solid rgba(255,255,255,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -22462,6 +22690,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       playClickSound();
+                      unlockNavCallAudio();
                       setNavCallExpanded(true);
                     }}
                     style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
@@ -22511,6 +22740,15 @@ export default function App() {
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                {navCallAudioBlocked && (
+                  <button
+                    type="button"
+                    onClick={() => unlockNavCallAudio()}
+                    style={{ height: '32px', padding: '0 9px', borderRadius: '9999px', backgroundColor: '#f59e0b', color: '#0f172a', border: 'none', fontSize: '10.5px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    Tap Audio
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
