@@ -1101,6 +1101,24 @@ export default function App() {
   const [marketLat, setMarketLat] = useState<number | null>(null);
   const [marketLng, setMarketLng] = useState<number | null>(null);
   const [marketLocationSuggestions, setMarketLocationSuggestions] = useState<any[]>([]);
+  const [isLoadingMarketLocationSuggestions, setIsLoadingMarketLocationSuggestions] = useState(false);
+  const [marketLocationInputFocused, setMarketLocationInputFocused] = useState(false);
+  const [marketLocationSearchPerformed, setMarketLocationSearchPerformed] = useState(false);
+  const marketLocationDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const marketLocationAbortRef = useRef<AbortController | null>(null);
+  const marketLocationCacheRef = useRef<Record<string, any[]>>({});
+
+  // Purchased Item Removal Confirmation Pop-up State
+  const [purchasedItemRemovalModal, setPurchasedItemRemovalModal] = useState<{
+    listingId: string;
+    itemTitle: string;
+    image?: string;
+    price?: string;
+    buyerName?: string;
+  } | null>(null);
+  const [isRemovingPurchasedItem, setIsRemovingPurchasedItem] = useState(false);
+  const dismissedPurchasedRemovalIdsRef = useRef<Set<string>>(new Set());
+
   const [isAutoDetectingMarketLoc, setIsAutoDetectingMarketLoc] = useState(false);
   const [isSavingMarket, setIsSavingMarket] = useState(false);
   const [marketCongratModalOpen, setMarketCongratModalOpen] = useState(false);
@@ -3479,6 +3497,17 @@ export default function App() {
               setRatingModalOpen(false);
               setActiveHireRequest(null);
               clearNavigationFromMap();
+            }
+            if (isMarketBuy && data.clientId === currentUid && !dismissedPurchasedRemovalIdsRef.current.has(data.id)) {
+              dismissedPurchasedRemovalIdsRef.current.add(data.id);
+              const matchingListing = marketListings.find(m => m.id === data.serviceId);
+              setPurchasedItemRemovalModal({
+                listingId: data.serviceId || '',
+                itemTitle: data.serviceName || matchingListing?.title || 'Purchased Item',
+                image: matchingListing?.images?.[0] || data.serviceProviderLogo,
+                price: matchingListing?.priceOrReward,
+                buyerName: data.clientName || 'Buyer'
+              });
             }
           } else if (data.status === 'cancelled' && !data.cancelNotified && (change.type === 'modified' || data.cancelledBy === 'service')) {
             setWaitingForAccept(false);
@@ -6344,6 +6373,9 @@ export default function App() {
     setMarketLat(userLatLng && isFinite(userLatLng[0]) ? userLatLng[0] : null);
     setMarketLng(userLatLng && isFinite(userLatLng[1]) ? userLatLng[1] : null);
     setMarketLocationSuggestions([]);
+    setIsLoadingMarketLocationSuggestions(false);
+    setMarketLocationInputFocused(false);
+    setMarketLocationSearchPerformed(false);
     setMarketModalOpen(true);
   };
 
@@ -6359,6 +6391,9 @@ export default function App() {
     setMarketLat(listing.lat !== undefined && isFinite(Number(listing.lat)) ? Number(listing.lat) : null);
     setMarketLng(listing.lng !== undefined && isFinite(Number(listing.lng)) ? Number(listing.lng) : null);
     setMarketLocationSuggestions([]);
+    setIsLoadingMarketLocationSuggestions(false);
+    setMarketLocationInputFocused(false);
+    setMarketLocationSearchPerformed(false);
     setMarketModalOpen(true);
   };
 
@@ -6401,27 +6436,94 @@ export default function App() {
     setMarketImages(prev => prev.filter((_, i) => i !== idx));
   };
 
-  const handleMarketLocationInputChange = async (val: string) => {
+  const handleMarketLocationInputChange = (val: string, forceImmediate = false) => {
     setMarketLocation(val);
     setMarketLat(null);
     setMarketLng(null);
-    if (val.trim().length < 2) {
+
+    if (marketLocationDebounceRef.current) {
+      clearTimeout(marketLocationDebounceRef.current);
+      marketLocationDebounceRef.current = null;
+    }
+    if (marketLocationAbortRef.current) {
+      marketLocationAbortRef.current.abort();
+      marketLocationAbortRef.current = null;
+    }
+
+    const trimmed = val.trim();
+    if (trimmed.length < 2) {
       setMarketLocationSuggestions([]);
+      setIsLoadingMarketLocationSuggestions(false);
+      setMarketLocationSearchPerformed(false);
       return;
     }
-    try {
-      const controller = new AbortController();
-      const { results } = await fetchLocationSuggestionsMultiProvider(val, controller.signal);
-      setMarketLocationSuggestions(results.slice(0, 5));
-    } catch (err) {
-      console.error('Market location suggestion error:', err);
+
+    const cacheKey = trimmed.toLowerCase();
+    const cached = marketLocationCacheRef.current[cacheKey];
+    if (cached && cached.length > 0) {
+      setMarketLocationSuggestions(cached);
+      setIsLoadingMarketLocationSuggestions(false);
+      setMarketLocationSearchPerformed(true);
+      return;
     }
+
+    setIsLoadingMarketLocationSuggestions(true);
+    setMarketLocationSearchPerformed(false);
+
+    const executeFetch = async () => {
+      const controller = new AbortController();
+      marketLocationAbortRef.current = controller;
+      try {
+        const { results } = await fetchLocationSuggestionsMultiProvider(trimmed, controller.signal);
+        if (controller.signal.aborted) return;
+        if (results.length > 0) {
+          marketLocationCacheRef.current[cacheKey] = results;
+        }
+        setMarketLocationSuggestions(results.slice(0, 6));
+        setMarketLocationSearchPerformed(true);
+        setIsLoadingMarketLocationSuggestions(false);
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
+        setMarketLocationSuggestions([]);
+        setMarketLocationSearchPerformed(true);
+        setIsLoadingMarketLocationSuggestions(false);
+      }
+    };
+
+    if (forceImmediate) {
+      executeFetch();
+    } else {
+      marketLocationDebounceRef.current = setTimeout(executeFetch, 240);
+    }
+  };
+
+  const handleSelectMarketLocationSuggestion = (sugg: any) => {
+    playClickSound();
+    setMarketLocation(sugg.display_name);
+    const pLat = parseFloat(sugg.lat);
+    const pLng = parseFloat(sugg.lon);
+    if (isFinite(pLat) && isFinite(pLng)) {
+      setMarketLat(pLat);
+      setMarketLng(pLng);
+    }
+    setMarketLocationSuggestions([]);
+    setIsLoadingMarketLocationSuggestions(false);
+    setMarketLocationSearchPerformed(false);
+    setMarketLocationInputFocused(false);
   };
 
   const handleAutoDetectMarketLocation = () => {
     if (!navigator.geolocation) {
       alert('Geolocation is not supported by your browser.');
       return;
+    }
+    if (marketLocationDebounceRef.current) {
+      clearTimeout(marketLocationDebounceRef.current);
+      marketLocationDebounceRef.current = null;
+    }
+    if (marketLocationAbortRef.current) {
+      marketLocationAbortRef.current.abort();
+      marketLocationAbortRef.current = null;
     }
     setIsAutoDetectingMarketLoc(true);
     navigator.geolocation.getCurrentPosition(
@@ -6443,6 +6545,9 @@ export default function App() {
             setMarketLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
           }
           setMarketLocationSuggestions([]);
+          setIsLoadingMarketLocationSuggestions(false);
+          setMarketLocationSearchPerformed(false);
+          setMarketLocationInputFocused(false);
         } catch {
           setMarketLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
         } finally {
@@ -6884,6 +6989,41 @@ export default function App() {
     } finally {
       setIsDeletingMarketListing(false);
     }
+  };
+
+  const handleConfirmRemovePurchasedItem = async () => {
+    if (!purchasedItemRemovalModal) return;
+    setIsRemovingPurchasedItem(true);
+    const { listingId, itemTitle } = purchasedItemRemovalModal;
+    try {
+      if (listingId) {
+        await deleteDoc(doc(db, 'marketListings', listingId));
+        setMarketListings(prev => prev.filter(m => m.id !== listingId));
+      }
+      if (selectedMarketListing?.id === listingId) {
+        setSelectedMarketListing(null);
+      }
+      if (focusedMapMarketItem?.id === listingId) {
+        setFocusedMapMarketItem(null);
+      }
+      setPurchasedItemRemovalModal(null);
+      setSuccessMessage(`"${itemTitle}" has been removed from the map and app.`);
+      setSuccessModalOpen(true);
+    } catch (err) {
+      console.warn('Delete purchased listing error:', err);
+      alert('Unable to remove item from the map and app right now.');
+    } finally {
+      setIsRemovingPurchasedItem(false);
+    }
+  };
+
+  const handleKeepPurchasedItem = () => {
+    playClickSound();
+    if (!purchasedItemRemovalModal) return;
+    const { itemTitle } = purchasedItemRemovalModal;
+    setPurchasedItemRemovalModal(null);
+    setSuccessMessage(`"${itemTitle}" was marked purchased and kept on the map and app.`);
+    setSuccessModalOpen(true);
   };
 
   const userReferralInviteUrl = currentUid && typeof window !== 'undefined'
@@ -7770,6 +7910,8 @@ export default function App() {
                       if (activeHireRequest.requestKind === 'market_buy') {
                         const completedId = activeHireRequest.id;
                         const completedTitle = activeHireRequest.serviceName;
+                        const listingId = activeHireRequest.serviceId;
+                        const matchingListing = marketListings.find(m => m.id === listingId);
                         try {
                           await updateDoc(doc(db, 'hireRequests', completedId), {
                             status: 'completed',
@@ -7785,8 +7927,14 @@ export default function App() {
                         setRatingModalOpen(false);
                         setActiveHireRequest(null);
                         clearNavigationFromMap();
-                        setSuccessMessage(`Purchase completed for "${completedTitle}"!`);
-                        setSuccessModalOpen(true);
+                        dismissedPurchasedRemovalIdsRef.current.add(completedId);
+                        setPurchasedItemRemovalModal({
+                          listingId: listingId || '',
+                          itemTitle: completedTitle || matchingListing?.title || 'Purchased Item',
+                          image: matchingListing?.images?.[0] || activeHireRequest.serviceProviderLogo,
+                          price: matchingListing?.priceOrReward,
+                          buyerName: activeHireRequest.clientName || 'Buyer'
+                        });
                         return;
                       }
                       setSelectedRating(5);
@@ -15491,11 +15639,26 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       playClickSound();
+                      setPurchasedItemRemovalModal({
+                        listingId: boardItem.id,
+                        itemTitle: boardItem.title,
+                        image: boardItem.images?.[0],
+                        price: boardItem.priceOrReward
+                      });
+                    }}
+                    style={{ flex: 1, padding: '10px', backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                  >
+                    <CheckCircle2 style={{ width: '14px', height: '14px' }} /> Mark Purchased
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
                       handleOpenEditMarketListing(boardItem);
                     }}
                     style={{ flex: 1, padding: '10px', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                   >
-                    <Edit3 style={{ width: '14px', height: '14px' }} /> Edit Listing
+                    <Edit3 style={{ width: '14px', height: '14px' }} /> Edit
                   </button>
                   <button
                     type="button"
@@ -16210,6 +16373,10 @@ export default function App() {
                   playClickSound();
                   setMarketModalOpen(false);
                   setEditingMarketListing(null);
+                  setMarketLocationSuggestions([]);
+                  setIsLoadingMarketLocationSuggestions(false);
+                  setMarketLocationInputFocused(false);
+                  setMarketLocationSearchPerformed(false);
                 }}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#64748b' }}
               >
@@ -16340,9 +16507,16 @@ export default function App() {
               </div>
 
               {/* Chosen Location with Search Suggestions + GPS Auto-Detect */}
-              <div style={{ position: 'relative' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Chosen Map Location</label>
+              <div style={{ position: 'relative', zIndex: 50 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Chosen Map Location</label>
+                    {marketLat !== null && marketLng !== null && (
+                      <span style={{ fontSize: '11px', color: '#047857', fontWeight: 700, backgroundColor: '#d1fae5', border: '1px solid #a7f3d0', padding: '1px 8px', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                        <Check style={{ width: '11px', height: '11px' }} /> 1 Location Chosen
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -16356,37 +16530,99 @@ export default function App() {
                     {isAutoDetectingMarketLoc ? 'Detecting...' : 'Use Current GPS'}
                   </button>
                 </div>
-                <input
-                  type="text"
-                  required
-                  maxLength={256}
-                  value={marketLocation}
-                  onChange={(e) => handleMarketLocationInputChange(e.target.value)}
-                  placeholder="Type city, street, or choose a suggestion..."
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                />
-                {marketLocationSuggestions.length > 0 && (
-                  <div style={{ position: 'absolute', left: 0, right: 0, top: '100%', marginTop: '4px', backgroundColor: '#ffffff', borderRadius: '12px', border: '1px solid #cbd5e1', boxShadow: '0 10px 25px rgba(0,0,0,0.12)', zIndex: 20, maxHeight: '160px', overflowY: 'auto' }}>
-                    {marketLocationSuggestions.map((sugg: any, sIdx: number) => (
-                      <button
-                        key={sIdx}
-                        type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setMarketLocation(sugg.display_name);
-                          const pLat = parseFloat(sugg.lat);
-                          const pLng = parseFloat(sugg.lon);
-                          if (isFinite(pLat) && isFinite(pLng)) {
-                            setMarketLat(pLat);
-                            setMarketLng(pLng);
-                          }
-                          setMarketLocationSuggestions([]);
-                        }}
-                        style={{ width: '100%', textAlign: 'left', padding: '9px 12px', background: 'none', border: 'none', borderBottom: '1px solid #f1f5f9', fontSize: '12px', color: '#0f172a', cursor: 'pointer' }}
-                      >
-                        {sugg.display_name}
-                      </button>
-                    ))}
+
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type="text"
+                    required
+                    maxLength={256}
+                    autoComplete="off"
+                    value={marketLocation}
+                    onFocus={() => {
+                      setMarketLocationInputFocused(true);
+                      if (marketLocation.trim().length >= 2 && marketLocationSuggestions.length === 0 && !isLoadingMarketLocationSuggestions) {
+                        handleMarketLocationInputChange(marketLocation, true);
+                      }
+                    }}
+                    onBlur={() => {
+                      setTimeout(() => setMarketLocationInputFocused(false), 200);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setMarketLocationInputFocused(false);
+                      }
+                    }}
+                    onChange={(e) => handleMarketLocationInputChange(e.target.value)}
+                    placeholder="Type city, street, or address to see suggestions..."
+                    style={{ width: '100%', padding: '10px 36px 10px 14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '14px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                  {isLoadingMarketLocationSuggestions ? (
+                    <Loader2 style={{ position: 'absolute', right: '11px', top: '50%', transform: 'translateY(-50%)', width: '16px', height: '16px', color: '#059669', animation: 'spin 1s linear infinite', pointerEvents: 'none' }} />
+                  ) : marketLocation ? (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        playClickSound();
+                        handleMarketLocationInputChange('');
+                      }}
+                      aria-label="Clear location"
+                      style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <X style={{ width: '15px', height: '15px' }} />
+                    </button>
+                  ) : null}
+                </div>
+
+                {marketLocationInputFocused && marketLocation.trim().length >= 2 && (isLoadingMarketLocationSuggestions || marketLocationSuggestions.length > 0 || marketLocationSearchPerformed) && (
+                  <div
+                    role="listbox"
+                    aria-label="Location suggestions"
+                    style={{ position: 'absolute', top: '100%', left: 0, right: 0, backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '14px', marginTop: '6px', zIndex: 60, boxShadow: '0 14px 32px rgba(15, 23, 42, 0.16)', maxHeight: '220px', overflowY: 'auto' }}
+                  >
+                    <div style={{ padding: '7px 12px', backgroundColor: '#f8fafc', borderBottom: '1px solid #f1f5f9', fontSize: '11px', fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <MapPin style={{ width: '12px', height: '12px' }} /> Tap to choose 1 location for your map pin:
+                    </div>
+
+                    {isLoadingMarketLocationSuggestions && marketLocationSuggestions.length === 0 ? (
+                      <div style={{ padding: '12px 14px', fontSize: '12.5px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <Loader2 style={{ width: '14px', height: '14px', color: '#059669', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
+                        <span>Searching map locations...</span>
+                      </div>
+                    ) : marketLocationSuggestions.length > 0 ? (
+                      marketLocationSuggestions.map((sugg: any, sIdx: number) => (
+                        <button
+                          key={`${sugg.lat ?? sIdx}-${sugg.lon ?? sIdx}-${sIdx}`}
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleSelectMarketLocationSuggestion(sugg)}
+                          style={{ width: '100%', textAlign: 'left', backgroundColor: '#ffffff', border: 'none', borderBottom: sIdx < marketLocationSuggestions.length - 1 ? '1px solid #f1f5f9' : 'none', padding: '10px 14px', cursor: 'pointer', display: 'flex', alignItems: 'flex-start', gap: '9px' }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
+                        >
+                          <MapPin style={{ width: '15px', height: '15px', color: '#059669', flexShrink: 0, marginTop: '2px' }} />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {sugg.primary || sugg.display_name}
+                            </div>
+                            {sugg.secondary && (
+                              <div style={{ fontSize: '11.5px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '1px' }}>
+                                {sugg.secondary}
+                              </div>
+                            )}
+                          </div>
+                          <span style={{ fontSize: '10.5px', color: '#047857', fontWeight: 700, backgroundColor: '#d1fae5', padding: '2px 7px', borderRadius: '6px', flexShrink: 0, alignSelf: 'center' }}>
+                            Choose
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <div style={{ padding: '12px 14px', fontSize: '12px', color: '#64748b', textAlign: 'center' }}>
+                        No locations found matching "{marketLocation}". Try another city or street.
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -17495,6 +17731,83 @@ export default function App() {
                 style={{ flex: 1, padding: '11px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
               >
                 {isDeletingMarketListing ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} /> : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PURCHASED ITEM REMOVAL CONFIRMATION POP-UP (ITEM OWNER) */}
+      {purchasedItemRemovalModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(7px)', zIndex: 2900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '420px', padding: '24px', boxShadow: '0 25px 55px -12px rgba(0,0,0,0.35)', textAlign: 'center', boxSizing: 'border-box', position: 'relative' }}>
+            <div style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#dcfce7', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px auto' }}>
+              <ShoppingBag style={{ width: '30px', height: '30px' }} />
+            </div>
+
+            <h3 style={{ fontSize: '19px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
+              Item Purchased!
+            </h3>
+            <p style={{ fontSize: '13.5px', fontWeight: 600, color: '#334155', margin: '0 0 14px 0', lineHeight: 1.4 }}>
+              Do you want to remove this item from the map and app?
+            </p>
+
+            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '12px', display: 'flex', alignItems: 'center', gap: '12px', textAlign: 'left', marginBottom: '14px' }}>
+              {purchasedItemRemovalModal.image ? (
+                <img
+                  src={purchasedItemRemovalModal.image}
+                  alt={purchasedItemRemovalModal.itemTitle}
+                  style={{ width: '48px', height: '48px', borderRadius: '10px', objectFit: 'cover', flexShrink: 0, border: '1px solid #e2e8f0' }}
+                />
+              ) : (
+                <div style={{ width: '48px', height: '48px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <ShoppingBag style={{ width: '22px', height: '22px' }} />
+                </div>
+              )}
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {purchasedItemRemovalModal.itemTitle}
+                </div>
+                {purchasedItemRemovalModal.price ? (
+                  <div style={{ fontSize: '12px', fontWeight: 800, color: '#059669', marginTop: '2px' }}>
+                    {purchasedItemRemovalModal.price}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                    Market Item
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 18px 0', lineHeight: 1.45, textAlign: 'left' }}>
+              • Choose <strong>"Remove"</strong> if this item is sold and out of stock so other users no longer see it on the map or Market.<br />
+              • Choose <strong>"Keep"</strong> if you still have more units in stock and wish to keep it listed.
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={isRemovingPurchasedItem}
+                onClick={handleConfirmRemovePurchasedItem}
+                style={{ width: '100%', padding: '12px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 4px 12px rgba(220, 38, 38, 0.25)' }}
+              >
+                {isRemovingPurchasedItem ? (
+                  <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
+                ) : (
+                  <>
+                    <Trash2 style={{ width: '15px', height: '15px' }} /> Yes, Remove from Map &amp; App
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isRemovingPurchasedItem}
+                onClick={handleKeepPurchasedItem}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '12px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                No, Keep on Map &amp; App
               </button>
             </div>
           </div>
