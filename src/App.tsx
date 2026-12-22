@@ -2872,7 +2872,7 @@ export default function App() {
       const cloned = new MediaStream(source.getTracks());
       navCallRemoteStreamRef.current = cloned;
       setNavCallRemoteStream(cloned);
-      const hasLiveVideo = cloned.getVideoTracks().some(t => t.readyState !== 'ended' && t.enabled);
+      const hasLiveVideo = cloned.getVideoTracks().length > 0;
       setNavCallRemoteHasVideo(hasLiveVideo);
       if (hasLiveVideo) {
         setNavCallMode('video');
