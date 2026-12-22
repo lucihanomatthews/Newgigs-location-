@@ -150,6 +150,144 @@ function getMarkerScaleForZoom(zoom: number): number {
   return Math.max(0.32, Number((1 - (15 - zoom) * 0.11).toFixed(2)));
 }
 
+async function requestFreshDeviceLocation(): Promise<{
+  lat: number;
+  lng: number;
+  accuracy: number;
+  speedKmh: number | null;
+  heading: number | null;
+  denied?: boolean;
+} | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) return null;
+
+  const attempt = (options: PositionOptions) =>
+    new Promise<GeolocationPosition>((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, options);
+    });
+
+  try {
+    const pos = await attempt({ enableHighAccuracy: true, timeout: 9000, maximumAge: 0 });
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    if (isFinite(lat) && isFinite(lng)) {
+      return {
+        lat,
+        lng,
+        accuracy: isFinite(pos.coords.accuracy) && pos.coords.accuracy > 0 ? pos.coords.accuracy : 25,
+        speedKmh: typeof pos.coords.speed === 'number' && isFinite(pos.coords.speed) && pos.coords.speed >= 0 ? pos.coords.speed * 3.6 : null,
+        heading: typeof pos.coords.heading === 'number' && isFinite(pos.coords.heading) ? pos.coords.heading : null
+      };
+    }
+  } catch (err: any) {
+    if (err && typeof err.code === 'number' && err.code === 1) {
+      return null;
+    }
+  }
+
+  try {
+    const pos = await attempt({ enableHighAccuracy: false, timeout: 7500, maximumAge: 30000 });
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    if (isFinite(lat) && isFinite(lng)) {
+      return {
+        lat,
+        lng,
+        accuracy: isFinite(pos.coords.accuracy) && pos.coords.accuracy > 0 ? pos.coords.accuracy : 120,
+        speedKmh: typeof pos.coords.speed === 'number' && isFinite(pos.coords.speed) && pos.coords.speed >= 0 ? pos.coords.speed * 3.6 : null,
+        heading: typeof pos.coords.heading === 'number' && isFinite(pos.coords.heading) ? pos.coords.heading : null
+      };
+    }
+  } catch {}
+
+  return null;
+}
+
+async function geocodeAddressTextToLatLng(address: string): Promise<[number, number] | null> {
+  const trimmed = String(address || '').trim();
+  if (trimmed.length < 2) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    try {
+      const proxyRes = await fetch(`/api/geocode/suggest?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal });
+      const contentType = proxyRes.headers.get('content-type') || '';
+      if (proxyRes.ok && contentType.includes('application/json')) {
+        const data = await proxyRes.json();
+        const first = Array.isArray(data?.results) ? data.results[0] : null;
+        if (first && isFinite(Number(first.lat)) && isFinite(Number(first.lon ?? first.lng))) {
+          return [Number(first.lat), Number(first.lon ?? first.lng)];
+        }
+      }
+    } catch {}
+
+    try {
+      const photonRes = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=1`, { signal: controller.signal });
+      if (photonRes.ok) {
+        const photonData = await photonRes.json();
+        const coords = photonData?.features?.[0]?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2 && isFinite(Number(coords[1])) && isFinite(Number(coords[0]))) {
+          return [Number(coords[1]), Number(coords[0])];
+        }
+      }
+    } catch {}
+
+    try {
+      const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(trimmed)}`, { signal: controller.signal });
+      if (nomRes.ok) {
+        const nomData = await nomRes.json();
+        const first = Array.isArray(nomData) ? nomData[0] : null;
+        if (first && isFinite(Number(first.lat)) && isFinite(Number(first.lon))) {
+          return [Number(first.lat), Number(first.lon)];
+        }
+      }
+    } catch {}
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
+}
+
+function getInitialsFromLabel(name?: string): string {
+  const cleaned = String(name || '').trim();
+  if (!cleaned) return 'U';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
+function buildNavUserMarkerHtml(params: {
+  avatarUrl?: string | null;
+  name: string;
+  label?: string;
+  ringColor: string;
+  isMoving: boolean;
+  headingDeg?: number;
+  verifiedHtml?: string;
+}): string {
+  const { avatarUrl, name, label, ringColor, isMoving, headingDeg = 0, verifiedHtml = '' } = params;
+  const safeAvatar = avatarUrl ? String(avatarUrl).replace(/"/g, '&quot;') : '';
+  const safeLabel = String(label || name || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const avatarInner = safeAvatar
+    ? `<img src="${safeAvatar}" alt="${safeLabel}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 3px solid ${ringColor}; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35); background-color: #ffffff; display: block;" />`
+    : `<div style="width: 40px; height: 40px; border-radius: 50%; background-color: ${ringColor}; color: #ffffff; border: 3px solid #ffffff; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px;">${getInitialsFromLabel(name)}</div>`;
+
+  return `
+    <div style="position: relative; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -50%); pointer-events: auto;">
+      ${safeLabel ? `<div style="background-color: rgba(15, 23, 42, 0.9); color: #ffffff; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: 700; white-space: nowrap; margin-bottom: 4px; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25); border: 1px solid rgba(255,255,255,0.2); max-width: 150px; overflow: hidden; text-overflow: ellipsis;">${safeLabel}</div>` : ''}
+      <div style="position: relative; width: 54px; height: 54px; display: flex; align-items: center; justify-content: center;">
+        <div class="nav-car-rotator" style="position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; transform: rotate(${headingDeg.toFixed(1)}deg); opacity: ${isMoving ? '1' : '0'}; pointer-events: none; transition: transform 0.45s ease-out, opacity 0.25s ease;">
+          <div style="width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 11px solid ${ringColor}; filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.45)); margin-top: -4px;"></div>
+        </div>
+        <div style="position: relative; z-index: 2; display: flex; align-items: center; justify-content: center;">
+          ${avatarInner}
+          ${verifiedHtml}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function formatRelativeNotifTime(iso?: string): string {
   if (!iso) return 'Just now';
   const ts = new Date(iso).getTime();
@@ -1530,40 +1668,39 @@ export default function App() {
     }
   };
 
-  const handleAutoDetectCountryCurrency = () => {
+  const handleAutoDetectCountryCurrency = async () => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      setSuccessMessage('Geolocation is not supported by your browser.');
+      setSuccessModalOpen(true);
       return;
     }
     setIsDetectingCountry(true);
     try {
       localStorage.removeItem('osm_currency_manual');
     } catch {}
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
-          const data = await res.json();
-          const cCode = data?.address?.country_code;
-          const cName = data?.address?.country;
-          if (cCode) {
-            await applyDetectedCountry(cCode, cName);
-          } else {
-            alert('Could not determine country from current GPS location. Currency remains ' + activeCurrency.code + '.');
-          }
-        } catch {
-          alert('Failed to detect country from network. Currency remains ' + activeCurrency.code + '.');
-        } finally {
-          setIsDetectingCountry(false);
-        }
-      },
-      () => {
-        alert('Unable to access your GPS location. Please ensure location services are enabled.');
-        setIsDetectingCountry(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    try {
+      const fix = await requestFreshDeviceLocation();
+      if (!fix) {
+        setSuccessMessage('Unable to access your GPS location. Please ensure location services are enabled.');
+        setSuccessModalOpen(true);
+        return;
+      }
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${fix.lat}&lon=${fix.lng}&addressdetails=1`);
+      const data = await res.json();
+      const cCode = data?.address?.country_code;
+      const cName = data?.address?.country;
+      if (cCode) {
+        await applyDetectedCountry(cCode, cName);
+      } else {
+        setSuccessMessage('Could not determine country from current GPS location. Currency remains ' + activeCurrency.code + '.');
+        setSuccessModalOpen(true);
+      }
+    } catch {
+      setSuccessMessage('Failed to detect country from network. Currency remains ' + activeCurrency.code + '.');
+      setSuccessModalOpen(true);
+    } finally {
+      setIsDetectingCountry(false);
+    }
   };
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
@@ -2161,11 +2298,17 @@ export default function App() {
   const [navSteps, setNavSteps] = useState<NavRouteStep[]>([]);
   const [currentNavStepIndex, setCurrentNavStepIndex] = useState(0);
   const [navStepDistanceLabel, setNavStepDistanceLabel] = useState<string>('');
-  const [navSpeedKmh, setNavSpeedKmh] = useState<number | null>(null);
+  const [navSpeedKmh, setNavSpeedKmh] = useState<number | null>(0);
+  const [navDriverIsMoving, setNavDriverIsMoving] = useState<boolean>(false);
   const [navGpsStatus, setNavGpsStatus] = useState<'acquiring' | 'live' | 'denied' | 'rerouting' | 'direct'>('acquiring');
   const [navRouteDirectFallback, setNavRouteDirectFallback] = useState(false);
 
-  // Navigation Map & Real GPS Sync Refs
+  // Real User Location Refs & Navigation Map Sync Refs
+  const userLatLngRef = useRef<[number, number] | null>(null);
+  const userLocationAccuracyRef = useRef<number | null>(null);
+  const userLocationSourceRef = useRef<'gps' | 'profile_geocode' | null>(null);
+  const hasCenteredOnRealGpsRef = useRef<boolean>(false);
+  const applyUserLocationFixRef = useRef<(lat: number, lng: number, accuracy: number, source: 'gps' | 'profile_geocode', forcePan?: boolean) => void>(() => {});
   const routePolylineRef = useRef<L.Polyline | null>(null);
   const routeLineCasingRef = useRef<L.Polyline | null>(null);
   const serviceMovingMarkerRef = useRef<L.Marker | null>(null);
@@ -2185,6 +2328,13 @@ export default function App() {
   const gpsHeadingRef = useRef<number | null>(null);
   const gpsSpeedKmhRef = useRef<number | null>(null);
   const lastDriverFixRef = useRef<[number, number] | null>(null);
+  const lastDriverHeadingRef = useRef<number>(0);
+  const driverIsMovingRef = useRef<boolean>(false);
+  const clientCurrentDestRef = useRef<[number, number] | null>(null);
+  const lastClientFixRef = useRef<[number, number] | null>(null);
+  const lastClientHeadingRef = useRef<number>(0);
+  const lastClientDbWriteAtRef = useRef<number>(0);
+  const lastClientDbWriteCoordsRef = useRef<[number, number] | null>(null);
   const lastDriverDbWriteAtRef = useRef<number>(0);
   const lastDriverDbWriteCoordsRef = useRef<[number, number] | null>(null);
   const lastRerouteAtRef = useRef<number>(0);
@@ -3577,10 +3727,49 @@ export default function App() {
   };
 
   const calcHeadingDeg = (a: [number, number], b: [number, number]) => {
-    const dx = b[1] - a[1];
-    const dy = -(b[0] - a[0]);
-    if (Math.abs(dx) < 1e-7 && Math.abs(dy) < 1e-7) return 0;
-    return (Math.atan2(dy, dx) * 180) / Math.PI;
+    const lat1 = (a[0] * Math.PI) / 180;
+    const lat2 = (b[0] * Math.PI) / 180;
+    const dLng = ((b[1] - a[1]) * Math.PI) / 180;
+    const y = Math.sin(dLng) * Math.cos(lat2);
+    const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+    if (Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9) return 0;
+    return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  };
+
+  const resolveBestCurrentUserLatLng = async (forceFresh = false): Promise<[number, number] | null> => {
+    if (!forceFresh && userLatLngRef.current && userLocationSourceRef.current === 'gps') {
+      return userLatLngRef.current;
+    }
+    const freshFix = await requestFreshDeviceLocation();
+    if (freshFix) {
+      applyUserLocationFixRef.current(freshFix.lat, freshFix.lng, freshFix.accuracy, 'gps', false);
+      return [freshFix.lat, freshFix.lng];
+    }
+    if (userLatLngRef.current && isFinite(userLatLngRef.current[0]) && isFinite(userLatLngRef.current[1])) {
+      return userLatLngRef.current;
+    }
+    const addr = userProfileRef.current?.location?.trim();
+    if (addr && addr.length >= 3) {
+      const geocoded = await geocodeAddressTextToLatLng(addr);
+      if (geocoded) {
+        applyUserLocationFixRef.current(geocoded[0], geocoded[1], 250, 'profile_geocode', false);
+        return geocoded;
+      }
+    }
+    return null;
+  };
+
+  const updateNavMarkerDirectionVisual = (marker: L.Marker | null, isMoving: boolean, headingDeg: number) => {
+    if (!marker) return;
+    const el = marker.getElement();
+    if (!el) return;
+    const rotator = el.querySelector('.nav-car-rotator') as HTMLElement | null;
+    if (rotator) {
+      rotator.style.opacity = isMoving ? '1' : '0';
+      if (isMoving) {
+        rotator.style.transform = `rotate(${headingDeg.toFixed(1)}deg)`;
+      }
+    }
   };
 
   const clearNavigationFromMap = () => {
@@ -3609,10 +3798,16 @@ export default function App() {
     currentNavStepIdxRef.current = 0;
     announcedStepIdxRef.current.clear();
     lastDriverFixRef.current = null;
+    lastDriverHeadingRef.current = 0;
+    driverIsMovingRef.current = false;
+    clientCurrentDestRef.current = null;
+    lastClientFixRef.current = null;
+    lastClientHeadingRef.current = 0;
     setNavSteps([]);
     setCurrentNavStepIndex(0);
     setNavStepDistanceLabel('');
-    setNavSpeedKmh(null);
+    setNavSpeedKmh(0);
+    setNavDriverIsMoving(false);
     setNavGpsStatus('acquiring');
     navRouteDirectFallbackRef.current = false;
     setNavRouteDirectFallback(false);
@@ -3683,53 +3878,174 @@ export default function App() {
     };
   };
 
+  const applyRealClientGpsTelemetry = (
+    lat: number,
+    lng: number,
+    headingDegInput: number | null | undefined,
+    speedKmhInput: number | null | undefined,
+    accuracyMeters?: number | null
+  ) => {
+    const req = activeHireRequestRef.current;
+    if (!navigationActiveRef.current || !req || !isFinite(lat) || !isFinite(lng)) return;
+    if (typeof accuracyMeters === 'number' && isFinite(accuracyMeters) && accuracyMeters > 120 && lastClientFixRef.current !== null) {
+      return;
+    }
+    const nextPt: [number, number] = [lat, lng];
+    const prevPt = lastClientFixRef.current || clientCurrentDestRef.current;
+    const movedM = prevPt ? calculateDistanceMiles(prevPt[0], prevPt[1], lat, lng) * 1609.344 : Infinity;
+    const reportedSpeedKmh = typeof speedKmhInput === 'number' && isFinite(speedKmhInput) && speedKmhInput >= 0 ? speedKmhInput : 0;
+
+    if (prevPt && movedM < 8 && reportedSpeedKmh < 2.5) {
+      updateNavMarkerDirectionVisual(destMarkerRef.current, false, lastClientHeadingRef.current);
+      return;
+    }
+
+    const isMoving = reportedSpeedKmh >= 2.5 || (prevPt !== null && movedM >= 10);
+    let resolvedHeading = lastClientHeadingRef.current;
+    if (isMoving) {
+      if (typeof headingDegInput === 'number' && isFinite(headingDegInput) && reportedSpeedKmh >= 2.0) {
+        resolvedHeading = headingDegInput;
+      } else if (prevPt && movedM >= 10) {
+        resolvedHeading = calcHeadingDeg(prevPt, nextPt);
+      }
+      lastClientHeadingRef.current = resolvedHeading;
+    }
+
+    lastClientFixRef.current = nextPt;
+    clientCurrentDestRef.current = nextPt;
+    if (destMarkerRef.current) {
+      destMarkerRef.current.setLatLng(nextPt);
+      updateNavMarkerDirectionVisual(destMarkerRef.current, isMoving, resolvedHeading);
+    }
+  };
+
   const applyRealGpsTelemetry = async (
     lat: number,
     lng: number,
     headingDegInput: number | null | undefined,
-    speedKmhInput: number | null | undefined
+    speedKmhInput: number | null | undefined,
+    accuracyMeters?: number | null
   ) => {
     const req = activeHireRequestRef.current;
     if (!navigationActiveRef.current || !req || !isFinite(lat) || !isFinite(lng)) return;
 
+    if (typeof accuracyMeters === 'number' && isFinite(accuracyMeters) && accuracyMeters > 120 && lastDriverFixRef.current !== null) {
+      return;
+    }
+
     const currentPt: [number, number] = [lat, lng];
-    const destPt: [number, number] = [Number(req.clientLat), Number(req.clientLng)];
+    const destPt: [number, number] = clientCurrentDestRef.current || [Number(req.clientLat), Number(req.clientLng)];
     if (!isFinite(destPt[0]) || !isFinite(destPt[1])) return;
 
-    // Resolve true heading from device GPS or movement between real fixes
-    let resolvedHeading: number | null = typeof headingDegInput === 'number' && isFinite(headingDegInput)
-      ? (headingDegInput - 90) // Car SVG nose points right (0 deg = East, 90 deg = South in CSS)
-      : null;
-    if (resolvedHeading === null && lastDriverFixRef.current) {
-      const movedM = calculateDistanceMiles(lastDriverFixRef.current[0], lastDriverFixRef.current[1], lat, lng) * 1609.344;
-      if (movedM >= 3) {
-        resolvedHeading = calcHeadingDeg(lastDriverFixRef.current, currentPt);
-      }
-    }
-    lastDriverFixRef.current = currentPt;
+    const prevFix = lastDriverFixRef.current;
+    const movedM = prevFix ? calculateDistanceMiles(prevFix[0], prevFix[1], lat, lng) * 1609.344 : Infinity;
+    const hasReportedSpeed = typeof speedKmhInput === 'number' && isFinite(speedKmhInput) && speedKmhInput >= 0;
+    const reportedSpeedKmh = hasReportedSpeed ? speedKmhInput : 0;
 
-    setServiceCurrentLoc(currentPt);
     setNavGpsStatus(navRouteDirectFallbackRef.current ? 'direct' : 'live');
-    if (typeof speedKmhInput === 'number' && isFinite(speedKmhInput)) {
-      setNavSpeedKmh(Math.max(0, Math.round(speedKmhInput)));
+
+    // Stationary filter: ignore indoor browser GPS jitter (< 6m drift when speed < 2.5 km/h) so user pin NEVER moves while parked!
+    if (prevFix && movedM < 6 && reportedSpeedKmh < 2.5) {
+      driverIsMovingRef.current = false;
+      setNavDriverIsMoving(false);
+      setNavSpeedKmh(0);
+      updateNavMarkerDirectionVisual(serviceMovingMarkerRef.current, false, lastDriverHeadingRef.current);
+      return;
     }
 
-    // Move & rotate the real vehicle marker
+    const isActuallyMoving = reportedSpeedKmh >= 2.5 || (prevFix !== null && movedM >= 10);
+    let resolvedHeading = lastDriverHeadingRef.current;
+    if (isActuallyMoving) {
+      if (typeof headingDegInput === 'number' && isFinite(headingDegInput) && reportedSpeedKmh >= 2.0) {
+        resolvedHeading = headingDegInput;
+      } else if (prevFix && movedM >= 10) {
+        resolvedHeading = calcHeadingDeg(prevFix, currentPt);
+      }
+      lastDriverHeadingRef.current = resolvedHeading;
+    }
+
+    lastDriverFixRef.current = currentPt;
+    driverIsMovingRef.current = isActuallyMoving;
+    setNavDriverIsMoving(isActuallyMoving);
+    setServiceCurrentLoc(currentPt);
+    setNavSpeedKmh(isActuallyMoving ? Math.max(1, Math.round(reportedSpeedKmh)) : 0);
+
+    // Move or create the real user navigation marker
     if (serviceMovingMarkerRef.current) {
       serviceMovingMarkerRef.current.setLatLng(currentPt);
-      if (resolvedHeading !== null) {
-        const el = serviceMovingMarkerRef.current.getElement();
-        const rotator = el ? el.querySelector('.nav-car-rotator') as HTMLElement | null : null;
-        if (rotator) {
-          rotator.style.transform = `rotate(${resolvedHeading.toFixed(1)}deg)`;
-        }
-      }
+      updateNavMarkerDirectionVisual(serviceMovingMarkerRef.current, isActuallyMoving, resolvedHeading);
+    } else if (mapInstanceRef.current) {
+      const myUid = currentUid || auth.currentUser?.uid;
+      const isDriverHere = Boolean(myUid && req.serviceProviderId === myUid);
+      const driverAvatar = (isDriverHere ? userProfileRef.current.selfieUrl : null) || req.serviceProviderLogo;
+      const driverIcon = L.divIcon({
+        className: 'service-nav-pin',
+        html: buildNavUserMarkerHtml({
+          avatarUrl: driverAvatar,
+          name: req.serviceName || 'Driver',
+          label: req.serviceName || 'Live User',
+          ringColor: '#2563eb',
+          isMoving: isActuallyMoving,
+          headingDeg: resolvedHeading
+        }),
+        iconSize: [0, 0]
+      });
+      const sMarker = L.marker(currentPt, { icon: driverIcon }).addTo(mapInstanceRef.current);
+      sMarker.bindPopup(`<b>${req.serviceName}</b><br/>${req.serviceTrade || 'Live GPS'}`);
+      serviceMovingMarkerRef.current = sMarker;
     }
 
     // Compute real straight-line remaining distance & nearest point on OSRM road route
     const directRemainingM = calculateDistanceMiles(lat, lng, destPt[0], destPt[1]) * 1609.344;
     let routeRemainingM = directRemainingM;
     const coords = routeCoordsRef.current;
+
+    if (coords.length < 2 && directRemainingM > 50 && mapInstanceRef.current && Date.now() - lastRerouteAtRef.current > 4000) {
+      lastRerouteAtRef.current = Date.now();
+      const initialRoute = await getRoadDirections(currentPt, destPt);
+      if (navigationActiveRef.current && mapInstanceRef.current && activeHireRequestRef.current?.id === req.id) {
+        routeCoordsRef.current = initialRoute.coords;
+        routeTotalMetersRef.current = initialRoute.totalDistanceMeters;
+        routeTotalSecRef.current = initialRoute.totalDurationSec;
+        navStepsRef.current = initialRoute.steps;
+        currentNavStepIdxRef.current = 0;
+        announcedStepIdxRef.current.clear();
+        setNavSteps(initialRoute.steps);
+        setCurrentNavStepIndex(0);
+        navRouteDirectFallbackRef.current = initialRoute.isDirectFallback;
+        setNavRouteDirectFallback(initialRoute.isDirectFallback);
+        setNavGpsStatus(initialRoute.isDirectFallback ? 'direct' : 'live');
+        setRemainingDistance(initialRoute.dist);
+        setRemainingEta(initialRoute.duration);
+        if (routeLineCasingRef.current) {
+          routeLineCasingRef.current.setLatLngs(initialRoute.coords);
+        } else {
+          routeLineCasingRef.current = L.polyline(initialRoute.coords, {
+            color: '#1e3a8a',
+            weight: 8,
+            opacity: 0.7,
+            lineCap: 'round',
+            lineJoin: 'round'
+          }).addTo(mapInstanceRef.current);
+        }
+        if (routePolylineRef.current) {
+          routePolylineRef.current.setLatLngs(initialRoute.coords);
+        } else {
+          routePolylineRef.current = L.polyline(initialRoute.coords, {
+            color: '#2563eb',
+            weight: 5,
+            opacity: 0.95,
+            lineCap: 'round',
+            lineJoin: 'round',
+            ...(initialRoute.isDirectFallback ? { dashArray: '8 8' } : {})
+          }).addTo(mapInstanceRef.current);
+        }
+        try {
+          mapInstanceRef.current.fitBounds(routePolylineRef.current.getBounds(), { padding: [90, 90] });
+        } catch {}
+      }
+      return;
+    }
 
     if (coords.length >= 2) {
       let minVertexDistM = Infinity;
@@ -3784,13 +4100,9 @@ export default function App() {
         setRemainingDistance('0 m (Arrived)');
         setRemainingEta('Arrived!');
         setNavStepDistanceLabel('0 m');
-        const el = serviceMovingMarkerRef.current?.getElement();
-        if (el) {
-          const carBody = el.querySelector('.nav-car-body-driving') as HTMLElement | null;
-          if (carBody) carBody.style.animation = 'none';
-          const beams = el.querySelector('.nav-car-beams') as HTMLElement | null;
-          if (beams) beams.style.display = 'none';
-        }
+        setNavDriverIsMoving(false);
+        setNavSpeedKmh(0);
+        updateNavMarkerDirectionVisual(serviceMovingMarkerRef.current, false, lastDriverHeadingRef.current);
         speakLadyVoice('You have arrived at your destination');
       }
       return;
@@ -3827,7 +4139,6 @@ export default function App() {
         setCurrentNavStepIndex(stepIdx);
       }
 
-      const activeStep = steps[stepIdx];
       const nextStepTarget = steps[Math.min(stepIdx + 1, steps.length - 1)];
       const distToNextTurnM = calculateDistanceMiles(lat, lng, nextStepTarget.lat, nextStepTarget.lng) * 1609.344;
       setNavStepDistanceLabel(formatMetricDistance(distToNextTurnM));
@@ -3861,27 +4172,75 @@ export default function App() {
 
     const myUid = currentUid || auth.currentUser?.uid;
     const isDriverHere = Boolean(myUid && request.serviceProviderId === myUid);
+    const isClientHere = Boolean(myUid && request.clientId === myUid);
 
-    const endPt: [number, number] = [Number(request.clientLat), Number(request.clientLng)];
+    let endPt: [number, number] = [Number(request.clientLat), Number(request.clientLng)];
+    if (isClientHere) {
+      const myClientPt = userLatLngRef.current && userLocationSourceRef.current === 'gps'
+        ? userLatLngRef.current
+        : await resolveBestCurrentUserLatLng(false);
+      if (myClientPt) {
+        endPt = myClientPt;
+      }
+    }
     if (!isFinite(endPt[0]) || !isFinite(endPt[1])) {
       setRemainingDistance('Destination coordinates missing');
       setRemainingEta('--');
       return;
     }
+    clientCurrentDestRef.current = endPt;
+    lastClientFixRef.current = endPt;
 
-    // Use real driver GPS coordinate: prefer live device GPS when current user is the driver, otherwise DB driverLat/serviceLat
+    // Use real driver GPS coordinate: if current user is driver, prefer live GPS (fetching fresh if not acquired yet).
+    // If current user is client, NEVER substitute local client's userLatLng for the remote driver!
     let startPt: [number, number] = [
       Number(request.driverLat ?? request.serviceLat),
       Number(request.driverLng ?? request.serviceLng)
     ];
-    if (isDriverHere && userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
-      startPt = userLatLng;
+    let hasDriverRealCoord = isFinite(startPt[0]) && isFinite(startPt[1]);
+    if (isDriverHere) {
+      const myDriverPt = userLatLngRef.current && userLocationSourceRef.current === 'gps'
+        ? userLatLngRef.current
+        : await resolveBestCurrentUserLatLng(true);
+      if (myDriverPt) {
+        startPt = myDriverPt;
+        hasDriverRealCoord = true;
+      }
     }
-    if (!isFinite(startPt[0]) || !isFinite(startPt[1])) {
-      startPt = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]) ? userLatLng : endPt;
+    if (navGen !== navGenerationRef.current || !mapInstanceRef.current) return;
+
+    const driverAvatarUrl = (isDriverHere ? userProfileRef.current.selfieUrl : null) || request.serviceProviderLogo;
+    const clientAvatarUrl = (isClientHere ? userProfileRef.current.selfieUrl : null) || request.clientSelfieUrl;
+
+    // Destination / Client Real User Pin (always rendered accurately)
+    const destIcon = L.divIcon({
+      className: 'dest-pin',
+      html: buildNavUserMarkerHtml({
+        avatarUrl: clientAvatarUrl,
+        name: request.clientName || 'Client',
+        label: `🎯 ${request.clientName || request.destination || 'Destination'}`,
+        ringColor: '#ef4444',
+        isMoving: false,
+        headingDeg: 0
+      }),
+      iconSize: [0, 0]
+    });
+    const destMarker = L.marker(endPt, { icon: destIcon }).addTo(map);
+    destMarker.bindPopup(`<b>${request.clientName}</b><br/>${request.destination}`);
+    destMarkerRef.current = destMarker;
+
+    if (!hasDriverRealCoord) {
+      setNavGpsStatus('acquiring');
+      setRemainingDistance('Waiting for live GPS...');
+      setRemainingEta('--');
+      try {
+        map.setView(endPt, 15);
+      } catch {}
+      return;
     }
 
-    setNavGpsStatus(isDriverHere ? (userLatLng ? 'live' : 'acquiring') : (request.driverUpdatedAt ? 'live' : 'acquiring'));
+    lastDriverFixRef.current = startPt;
+    setNavGpsStatus(isDriverHere ? (userLocationSourceRef.current === 'gps' ? 'live' : 'acquiring') : (request.driverUpdatedAt ? 'live' : 'acquiring'));
 
     const { coords, totalDistanceMeters, totalDurationSec, dist, duration, steps, isDirectFallback } =
       await getRoadDirections(startPt, endPt);
@@ -3904,9 +4263,11 @@ export default function App() {
     setRemainingEta(duration);
 
     const directDistM = calculateDistanceMiles(startPt[0], startPt[1], endPt[0], endPt[1]) * 1609.344;
-    const arrivedInitially = directDistM <= 45 && (isDriverHere ? Boolean(userLatLng) : Boolean(request.driverUpdatedAt));
+    const arrivedInitially = directDistM <= 45 && (isDriverHere ? userLocationSourceRef.current === 'gps' : Boolean(request.driverUpdatedAt));
     hasArrivedRef.current = arrivedInitially;
     setHasArrived(arrivedInitially);
+    setNavDriverIsMoving(false);
+    setNavSpeedKmh(0);
     setServiceCurrentLoc(startPt);
 
     speakLadyVoice(
@@ -3936,55 +4297,24 @@ export default function App() {
     }).addTo(map);
     routePolylineRef.current = polyline;
 
-    // Destination Pin (Real User Destination)
-    const destIcon = L.divIcon({
-      className: 'dest-pin',
-      html: `
-        <div style="position: relative; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -100%);">
-          <div style="background-color: #ef4444; color: white; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 700; box-shadow: 0 4px 10px rgba(239, 68, 68, 0.4); white-space: nowrap; margin-bottom: 2px;">
-            🎯 ${request.destination || 'Destination'}
-          </div>
-          <div style="width: 14px; height: 14px; background-color: #ef4444; transform: rotate(45deg); border: 2px solid white; box-shadow: 0 2px 4px rgba(0,0,0,0.2);"></div>
-        </div>
-      `,
-      iconSize: [0, 0]
-    });
-    const destMarker = L.marker(endPt, { icon: destIcon }).addTo(map);
-    destMarker.bindPopup(`<b>Destination</b><br/>${request.destination}<br/>Client: ${request.clientName}`);
-    destMarkerRef.current = destMarker;
-
     const initialHeading = coords.length > 1 ? calcHeadingDeg(coords[0], coords[1]) : 0;
+    lastDriverHeadingRef.current = initialHeading;
 
+    // Real User Moving Marker (Stationary by default until real GPS speed/displacement detects actual movement)
     const serviceIcon = L.divIcon({
       className: 'service-nav-pin',
-      html: `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 54px; height: 54px; transform: translate(-50%, -50%); pointer-events: auto;">
-          <div style="position: absolute; width: 42px; height: 42px; background-color: rgba(37, 99, 235, 0.3); border-radius: 50%; animation: ping 1.4s infinite;"></div>
-          <div class="nav-car-rotator" style="transform: rotate(${initialHeading.toFixed(1)}deg); display: flex; align-items: center; justify-content: center; width: 46px; height: 30px; position: relative;">
-            <div class="nav-car-beams" style="position: absolute; right: -10px; top: 50%; width: 16px; height: 18px; margin-top: -9px; background: linear-gradient(90deg, rgba(254, 240, 138, 0.85), rgba(254, 240, 138, 0)); clip-path: polygon(0% 28%, 100% 0%, 100% 100%, 0% 72%); pointer-events: none;"></div>
-            <svg class="nav-car-body-driving" width="34" height="19" viewBox="0 0 38 22" style="filter: drop-shadow(0 3px 5px rgba(15, 23, 42, 0.45)); display: block;" aria-hidden="true">
-              <rect x="6" y="1" width="7" height="3" rx="1.2" fill="#0f172a" />
-              <rect x="24" y="1" width="7" height="3" rx="1.2" fill="#0f172a" />
-              <rect x="6" y="18" width="7" height="3" rx="1.2" fill="#0f172a" />
-              <rect x="24" y="18" width="7" height="3" rx="1.2" fill="#0f172a" />
-              <ellipse cx="23.5" cy="2.2" rx="1.2" ry="1.8" fill="#1d4ed8" />
-              <ellipse cx="23.5" cy="19.8" rx="1.2" ry="1.8" fill="#1d4ed8" />
-              <rect x="2" y="3" width="34" height="16" rx="6" fill="#2563eb" stroke="#ffffff" stroke-width="1.4" />
-              <rect x="9" y="5.5" width="17" height="11" rx="3.8" fill="#60a5fa" />
-              <path d="M22.5 6.2c2.2.8 3.2 2.4 3.2 4.8s-1 4-3.2 4.8l-1.5-1.1c1-.6 1.5-1.9 1.5-3.7s-.5-3.1-1.5-3.7l1.5-1.1z" fill="#0f172a" />
-              <path d="M11.2 6.8l-1.6 1c-.6.9-.8 2-.8 3.2s.2 2.3.8 3.2l1.6 1c-.4-.9-.6-2.4-.6-4.2s.2-3.3.6-4.2z" fill="#1e293b" />
-              <rect x="34.2" y="5.5" width="2" height="3.2" rx="0.8" fill="#fef08a" />
-              <rect x="34.2" y="13.3" width="2" height="3.2" rx="0.8" fill="#fef08a" />
-              <rect x="1.8" y="5.8" width="1.8" height="3" rx="0.7" fill="#ef4444" />
-              <rect x="1.8" y="13.2" width="1.8" height="3" rx="0.7" fill="#ef4444" />
-            </svg>
-          </div>
-        </div>
-      `,
+      html: buildNavUserMarkerHtml({
+        avatarUrl: driverAvatarUrl,
+        name: request.serviceName || 'Driver',
+        label: request.serviceName || 'Driver',
+        ringColor: '#2563eb',
+        isMoving: false,
+        headingDeg: initialHeading
+      }),
       iconSize: [0, 0]
     });
     const sMarker = L.marker(startPt, { icon: serviceIcon }).addTo(map);
-    sMarker.bindPopup(`<b>${request.serviceName}</b><br/>${request.serviceTrade || 'Live GPS'} En Route`);
+    sMarker.bindPopup(`<b>${request.serviceName}</b><br/>${request.serviceTrade || 'Live GPS'}`);
     serviceMovingMarkerRef.current = sMarker;
 
     try {
@@ -4037,8 +4367,8 @@ export default function App() {
         list.push({
           id: docSnap.id,
           ...data,
-          lat: isFinite(rawLat) ? rawLat : defaultCenter[0],
-          lng: isFinite(rawLng) ? rawLng : defaultCenter[1]
+          lat: isFinite(rawLat) ? rawLat : NaN,
+          lng: isFinite(rawLng) ? rawLng : NaN
         } as ServiceItem);
       });
       setServices(list);
@@ -5511,12 +5841,13 @@ export default function App() {
     }
   }, [activeTab, navigationActive, activeHireRequest?.id]);
 
-  // Real Live GPS Streaming & WebRTC Call Signaling Channel (Driver broadcasts real GPS; both users signal voice/video calls)
+  // Real Live GPS Streaming & WebRTC Call Signaling Channel (Both users stream real live GPS; both users signal voice/video calls)
   useEffect(() => {
     if (!navigationActive || !activeHireRequest?.id) return;
     const reqId = activeHireRequest.id;
     const activeUid = currentUid || auth.currentUser?.uid;
     const isDriverDevice = Boolean(activeUid && activeHireRequest.serviceProviderId === activeUid);
+    const isClientDevice = Boolean(activeUid && activeHireRequest.clientId === activeUid);
 
     let active = true;
     let channel: any = null;
@@ -5538,7 +5869,21 @@ export default function App() {
               Number(p.lat),
               Number(p.lng),
               typeof p.heading === 'number' ? p.heading : null,
-              typeof p.speedKmh === 'number' ? p.speedKmh : null
+              typeof p.speedKmh === 'number' ? p.speedKmh : null,
+              typeof p.accuracy === 'number' ? p.accuracy : null
+            );
+          }
+        })
+        .on('broadcast', { event: 'client_gps_update' }, (msg: any) => {
+          const p = msg?.payload;
+          if (!p || !isFinite(Number(p.lat)) || !isFinite(Number(p.lng))) return;
+          if (!isClientDevice) {
+            applyRealClientGpsTelemetry(
+              Number(p.lat),
+              Number(p.lng),
+              typeof p.heading === 'number' ? p.heading : null,
+              typeof p.speedKmh === 'number' ? p.speedKmh : null,
+              typeof p.accuracy === 'number' ? p.accuracy : null
             );
           }
         })
@@ -5554,27 +5899,37 @@ export default function App() {
     void setupChannel();
 
     let watchId: number | null = null;
-    const publishDriverPosition = (lat: number, lng: number, heading: number | null, speedKmh: number | null) => {
+    const publishDriverPosition = (
+      lat: number,
+      lng: number,
+      heading: number | null,
+      speedKmh: number | null,
+      accuracy?: number | null
+    ) => {
       if (!navigationActiveRef.current) return;
-      void applyRealGpsTelemetry(lat, lng, heading, speedKmh);
+      void applyRealGpsTelemetry(lat, lng, heading, speedKmh, accuracy);
 
-      // Immediate WebSocket Broadcast for sub-second vehicle tracking on the other device
+      // Ignore noisy coarse cell-tower jumps if we already have an accurate fix
+      if (typeof accuracy === 'number' && isFinite(accuracy) && accuracy > 120 && lastDriverDbWriteCoordsRef.current) {
+        return;
+      }
+
       const activeCh = navRealtimeChannelRef.current || channel;
       if (activeCh) {
         try {
           activeCh.send({
             type: 'broadcast',
             event: 'gps_update',
-            payload: { lat, lng, heading, speedKmh, ts: Date.now() }
+            payload: { lat, lng, heading, speedKmh, accuracy: accuracy ?? null, ts: Date.now() }
           });
         } catch {}
       }
 
-      // Persisted DB sync (throttled every 3s or >15m moved)
+      // Persisted DB sync (throttled every 4s or >15m moved)
       const now = Date.now();
       const lastCoords = lastDriverDbWriteCoordsRef.current;
       const movedM = lastCoords ? calculateDistanceMiles(lastCoords[0], lastCoords[1], lat, lng) * 1609.344 : Infinity;
-      if (now - lastDriverDbWriteAtRef.current >= 3000 || movedM >= 15) {
+      if (now - lastDriverDbWriteAtRef.current >= 4000 || movedM >= 15) {
         lastDriverDbWriteAtRef.current = now;
         lastDriverDbWriteCoordsRef.current = [lat, lng];
         updateDoc(doc(db, 'hireRequests', reqId), {
@@ -5588,9 +5943,56 @@ export default function App() {
       }
     };
 
-    if (isDriverDevice && typeof navigator !== 'undefined' && navigator.geolocation) {
-      if (userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
-        publishDriverPosition(userLatLng[0], userLatLng[1], gpsHeadingRef.current, gpsSpeedKmhRef.current);
+    const publishClientPosition = (
+      lat: number,
+      lng: number,
+      heading: number | null,
+      speedKmh: number | null,
+      accuracy?: number | null
+    ) => {
+      if (!navigationActiveRef.current) return;
+      applyRealClientGpsTelemetry(lat, lng, heading, speedKmh, accuracy);
+
+      if (typeof accuracy === 'number' && isFinite(accuracy) && accuracy > 120 && lastClientDbWriteCoordsRef.current) {
+        return;
+      }
+
+      const lastCoords = lastClientDbWriteCoordsRef.current;
+      const movedM = lastCoords ? calculateDistanceMiles(lastCoords[0], lastCoords[1], lat, lng) * 1609.344 : Infinity;
+      if (lastCoords && movedM < 8) return; // Don't broadcast stationary indoor drift
+
+      const activeCh = navRealtimeChannelRef.current || channel;
+      if (activeCh) {
+        try {
+          activeCh.send({
+            type: 'broadcast',
+            event: 'client_gps_update',
+            payload: { lat, lng, heading, speedKmh, accuracy: accuracy ?? null, ts: Date.now() }
+          });
+        } catch {}
+      }
+
+      const now = Date.now();
+      if (now - lastClientDbWriteAtRef.current >= 5000 || movedM >= 15) {
+        lastClientDbWriteAtRef.current = now;
+        lastClientDbWriteCoordsRef.current = [lat, lng];
+        updateDoc(doc(db, 'hireRequests', reqId), {
+          clientLat: lat,
+          clientLng: lng,
+          updatedAt: new Date().toISOString()
+        }).catch(() => {});
+      }
+    };
+
+    if ((isDriverDevice || isClientDevice) && typeof navigator !== 'undefined' && navigator.geolocation) {
+      if (isDriverDevice && userLatLngRef.current && userLocationSourceRef.current === 'gps') {
+        publishDriverPosition(
+          userLatLngRef.current[0],
+          userLatLngRef.current[1],
+          gpsHeadingRef.current,
+          gpsSpeedKmhRef.current,
+          userLocationAccuracyRef.current
+        );
       }
 
       watchId = navigator.geolocation.watchPosition(
@@ -5604,17 +6006,23 @@ export default function App() {
           const heading = typeof pos.coords.heading === 'number' && isFinite(pos.coords.heading)
             ? pos.coords.heading
             : null;
+          const accuracy = isFinite(pos.coords.accuracy) && pos.coords.accuracy > 0 ? pos.coords.accuracy : null;
           gpsSpeedKmhRef.current = speedKmh;
           gpsHeadingRef.current = heading;
-          publishDriverPosition(lat, lng, heading, speedKmh);
+          applyUserLocationFixRef.current(lat, lng, accuracy ?? 25, 'gps', false);
+          if (isDriverDevice) {
+            publishDriverPosition(lat, lng, heading, speedKmh, accuracy);
+          } else if (isClientDevice) {
+            publishClientPosition(lat, lng, heading, speedKmh, accuracy);
+          }
         },
         (err) => {
           console.warn('Live navigation GPS watch error:', err.message);
-          if (err.code === 1) {
+          if (err.code === 1 && isDriverDevice) {
             setNavGpsStatus('denied');
           }
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 1000 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
       );
     }
 
@@ -5632,13 +6040,14 @@ export default function App() {
     };
   }, [navigationActive, activeHireRequest?.id, currentUid]);
 
-  // Apply real DB driver coordinate updates synced via hireRequests snapshot for non-driver viewer
+  // Apply real DB coordinate updates synced via hireRequests snapshot
   useEffect(() => {
     if (!navigationActive || !activeHireRequest) return;
     const activeUid = currentUid || auth.currentUser?.uid;
     const isDriverDevice = Boolean(activeUid && activeHireRequest.serviceProviderId === activeUid);
-    if (isDriverDevice) return;
+    const isClientDevice = Boolean(activeUid && activeHireRequest.clientId === activeUid);
     if (
+      !isDriverDevice &&
       typeof activeHireRequest.driverLat === 'number' &&
       typeof activeHireRequest.driverLng === 'number' &&
       isFinite(activeHireRequest.driverLat) &&
@@ -5651,6 +6060,15 @@ export default function App() {
         activeHireRequest.driverSpeedKmh ?? null
       );
     }
+    if (
+      !isClientDevice &&
+      typeof activeHireRequest.clientLat === 'number' &&
+      typeof activeHireRequest.clientLng === 'number' &&
+      isFinite(activeHireRequest.clientLat) &&
+      isFinite(activeHireRequest.clientLng)
+    ) {
+      applyRealClientGpsTelemetry(activeHireRequest.clientLat, activeHireRequest.clientLng, null, null);
+    }
   }, [
     navigationActive,
     activeHireRequest?.id,
@@ -5658,6 +6076,8 @@ export default function App() {
     activeHireRequest?.driverLng,
     activeHireRequest?.driverHeading,
     activeHireRequest?.driverSpeedKmh,
+    activeHireRequest?.clientLat,
+    activeHireRequest?.clientLng,
     currentUid
   ]);
 
@@ -6364,19 +6784,24 @@ export default function App() {
     const timer = setTimeout(() => {
       if (!mapContainerRef.current) return;
 
-      const initialCenter = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
-        ? userLatLng
+      const latestRealLoc = userLatLngRef.current;
+      const initialCenter = latestRealLoc && isFinite(latestRealLoc[0]) && isFinite(latestRealLoc[1])
+        ? latestRealLoc
         : defaultCenter;
 
       if (!mapInstanceRef.current) {
-        const focusCenter = pendingMapFocusRef.current && isFinite(pendingMapFocusRef.current[0]) && isFinite(pendingMapFocusRef.current[1])
+        const hasPending = Boolean(pendingMapFocusRef.current && isFinite(pendingMapFocusRef.current[0]) && isFinite(pendingMapFocusRef.current[1]));
+        const focusCenter = hasPending && pendingMapFocusRef.current
           ? pendingMapFocusRef.current
           : initialCenter;
         const map = L.map(mapContainerRef.current, {
           zoomControl: false,
           attributionControl: false,
-        }).setView(focusCenter, pendingMapFocusRef.current ? 16 : defaultZoom);
+        }).setView(focusCenter, hasPending ? 16 : (latestRealLoc ? 15 : defaultZoom));
         pendingMapFocusRef.current = null;
+        if (latestRealLoc && !hasPending) {
+          hasCenteredOnRealGpsRef.current = true;
+        }
 
         const tileUrl = isSatellite
           ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
@@ -6401,7 +6826,22 @@ export default function App() {
           try {
             mapInstanceRef.current.setView(focusTarget, 16);
           } catch {}
+        } else if (latestRealLoc && !hasCenteredOnRealGpsRef.current && !navigationActiveRef.current) {
+          hasCenteredOnRealGpsRef.current = true;
+          try {
+            mapInstanceRef.current.setView(latestRealLoc, 15);
+          } catch {}
         }
+      }
+
+      if (latestRealLoc && isFinite(latestRealLoc[0]) && isFinite(latestRealLoc[1])) {
+        applyUserLocationFixRef.current(
+          latestRealLoc[0],
+          latestRealLoc[1],
+          userLocationAccuracyRef.current ?? 25,
+          userLocationSourceRef.current || 'gps',
+          false
+        );
       }
 
       updateAllMapMarkersRef.current();
@@ -6843,34 +7283,61 @@ export default function App() {
   useEffect(() => {
     if (markerRef.current && userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
       const avatarHtml = userProfile.selfieUrl
-        ? `<img src="${String(userProfile.selfieUrl).replace(/"/g, '&quot;')}" style="position: relative; z-index: 2; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid #ffffff; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0; display: block;" />`
-        : `<div style="position: relative; z-index: 2; width: 36px; height: 36px; background-color: #2563eb; color: white; border: 2px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0;">${initials}</div>`;
+        ? `<img src="${String(userProfile.selfieUrl).replace(/"/g, '&quot;')}" style="position: relative; z-index: 2; width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 2.5px solid #ffffff; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.32); flex-shrink: 0; display: block;" />`
+        : `<div style="position: relative; z-index: 2; width: 38px; height: 38px; background-color: #2563eb; color: white; border: 2.5px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.32); flex-shrink: 0;">${initials}</div>`;
 
       const userBadgeHtml = isUserProfileVerifiedBadge ? buildGreenVerifiedBadgeHtml(15, 1) : '';
       const customIcon = L.divIcon({
         className: 'custom-user-location-marker',
         html: `
-          <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px;">
-            <div style="position: absolute; width: 48px; height: 48px; background-color: #3b82f6; border-radius: 50%; opacity: 0.3; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+          <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 46px; height: 46px;">
+            <div style="position: absolute; width: 46px; height: 46px; background-color: rgba(59, 130, 246, 0.22); border-radius: 50%; border: 1.5px solid rgba(59, 130, 246, 0.45);"></div>
             ${avatarHtml}
             ${userBadgeHtml}
           </div>
         `,
-        iconSize: [48, 48],
-        iconAnchor: [24, 24],
+        iconSize: [46, 46],
+        iconAnchor: [23, 23],
       });
       markerRef.current.setIcon(customIcon);
       markerRef.current.bindPopup(`<b>Your Location (${userProfile.name} ${userProfile.surname})</b>`);
     }
   }, [userProfile.selfieUrl, userProfile.name, userProfile.surname, initials, userLatLng, isUserProfileVerifiedBadge]);
 
-  // Geolocation tracking with user's face selfie logo on map marker
+  // Real-time Geolocation tracking + profile address geocode fallback (never silently stuck on London)
   useEffect(() => {
-    if (!navigator.geolocation) return;
+    let disposed = false;
 
-    const updateMapMarker = (lat: number, lng: number, accuracy: number, panTo = false) => {
-      if (!isFinite(lat) || !isFinite(lng)) return;
+    const applyUserLocationFix = (
+      lat: number,
+      lng: number,
+      accuracy: number,
+      source: 'gps' | 'profile_geocode',
+      forcePan = false
+    ) => {
+      if (disposed || !isFinite(lat) || !isFinite(lng)) return;
+      const validAccuracy = isFinite(accuracy) && accuracy > 0 ? accuracy : 25;
+
+      // Never overwrite real GPS with a coarse profile geocode
+      if (source === 'profile_geocode' && userLocationSourceRef.current === 'gps') {
+        return;
+      }
+      // Reject noisy coarse cell/IP GPS (> 250m) if we already hold a sharper GPS fix (<= 80m)
+      if (
+        source === 'gps' &&
+        validAccuracy > 250 &&
+        userLocationSourceRef.current === 'gps' &&
+        userLocationAccuracyRef.current !== null &&
+        userLocationAccuracyRef.current <= 80
+      ) {
+        return;
+      }
+
       const latLng: [number, number] = [lat, lng];
+      const wasFirstRealGps = source === 'gps' && userLocationSourceRef.current !== 'gps';
+      userLocationSourceRef.current = source;
+      userLocationAccuracyRef.current = validAccuracy;
+      userLatLngRef.current = latLng;
       setUserLatLng(latLng);
 
       if (!mapInstanceRef.current) return;
@@ -6881,21 +7348,21 @@ export default function App() {
         : 'OM';
 
       const avatarHtml = currentProfile.selfieUrl
-        ? `<img src="${String(currentProfile.selfieUrl).replace(/"/g, '&quot;')}" style="position: relative; z-index: 2; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid #ffffff; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0; display: block;" />`
-        : `<div style="position: relative; z-index: 2; width: 36px; height: 36px; background-color: #2563eb; color: white; border: 2px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.3); flex-shrink: 0;">${currentInitials}</div>`;
+        ? `<img src="${String(currentProfile.selfieUrl).replace(/"/g, '&quot;')}" style="position: relative; z-index: 2; width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 2.5px solid #ffffff; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.32); flex-shrink: 0; display: block;" />`
+        : `<div style="position: relative; z-index: 2; width: 38px; height: 38px; background-color: #2563eb; color: white; border: 2.5px solid #ffffff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.32); flex-shrink: 0;">${currentInitials}</div>`;
 
       const userBadgeHtml = userVerifiedRef.current ? buildGreenVerifiedBadgeHtml(15, 1) : '';
       const customIcon = L.divIcon({
         className: 'custom-user-location-marker',
         html: `
-          <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px;">
-            <div style="position: absolute; width: 48px; height: 48px; background-color: #3b82f6; border-radius: 50%; opacity: 0.3; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+          <div style="position: relative; display: flex; align-items: center; justify-content: center; width: 46px; height: 46px;">
+            <div style="position: absolute; width: 46px; height: 46px; background-color: rgba(59, 130, 246, 0.22); border-radius: 50%; border: 1.5px solid rgba(59, 130, 246, 0.45);"></div>
             ${avatarHtml}
             ${userBadgeHtml}
           </div>
         `,
-        iconSize: [48, 48],
-        iconAnchor: [24, 24],
+        iconSize: [46, 46],
+        iconAnchor: [23, 23],
       });
 
       if (markerRef.current) {
@@ -6913,7 +7380,6 @@ export default function App() {
         markerRef.current = marker;
       }
 
-      const validAccuracy = isFinite(accuracy) && accuracy > 0 ? accuracy : 25;
       if (accuracyCircleRef.current) {
         accuracyCircleRef.current.setLatLng(latLng);
         accuracyCircleRef.current.setRadius(validAccuracy);
@@ -6925,7 +7391,7 @@ export default function App() {
           radius: validAccuracy,
           color: '#3b82f6',
           fillColor: '#3b82f6',
-          fillOpacity: 0.15,
+          fillOpacity: 0.14,
           weight: 1,
         });
         if (!navigationActiveRef.current) {
@@ -6934,75 +7400,106 @@ export default function App() {
         accuracyCircleRef.current = circle;
       }
 
-      if (panTo && activeTabRef.current === 'gigs') {
+      const shouldAutoCenter =
+        activeTabRef.current === 'gigs' &&
+        !navigationActiveRef.current &&
+        (forcePan || !hasCenteredOnRealGpsRef.current || wasFirstRealGps);
+
+      if (shouldAutoCenter) {
+        hasCenteredOnRealGpsRef.current = true;
         try {
           const size = map.getSize();
           if (size && size.x > 50 && size.y > 50) {
-            map.flyTo(latLng, 16, { animate: true, duration: 1.5 });
+            map.flyTo(latLng, 15, { animate: true, duration: 1.0 });
           } else {
-            map.setView(latLng, 16);
+            map.setView(latLng, 15);
           }
         } catch {
           try {
-            map.setView(latLng, 16);
+            map.setView(latLng, 15);
           } catch {}
         }
       }
     };
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        if (isFinite(lat) && isFinite(lng)) {
-          updateMapMarker(lat, lng, pos.coords.accuracy, true);
-          const alreadyDone = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('osm_gps_reverse_done') === 'true';
-          if (!hasReverseGeocodedGpsRef.current && !alreadyDone && localStorage.getItem('osm_currency_manual') !== 'true') {
-            hasReverseGeocodedGpsRef.current = true;
-            try { sessionStorage.setItem('osm_gps_reverse_done', 'true'); } catch {}
-            fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`)
-              .then(res => res.json())
-              .then(data => {
-                const cCode = data?.address?.country_code;
-                const cName = data?.address?.country;
-                if (cCode) {
-                  applyDetectedCountry(cCode, cName, false);
-                }
-              })
-              .catch(() => {});
-          }
-        }
-      },
-      (err) => {
-        console.warn('Geolocation error:', err.message);
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
-    );
+    applyUserLocationFixRef.current = applyUserLocationFix;
 
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        if (typeof pos.coords.speed === 'number' && isFinite(pos.coords.speed) && pos.coords.speed >= 0) {
-          gpsSpeedKmhRef.current = pos.coords.speed * 3.6;
+    let watchId: number | null = null;
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      void (async () => {
+        const fix = await requestFreshDeviceLocation();
+        if (disposed || !fix) return;
+        gpsSpeedKmhRef.current = fix.speedKmh;
+        gpsHeadingRef.current = fix.heading;
+        applyUserLocationFix(fix.lat, fix.lng, fix.accuracy, 'gps', true);
+
+        const alreadyDone = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('osm_gps_reverse_done') === 'true';
+        if (!hasReverseGeocodedGpsRef.current && !alreadyDone && localStorage.getItem('osm_currency_manual') !== 'true') {
+          hasReverseGeocodedGpsRef.current = true;
+          try { sessionStorage.setItem('osm_gps_reverse_done', 'true'); } catch {}
+          fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${fix.lat}&lon=${fix.lng}&addressdetails=1`)
+            .then(res => res.json())
+            .then(data => {
+              const cCode = data?.address?.country_code;
+              const cName = data?.address?.country;
+              if (cCode) {
+                applyDetectedCountry(cCode, cName, false);
+              }
+            })
+            .catch(() => {});
         }
-        if (typeof pos.coords.heading === 'number' && isFinite(pos.coords.heading)) {
-          gpsHeadingRef.current = pos.coords.heading;
-        }
-        if (isFinite(lat) && isFinite(lng)) {
-          updateMapMarker(lat, lng, pos.coords.accuracy, false);
-        }
-      },
-      (err) => {
-        console.warn('Watch position error:', err.message);
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
-    );
+      })();
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          if (typeof pos.coords.speed === 'number' && isFinite(pos.coords.speed) && pos.coords.speed >= 0) {
+            gpsSpeedKmhRef.current = pos.coords.speed * 3.6;
+          }
+          if (typeof pos.coords.heading === 'number' && isFinite(pos.coords.heading)) {
+            gpsHeadingRef.current = pos.coords.heading;
+          }
+          if (isFinite(lat) && isFinite(lng)) {
+            applyUserLocationFix(lat, lng, pos.coords.accuracy, 'gps', false);
+          }
+        },
+        (err) => {
+          console.warn('Watch position error:', err.message);
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      );
+    }
 
     return () => {
-      navigator.geolocation.clearWatch(watchId);
+      disposed = true;
+      if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
     };
   }, []);
+
+  // Fallback: if GPS has not resolved yet, geocode user's saved Profile address so map is in their real city instead of London
+  useEffect(() => {
+    const locText = userProfile.location?.trim();
+    if (!locText || locText.length < 3) return;
+    if (userLocationSourceRef.current === 'gps') return;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled || userLocationSourceRef.current === 'gps') return;
+      const coords = await geocodeAddressTextToLatLng(locText);
+      const latestSource = userLocationSourceRef.current as 'gps' | 'profile_geocode' | null;
+      if (!cancelled && coords && latestSource !== 'gps') {
+        applyUserLocationFixRef.current(coords[0], coords[1], 250, 'profile_geocode', false);
+      }
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [userProfile.location]);
 
   const handleMapSearchInputChange = async (val: string) => {
     setSearchQuery(val);
@@ -7463,9 +7960,10 @@ export default function App() {
     }, 260);
   };
 
-  const handleAutoDetectGigLocation = () => {
+  const handleAutoDetectGigLocation = async () => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      setSuccessMessage('Geolocation is not supported by your browser.');
+      setSuccessModalOpen(true);
       return;
     }
     if (locationDebounceRef.current) {
@@ -7477,34 +7975,33 @@ export default function App() {
       locationAbortRef.current = null;
     }
     setIsAutoDetectingGigLoc(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        setSelectedGigCoords({ lat: latitude, lng: longitude });
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
-          const data = await res.json();
-          if (data && data.display_name) {
-            setLocationInput(data.display_name);
-          } else {
-            setLocationInput(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          }
-          setLocationSuggestions([]);
-          setLocationSearchPerformed(false);
-          setLocationSuggestionsFailed(false);
-          setIsLoadingLocationSuggestions(false);
-        } catch {
-          setLocationInput(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-        } finally {
-          setIsAutoDetectingGigLoc(false);
+    try {
+      const fix = await requestFreshDeviceLocation();
+      if (!fix) {
+        setSuccessMessage('Unable to retrieve your current GPS location. Please enable location permission.');
+        setSuccessModalOpen(true);
+        return;
+      }
+      applyUserLocationFixRef.current(fix.lat, fix.lng, fix.accuracy, 'gps', false);
+      setSelectedGigCoords({ lat: fix.lat, lng: fix.lng });
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${fix.lat}&lon=${fix.lng}&addressdetails=1`);
+        const data = await res.json();
+        if (data && data.display_name) {
+          setLocationInput(data.display_name);
+        } else {
+          setLocationInput(`${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`);
         }
-      },
-      () => {
-        alert('Unable to retrieve your current location.');
-        setIsAutoDetectingGigLoc(false);
-      },
-      { enableHighAccuracy: true }
-    );
+        setLocationSuggestions([]);
+        setLocationSearchPerformed(false);
+        setLocationSuggestionsFailed(false);
+        setIsLoadingLocationSuggestions(false);
+      } catch {
+        setLocationInput(`${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`);
+      }
+    } finally {
+      setIsAutoDetectingGigLoc(false);
+    }
   };
 
   const handleProfileLocationInputChange = async (val: string) => {
@@ -7523,45 +8020,44 @@ export default function App() {
   };
 
   // Auto-set location automatically in profile feature via GPS & Reverse Geocoding
-  const handleAutoDetectLocation = () => {
+  const handleAutoDetectLocation = async () => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      setSuccessMessage('Geolocation is not supported by your browser.');
+      setSuccessModalOpen(true);
       return;
     }
 
     setIsAutoDetecting(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
-          const data = await res.json();
-          if (data?.address?.country_code && localStorage.getItem('osm_currency_manual') !== 'true') {
-            applyDetectedCountry(data.address.country_code, data.address.country, false);
-          }
-          if (data && data.display_name) {
-            setProfileForm(prev => ({
-              ...prev,
-              location: data.display_name,
-              ...(data?.address?.country_code ? { countryCode: String(data.address.country_code).toUpperCase(), countryName: data.address.country || '' } : {})
-            }));
-          } else {
-            setProfileForm(prev => ({ ...prev, location: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}` }));
-          }
-        } catch (err) {
-          console.error('Reverse geocode error:', err);
-          setProfileForm(prev => ({ ...prev, location: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}` }));
-        } finally {
-          setIsAutoDetecting(false);
+    try {
+      const fix = await requestFreshDeviceLocation();
+      if (!fix) {
+        setSuccessMessage('Unable to retrieve your GPS location. Please enable location permission.');
+        setSuccessModalOpen(true);
+        return;
+      }
+      applyUserLocationFixRef.current(fix.lat, fix.lng, fix.accuracy, 'gps', false);
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${fix.lat}&lon=${fix.lng}&addressdetails=1`);
+        const data = await res.json();
+        if (data?.address?.country_code && localStorage.getItem('osm_currency_manual') !== 'true') {
+          applyDetectedCountry(data.address.country_code, data.address.country, false);
         }
-      },
-      (err) => {
-        console.error(err);
-        alert('Unable to retrieve your location.');
-        setIsAutoDetecting(false);
-      },
-      { enableHighAccuracy: true }
-    );
+        if (data && data.display_name) {
+          setProfileForm(prev => ({
+            ...prev,
+            location: data.display_name,
+            ...(data?.address?.country_code ? { countryCode: String(data.address.country_code).toUpperCase(), countryName: data.address.country || '' } : {})
+          }));
+        } else {
+          setProfileForm(prev => ({ ...prev, location: `${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}` }));
+        }
+      } catch (err) {
+        console.error('Reverse geocode error:', err);
+        setProfileForm(prev => ({ ...prev, location: `${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}` }));
+      }
+    } finally {
+      setIsAutoDetecting(false);
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -7614,12 +8110,12 @@ export default function App() {
 
     let lat = selectedGigCoords
       ? selectedGigCoords.lat
-      : (editingService ? editingService.lat : (userLatLng ? userLatLng[0] : defaultCenter[0]));
+      : (editingService && isFinite(Number(editingService.lat)) ? Number(editingService.lat) : NaN);
     let lng = selectedGigCoords
       ? selectedGigCoords.lng
-      : (editingService ? editingService.lng : (userLatLng ? userLatLng[1] : defaultCenter[1]));
+      : (editingService && isFinite(Number(editingService.lng)) ? Number(editingService.lng) : NaN);
 
-    const shouldGeocode = !selectedGigCoords && (!editingService || locationInput.trim() !== editingService.location);
+    const shouldGeocode = !selectedGigCoords && (!editingService || locationInput.trim() !== editingService.location || !isFinite(lat) || !isFinite(lng));
     if (shouldGeocode) {
       const geoController = new AbortController();
       const geoTimer = setTimeout(() => geoController.abort(), 5000);
@@ -7638,6 +8134,21 @@ export default function App() {
       } finally {
         clearTimeout(geoTimer);
       }
+    }
+
+    if (!isFinite(lat) || !isFinite(lng)) {
+      const resolvedBest = await resolveBestCurrentUserLatLng(false);
+      if (resolvedBest) {
+        lat = resolvedBest[0];
+        lng = resolvedBest[1];
+      }
+    }
+
+    if (!isFinite(lat) || !isFinite(lng)) {
+      setIsCreating(false);
+      setSuccessMessage('Please select a suggested location or tap Auto-Detect GPS so we can place your listing accurately.');
+      setSuccessModalOpen(true);
+      return;
     }
 
     if (editingService) {
@@ -7888,11 +8399,15 @@ export default function App() {
       return;
     }
     setApplyingGigId(gig.id);
+    const clientLocation = await resolveBestCurrentUserLatLng(false);
+    if (!clientLocation) {
+      setApplyingGigId(null);
+      setSuccessMessage('Unable to detect your location. Please enable GPS access or save your address in Profile first.');
+      setSuccessModalOpen(true);
+      return;
+    }
     setHiredService(gig);
     setWaitingForAccept(true);
-    const clientLocation: [number, number] = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
-      ? userLatLng
-      : defaultCenter;
     const nowIso = new Date().toISOString();
     const applicantName = `${userProfile.name} ${userProfile.surname}`.trim() || 'Seeker';
     const gigDestination = gig.location || 'GiG Location';
@@ -7944,7 +8459,8 @@ export default function App() {
       console.warn('Error applying to gig:', err);
       setWaitingForAccept(false);
       setHiredService(null);
-      alert('Could not submit your application right now. Please try again.');
+      setSuccessMessage('Could not submit your application right now. Please try again.');
+      setSuccessModalOpen(true);
     } finally {
       setApplyingGigId(null);
     }
@@ -7957,30 +8473,37 @@ export default function App() {
     }
     const activeUserId = currentUid || auth.currentUser?.uid;
     if (service.userId && service.userId === activeUserId) {
-      alert('You cannot hire your own service.');
+      setSuccessMessage('You cannot hire your own service.');
+      setSuccessModalOpen(true);
       return;
     }
     if (service.isOnline === false) {
-      alert('This service is currently offline and unavailable for hire.');
+      setSuccessMessage('This service is currently offline and unavailable for hire.');
+      setSuccessModalOpen(true);
       return;
     }
     if (userProfile.isFrozen && !isMainAdmin) {
       setActiveTab('profile');
-      alert(userProfile.frozenReason || `Your account is frozen after receiving 3 warnings. Contact ${MAIN_ADMIN_DISPLAY_NAME} to review.`);
+      setSuccessMessage(userProfile.frozenReason || `Your account is frozen after receiving 3 warnings. Contact ${MAIN_ADMIN_DISPLAY_NAME} to review.`);
+      setSuccessModalOpen(true);
       return;
     }
     if (!userProfile.isVerified) {
       setActiveTab('profile');
-      alert('Please sign in and verify your profile with a face selfie first before hiring services.');
+      setSuccessMessage('Please sign in and verify your profile with a face selfie first before hiring services.');
+      setSuccessModalOpen(true);
+      return;
+    }
+
+    const clientLocation = await resolveBestCurrentUserLatLng(false);
+    if (!clientLocation) {
+      setSuccessMessage('Unable to detect your live location. Please enable GPS access or save your address in Profile first.');
+      setSuccessModalOpen(true);
       return;
     }
 
     setHiredService(service);
     setWaitingForAccept(true);
-
-    const clientLocation: [number, number] = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
-      ? userLatLng
-      : defaultCenter;
 
     const userDestination = userProfile.location || service.location || 'Client Destination';
 
@@ -8225,7 +8748,7 @@ export default function App() {
     }
   };
 
-  const handleCenterUser = () => {
+  const handleCenterUser = async () => {
     setSearchedAreaFilter(null);
     setSearchedLocationResultsOpen(false);
     setSearchedLocationPrompt(null);
@@ -8234,47 +8757,44 @@ export default function App() {
       searchAreaMarkerRef.current = null;
     }
 
-    if (userLatLng && mapInstanceRef.current && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
+    const centerOnCoords = (coords: [number, number]) => {
+      if (!mapInstanceRef.current || !isFinite(coords[0]) || !isFinite(coords[1])) return;
       try {
         const size = mapInstanceRef.current.getSize();
         if (size && size.x > 50 && size.y > 50) {
-          mapInstanceRef.current.flyTo(userLatLng, 16, { animate: true, duration: 1.5 });
+          mapInstanceRef.current.flyTo(coords, 16, { animate: true, duration: 1.0 });
         } else {
-          mapInstanceRef.current.setView(userLatLng, 16);
+          mapInstanceRef.current.setView(coords, 16);
         }
       } catch {
-        mapInstanceRef.current.setView(userLatLng, 16);
+        mapInstanceRef.current.setView(coords, 16);
       }
       if (markerRef.current) {
         markerRef.current.openPopup();
       }
-    } else {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          if (isFinite(lat) && isFinite(lng)) {
-            const latLng: [number, number] = [lat, lng];
-            setUserLatLng(latLng);
-            if (mapInstanceRef.current) {
-              try {
-                const size = mapInstanceRef.current.getSize();
-                if (size && size.x > 50 && size.y > 50) {
-                  mapInstanceRef.current.flyTo(latLng, 16, { animate: true, duration: 1.5 });
-                } else {
-                  mapInstanceRef.current.setView(latLng, 16);
-                }
-              } catch {
-                mapInstanceRef.current.setView(latLng, 16);
-              }
-            }
-          }
-        },
-        () => {
-          alert('Unable to retrieve your current location.');
-        },
-        { enableHighAccuracy: true }
-      );
+    };
+
+    const existing = userLatLngRef.current;
+    if (existing && isFinite(existing[0]) && isFinite(existing[1])) {
+      centerOnCoords(existing);
+    }
+
+    // Always request a fresh real GPS fix so Center-Me updates stale coordinates accurately
+    const freshFix = await requestFreshDeviceLocation();
+    if (freshFix) {
+      applyUserLocationFixRef.current(freshFix.lat, freshFix.lng, freshFix.accuracy, 'gps', true);
+      centerOnCoords([freshFix.lat, freshFix.lng]);
+      return;
+    }
+
+    if (!existing) {
+      const resolved = await resolveBestCurrentUserLatLng(false);
+      if (resolved) {
+        centerOnCoords(resolved);
+      } else {
+        setSuccessMessage('Unable to retrieve your current GPS location. Please enable location permission or set your address in Profile.');
+        setSuccessModalOpen(true);
+      }
     }
   };
 
@@ -8590,9 +9110,10 @@ export default function App() {
     setMarketLocationInputFocused(false);
   };
 
-  const handleAutoDetectMarketLocation = () => {
+  const handleAutoDetectMarketLocation = async () => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      setSuccessMessage('Geolocation is not supported by your browser.');
+      setSuccessModalOpen(true);
       return;
     }
     if (marketLocationDebounceRef.current) {
@@ -8604,40 +9125,37 @@ export default function App() {
       marketLocationAbortRef.current = null;
     }
     setIsAutoDetectingMarketLoc(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        if (isFinite(latitude) && isFinite(longitude)) {
-          setMarketLat(latitude);
-          setMarketLng(longitude);
+    try {
+      const fix = await requestFreshDeviceLocation();
+      if (!fix) {
+        setSuccessMessage('Unable to retrieve your current GPS location. Please enable location permission.');
+        setSuccessModalOpen(true);
+        return;
+      }
+      applyUserLocationFixRef.current(fix.lat, fix.lng, fix.accuracy, 'gps', false);
+      setMarketLat(fix.lat);
+      setMarketLng(fix.lng);
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${fix.lat}&lon=${fix.lng}&addressdetails=1`);
+        const data = await res.json();
+        if (data?.address?.country_code && localStorage.getItem('osm_currency_manual') !== 'true') {
+          applyDetectedCountry(data.address.country_code, data.address.country, false);
         }
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`);
-          const data = await res.json();
-          if (data?.address?.country_code && localStorage.getItem('osm_currency_manual') !== 'true') {
-            applyDetectedCountry(data.address.country_code, data.address.country, false);
-          }
-          if (data && data.display_name) {
-            setMarketLocation(data.display_name);
-          } else {
-            setMarketLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          }
-          setMarketLocationSuggestions([]);
-          setIsLoadingMarketLocationSuggestions(false);
-          setMarketLocationSearchPerformed(false);
-          setMarketLocationInputFocused(false);
-        } catch {
-          setMarketLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-        } finally {
-          setIsAutoDetectingMarketLoc(false);
+        if (data && data.display_name) {
+          setMarketLocation(data.display_name);
+        } else {
+          setMarketLocation(`${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`);
         }
-      },
-      () => {
-        alert('Unable to retrieve your current location.');
-        setIsAutoDetectingMarketLoc(false);
-      },
-      { enableHighAccuracy: true }
-    );
+        setMarketLocationSuggestions([]);
+        setIsLoadingMarketLocationSuggestions(false);
+        setMarketLocationSearchPerformed(false);
+        setMarketLocationInputFocused(false);
+      } catch {
+        setMarketLocation(`${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}`);
+      }
+    } finally {
+      setIsAutoDetectingMarketLoc(false);
+    }
   };
 
   const handleViewListingOnMap = async (item: MarketListing) => {
@@ -8843,13 +9361,26 @@ export default function App() {
 
       if (decision === 'accepted' && req.requestType === 'buy') {
         const listing = marketListings.find(m => m.id === req.listingId);
-        const ownerLat = listing && isFinite(Number(listing.lat)) && Number(listing.lat) !== 0
-          ? Number(listing.lat)
-          : (userLatLng && isFinite(userLatLng[0]) ? userLatLng[0] : defaultCenter[0]);
-        const ownerLng = listing && isFinite(Number(listing.lng)) && Number(listing.lng) !== 0
-          ? Number(listing.lng)
-          : (userLatLng && isFinite(userLatLng[1]) ? userLatLng[1] : defaultCenter[1]);
+        let ownerLat = listing && isFinite(Number(listing.lat)) && Number(listing.lat) !== 0 ? Number(listing.lat) : NaN;
+        let ownerLng = listing && isFinite(Number(listing.lng)) && Number(listing.lng) !== 0 ? Number(listing.lng) : NaN;
         const ownerDestination = listing?.location || req.listingLocation || userProfile.location || 'Item Owner Location';
+        if (!isFinite(ownerLat) || !isFinite(ownerLng)) {
+          const resolvedOwner = await resolveBestCurrentUserLatLng(false);
+          if (resolvedOwner) {
+            ownerLat = resolvedOwner[0];
+            ownerLng = resolvedOwner[1];
+          } else if (ownerDestination) {
+            const geocodedOwner = await geocodeAddressTextToLatLng(ownerDestination);
+            if (geocodedOwner) {
+              ownerLat = geocodedOwner[0];
+              ownerLng = geocodedOwner[1];
+            }
+          }
+        }
+        if (!isFinite(ownerLat) || !isFinite(ownerLng)) {
+          ownerLat = defaultCenter[0];
+          ownerLng = defaultCenter[1];
+        }
 
         let buyerStartLat = typeof req.buyerLat === 'number' && isFinite(req.buyerLat) ? req.buyerLat : ownerLat;
         let buyerStartLng = typeof req.buyerLng === 'number' && isFinite(req.buyerLng) ? req.buyerLng : ownerLng;
@@ -8973,9 +9504,16 @@ export default function App() {
       }
 
       if (!isFinite(resolvedLat) || !isFinite(resolvedLng)) {
-        const fallback = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]) ? userLatLng : defaultCenter;
-        resolvedLat = fallback[0];
-        resolvedLng = fallback[1];
+        const resolvedBest = await resolveBestCurrentUserLatLng(false);
+        if (resolvedBest) {
+          resolvedLat = resolvedBest[0];
+          resolvedLng = resolvedBest[1];
+        } else {
+          setIsSavingMarket(false);
+          setSuccessMessage('Please choose a suggested location or tap Auto-Detect GPS so your item appears at the right map location.');
+          setSuccessModalOpen(true);
+          return;
+        }
       }
 
       const formattedPriceForSave = normalizeSellingPriceForSave(marketPriceOrReward, activeCurrency);
@@ -10241,7 +10779,7 @@ export default function App() {
                       </div>
                       <div style={{ fontSize: '10.5px', color: '#93c5fd', fontWeight: 600, marginTop: '2px' }}>
                         {navStepDistanceLabel ? `In ${navStepDistanceLabel}` : remainingDistance}
-                        {navSpeedKmh !== null ? ` • ${navSpeedKmh} km/h` : ''}
+                        {navDriverIsMoving && navSpeedKmh !== null && navSpeedKmh >= 2 ? ` • ${navSpeedKmh} km/h` : ' • Stationary'}
                       </div>
                     </div>
                   </div>

@@ -142,29 +142,13 @@ body,
   }
 }
 
-@keyframes navCarDriveBob {
-  0%, 100% { transform: translateY(0px) scale(1); }
-  50% { transform: translateY(-1.5px) scale(1.03); }
-}
-
-@keyframes navCarHeadlightPulse {
-  0%, 100% { opacity: 0.72; transform: scaleX(1); }
-  50% { opacity: 0.98; transform: scaleX(1.16); }
-}
-
 .nav-car-rotator {
-  transition: transform 0.65s linear;
+  transition: transform 0.45s ease-out;
   transform-origin: center center;
 }
 
-.nav-car-body-driving {
-  animation: navCarDriveBob 0.55s ease-in-out infinite;
-  transform-origin: center center;
-}
-
-.nav-car-beams {
-  animation: navCarHeadlightPulse 0.9s ease-in-out infinite;
-  transform-origin: left center;
+.nav-user-moving-badge {
+  transition: opacity 0.25s ease, transform 0.45s ease-out;
 }
 
 @keyframes gigPinGreenGlow {
@@ -214,8 +198,6 @@ button, a, input, select, textarea {
 
 @media (prefers-reduced-motion: reduce) {
   .splash-motion-layer,
-  .nav-car-body-driving,
-  .nav-car-beams,
   .gig-green-glow,
   .festive-glow {
     animation: none !important;
