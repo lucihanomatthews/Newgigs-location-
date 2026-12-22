@@ -1,5 +1,5 @@
 import { type User as SupabaseUser } from '@supabase/supabase-js';
-import { isSupabaseConfigured, missingSupabaseEnvVars, supabase } from './supabase';
+import { isSupabaseConfigured, supabase } from './supabase';
 
 export interface DbRef {
   path: string;
@@ -72,10 +72,9 @@ function mapSupabaseUser(user: SupabaseUser | null): AppAuthUser | null {
   };
 }
 
-// Local Storage Fallback & Offline Cache Helpers
 function getLocalAuthUser(): AppAuthUser | null {
   try {
-    const raw = localStorage.getItem('osm_auth_current_user');
+    const raw = localStorage.getItem('osm_current_auth_user');
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -85,9 +84,9 @@ function getLocalAuthUser(): AppAuthUser | null {
 function setLocalAuthUser(user: AppAuthUser | null) {
   try {
     if (user) {
-      localStorage.setItem('osm_auth_current_user', JSON.stringify(user));
+      localStorage.setItem('osm_current_auth_user', JSON.stringify(user));
     } else {
-      localStorage.removeItem('osm_auth_current_user');
+      localStorage.removeItem('osm_current_auth_user');
     }
   } catch {}
 }
@@ -113,7 +112,7 @@ function removeLocalDoc(path: string) {
   } catch {}
 }
 
-function getAllLocalDocsForTable(table: string): Array<{ id: string; data: any }> {
+function Zs(table: string): Array<{ id: string; data: any }> {
   const items: Array<{ id: string; data: any }> = [];
   const prefix = `osm_db_${table}/`;
   try {
@@ -151,10 +150,10 @@ export const db = {};
 
 export function onAuthStateChanged(_authObj: any, callback: (user: AppAuthUser | null) => void) {
   localAuthListeners.add(callback);
-  const current = auth.currentUser || getLocalAuthUser();
-  callback(current);
 
-  if (!supabase) {
+  if (!supabase || !isSupabaseConfigured) {
+    const current = auth.currentUser || getLocalAuthUser();
+    callback(current);
     return () => {
       localAuthListeners.delete(callback);
     };
@@ -171,9 +170,17 @@ export function onAuthStateChanged(_authObj: any, callback: (user: AppAuthUser |
         auth.currentUser = mapped;
         setLocalAuthUser(mapped);
         callback(mapped);
+      } else {
+        auth.currentUser = null;
+        setLocalAuthUser(null);
+        callback(null);
       }
     })
-    .catch(() => {});
+    .catch(() => {
+      if (!active) return;
+      const current = auth.currentUser || getLocalAuthUser();
+      callback(current);
+    });
 
   const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
     if (!active) return;
@@ -192,15 +199,7 @@ export function onAuthStateChanged(_authObj: any, callback: (user: AppAuthUser |
 
 export async function signInWithGoogleOAuth() {
   if (!supabase || !isSupabaseConfigured) {
-    const fallbackUser: AppAuthUser = {
-      uid: 'user_google_local',
-      email: 'member@local.app',
-      emailVerified: true,
-      isAnonymous: false,
-      displayName: 'Google Member',
-    };
-    notifyLocalAuth(fallbackUser);
-    return { user: fallbackUser };
+    throw new Error('Supabase is not configured. Please check your environment variables.');
   }
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
@@ -209,6 +208,7 @@ export async function signInWithGoogleOAuth() {
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
+      redirectTo: redirectTarget,
       queryParams: {
         prompt: 'select_account consent',
         access_type: 'offline',
@@ -220,7 +220,6 @@ export async function signInWithGoogleOAuth() {
   if (error) throw error;
 
   if (isInIframe && data?.url) {
-    // Escape iframe so Google OAuth screen does not get blocked by X-Frame-Options
     let navigated = false;
     try {
       if (window.top) {
@@ -247,184 +246,157 @@ export async function signOutUser(_authObj?: any) {
   }
 }
 
-export async function signUpWithEmailPassword(_authObj: any, email: string, password: string) {
-  const normEmail = email.trim().toLowerCase();
+export async function signUpWithEmailPassword(_authObj: any, email: string, password: string): Promise<{
+  user: AppAuthUser | null;
+  session: any;
+  needsEmailConfirmation: boolean;
+  alreadyRegistered: boolean;
+}> {
+  const cleanEmail = email.trim();
   if (!supabase || !isSupabaseConfigured) {
-    const fallbackUid = `user_${normEmail.replace(/[^a-z0-9]/g, '_').slice(0, 24)}`;
-    const localUser: AppAuthUser = {
-      uid: fallbackUid,
-      email: email.trim(),
-      emailVerified: true,
-      isAnonymous: false,
-    };
-    notifyLocalAuth(localUser);
-    return { user: localUser };
+    throw new Error('Supabase is not configured. Please check your environment variables.');
   }
 
-  try {
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      const errMsg = error.message || '';
-      // If Supabase free tier email rate limit or general request rate limit is hit:
-      if (/rate limit|rate exceeded|over_.*rate_limit|security purposes/i.test(errMsg)) {
-        console.warn('Supabase rate limit encountered on sign up, activating local session fallback:', errMsg);
-        const fallbackUid = `user_${normEmail.replace(/[^a-z0-9]/g, '_').slice(0, 24)}`;
-        const localUser: AppAuthUser = {
-          uid: fallbackUid,
-          email: email.trim(),
-          emailVerified: true,
-          isAnonymous: false,
-        };
-        notifyLocalAuth(localUser);
-        return { user: localUser };
-      }
-      throw error;
-    }
-    const mapped = mapSupabaseUser(data.user ?? null);
-    if (mapped) {
-      notifyLocalAuth(mapped);
-    }
-    return { user: mapped };
-  } catch (err: any) {
-    const msg = String(err?.message || '');
-    if (/rate limit|rate exceeded|over_.*rate_limit/i.test(msg)) {
-      console.warn('Supabase rate limit caught, activating local session fallback:', msg);
-      const fallbackUid = `user_${normEmail.replace(/[^a-z0-9]/g, '_').slice(0, 24)}`;
-      const localUser: AppAuthUser = {
-        uid: fallbackUid,
-        email: email.trim(),
-        emailVerified: true,
-        isAnonymous: false,
-      };
-      notifyLocalAuth(localUser);
-      return { user: localUser };
-    }
-    throw err;
+  const redirectTarget = typeof window !== 'undefined' ? window.location.origin : undefined;
+  const { data, error } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password,
+    options: redirectTarget ? { emailRedirectTo: redirectTarget } : undefined,
+  });
+
+  if (error) {
+    throw error;
   }
+
+  // Supabase returns an obfuscated user with empty identities if the email is already registered
+  const alreadyRegistered = Boolean(
+    data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0
+  );
+
+  if (alreadyRegistered) {
+    return {
+      user: null,
+      session: null,
+      needsEmailConfirmation: false,
+      alreadyRegistered: true,
+    };
+  }
+
+  const mapped = mapSupabaseUser(data.user);
+
+  // Only set active auth session if Supabase returned a real session (i.e. email confirmation disabled or auto-confirmed)
+  if (data.session && mapped) {
+    notifyLocalAuth(mapped);
+    return {
+      user: mapped,
+      session: data.session,
+      needsEmailConfirmation: false,
+      alreadyRegistered: false,
+    };
+  }
+
+  return {
+    user: mapped,
+    session: null,
+    needsEmailConfirmation: Boolean(data.user && !data.session),
+    alreadyRegistered: false,
+  };
 }
 
 export async function signInWithEmailPassword(_authObj: any, email: string, password: string) {
-  const normEmail = email.trim().toLowerCase();
+  const cleanEmail = email.trim();
   if (!supabase || !isSupabaseConfigured) {
-    const fallbackUid = `user_${normEmail.replace(/[^a-z0-9]/g, '_').slice(0, 24)}`;
-    const localUser: AppAuthUser = {
-      uid: fallbackUid,
-      email: email.trim(),
-      emailVerified: true,
-      isAnonymous: false,
-    };
-    notifyLocalAuth(localUser);
-    return { user: localUser };
+    throw new Error('Supabase is not configured. Please check your environment variables.');
   }
 
-  try {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      const errMsg = error.message || '';
-      if (/rate limit|rate exceeded|over_.*rate_limit|security purposes/i.test(errMsg)) {
-        console.warn('Supabase rate limit on sign in, falling back to cached user session:', errMsg);
-        const fallbackUid = `user_${normEmail.replace(/[^a-z0-9]/g, '_').slice(0, 24)}`;
-        const localUser: AppAuthUser = {
-          uid: fallbackUid,
-          email: email.trim(),
-          emailVerified: true,
-          isAnonymous: false,
-        };
-        notifyLocalAuth(localUser);
-        return { user: localUser };
-      }
-      throw error;
-    }
-    const mapped = mapSupabaseUser(data.user ?? null);
-    if (mapped) {
-      notifyLocalAuth(mapped);
-    }
-    return { user: mapped };
-  } catch (err: any) {
-    const msg = String(err?.message || '');
-    if (/rate limit|rate exceeded|over_.*rate_limit/i.test(msg)) {
-      console.warn('Supabase rate limit caught on sign in, activating local fallback:', msg);
-      const fallbackUid = `user_${normEmail.replace(/[^a-z0-9]/g, '_').slice(0, 24)}`;
-      const localUser: AppAuthUser = {
-        uid: fallbackUid,
-        email: email.trim(),
-        emailVerified: true,
-        isAnonymous: false,
-      };
-      notifyLocalAuth(localUser);
-      return { user: localUser };
-    }
-    throw err;
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password,
+  });
+  if (error) throw error;
+
+  const mapped = mapSupabaseUser(data.user);
+  if (mapped && data.session) {
+    notifyLocalAuth(mapped);
   }
+  return { user: mapped, session: data.session };
 }
 
-export function doc(_dbObj: any, collectionName: string, id: string): DbRef {
-  return { path: `${collectionName}/${id}`, collection: collectionName, id };
+export function doc(_dbObj: any, collection: string, id: string): DbRef {
+  return { path: `${collection}/${id}`, collection, id };
 }
 
 export function collection(_dbObj: any, collectionName: string): DbRef {
   return { path: collectionName, collection: collectionName };
 }
 
-export function query(colRef: DbRef, ...queryConstraints: DbQueryConstraint[]): DbRef {
-  return { ...colRef, constraints: queryConstraints };
+export function query(colRef: DbRef, ...constraints: DbQueryConstraint[]): DbRef {
+  return { ...colRef, constraints };
 }
 
 export function where(field: string, op: string, value: any): DbQueryConstraint {
   return { field, op, value };
 }
 
-export function limit(n: number): DbQueryConstraint {
-  return { limit: n };
+export function limit(l: number): DbQueryConstraint {
+  return { limit: l };
 }
 
-function buildRelationalColumns(table: string, id: string, payload: Record<string, any>) {
-  const now = new Date().toISOString();
-  const base: Record<string, any> = {
-    id,
-    payload,
-    updated_at: now,
-  };
-
-  if (table === 'users') {
-    base.email = payload.email || null;
-  } else if (table === 'services' || table === 'market_listings') {
-    base.user_id = payload.userId || null;
-  } else if (table === 'market_requests') {
-    base.owner_id = payload.ownerId || null;
-    base.buyer_id = payload.buyerId || null;
-  } else if (table === 'referrals') {
-    base.referrer_id = payload.referrerId || null;
-    base.referred_user_id = payload.referredUserId || null;
-    base.status = payload.status || null;
-  } else if (table === 'hire_requests') {
-    base.service_id = payload.serviceId || null;
-    base.service_provider_id = payload.serviceProviderId || null;
-    base.client_id = payload.clientId || null;
-    base.status = payload.status || null;
-  }
-
-  return base;
-}
-
-const COLUMN_FIELD_MAP: Record<string, string> = {
+const COL_TO_RELATIONAL_COL: Record<string, string> = {
   userId: 'user_id',
+  user_id: 'user_id',
   ownerId: 'owner_id',
+  owner_id: 'owner_id',
   buyerId: 'buyer_id',
+  buyer_id: 'buyer_id',
   referrerId: 'referrer_id',
+  referrer_id: 'referrer_id',
   referredUserId: 'referred_user_id',
+  referred_user_id: 'referred_user_id',
   serviceId: 'service_id',
+  service_id: 'service_id',
   serviceProviderId: 'service_provider_id',
+  service_provider_id: 'service_provider_id',
   clientId: 'client_id',
+  client_id: 'client_id',
   status: 'status',
   email: 'email',
 };
+
+function buildRelationalColumns(table: string, id: string, payload: Record<string, any>) {
+  const row: Record<string, any> = {
+    id,
+    payload,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (table === 'users') {
+    if (payload.email !== undefined) row.email = payload.email || null;
+  } else if (table === 'services' || table === 'market_listings') {
+    const uid = payload.userId || payload.user_id;
+    if (uid !== undefined) row.user_id = uid || null;
+  } else if (table === 'market_requests') {
+    const oid = payload.ownerId || payload.owner_id;
+    const bid = payload.buyerId || payload.buyer_id;
+    if (oid !== undefined) row.owner_id = oid || null;
+    if (bid !== undefined) row.buyer_id = bid || null;
+  } else if (table === 'referrals') {
+    const rid = payload.referrerId || payload.referrer_id;
+    const ruid = payload.referredUserId || payload.referred_user_id;
+    if (rid !== undefined) row.referrer_id = rid || null;
+    if (ruid !== undefined) row.referred_user_id = ruid || null;
+    if (payload.status !== undefined) row.status = payload.status || null;
+  } else if (table === 'hire_requests') {
+    const sid = payload.serviceId || payload.service_id;
+    const spid = payload.serviceProviderId || payload.service_provider_id;
+    const cid = payload.clientId || payload.client_id;
+    if (sid !== undefined) row.service_id = sid || null;
+    if (spid !== undefined) row.service_provider_id = spid || null;
+    if (cid !== undefined) row.client_id = cid || null;
+    if (payload.status !== undefined) row.status = payload.status || null;
+  }
+  return row;
+}
 
 const localRefListeners = new globalThis.Map<string, Set<() => void>>();
 
@@ -447,14 +419,12 @@ export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { 
     payload = { ...existingLocal, ...data };
   }
 
-  // Always persist locally first so app works offline and survives rate limits
   setLocalDoc(ref.path, payload);
   setLocalDoc(`${table}/${id}`, payload);
   notifyLocalTable(ref.path);
   notifyLocalTable(ref.collection);
   notifyLocalTable(table);
 
-  // Sync to Supabase if available
   if (supabase && isSupabaseConfigured) {
     try {
       const row = buildRelationalColumns(table, id, payload);
@@ -545,44 +515,39 @@ export async function getDoc(ref: DbRef): Promise<DbDocSnap> {
   }
 }
 
-export async function getDocs(queryRef: DbRef) {
-  const table = resolveTableName(queryRef.collection);
+export async function getDocs(ref: DbRef): Promise<DbSnapshot> {
+  const table = resolveTableName(ref.collection);
 
-  // If Supabase is available, try fetching from Supabase
   if (supabase && isSupabaseConfigured) {
     try {
-      let req = supabase.from(table).select('id, payload');
-      let maxLimit: number | undefined;
+      let queryBuilder = supabase.from(table).select('id, payload');
+      let limitVal: number | undefined;
 
-      if (queryRef.constraints) {
-        for (const c of queryRef.constraints) {
+      if (ref.constraints) {
+        for (const c of ref.constraints) {
           if (typeof c.limit === 'number') {
-            maxLimit = c.limit;
+            limitVal = c.limit;
           } else if (c.field && c.op === '==') {
-            const col = COLUMN_FIELD_MAP[c.field];
-            if (col) {
-              req = req.eq(col, c.value);
-            } else {
-              req = req.eq(`payload->>${c.field}`, String(c.value));
-            }
+            const relCol = COL_TO_RELATIONAL_COL[c.field];
+            queryBuilder = relCol
+              ? queryBuilder.eq(relCol, c.value)
+              : queryBuilder.eq(`payload->>${c.field}`, String(c.value));
           } else if (c.field && c.op === 'in' && Array.isArray(c.value)) {
-            const col = COLUMN_FIELD_MAP[c.field];
-            if (col) {
-              req = req.in(col, c.value);
-            } else {
-              req = req.in(`payload->>${c.field}`, c.value.map(String));
-            }
+            const relCol = COL_TO_RELATIONAL_COL[c.field];
+            queryBuilder = relCol
+              ? queryBuilder.in(relCol, c.value)
+              : queryBuilder.in(`payload->>${c.field}`, c.value.map(String));
           }
         }
       }
 
-      if (maxLimit) {
-        req = req.limit(maxLimit);
+      if (limitVal !== undefined) {
+        queryBuilder = queryBuilder.limit(limitVal);
       }
 
-      const { data, error } = await req;
+      const { data, error } = await queryBuilder;
       if (!error && Array.isArray(data)) {
-        const docs: DbDocSnap[] = data.map((row: any) => {
+        const docs = data.map((row) => {
           const docData = { id: row.id, ...(row.payload || {}) };
           setLocalDoc(`${table}/${row.id}`, docData);
           return {
@@ -592,9 +557,13 @@ export async function getDocs(queryRef: DbRef) {
           };
         });
         return {
+          exists: () => docs.length > 0,
+          data: () => null,
+          id: '',
           empty: docs.length === 0,
-          forEach: (cb: (docSnap: DbDocSnap) => void) => docs.forEach(cb),
+          forEach: (cb) => docs.forEach(cb),
           docs,
+          docChanges: () => [],
         };
       }
     } catch (err) {
@@ -602,54 +571,55 @@ export async function getDocs(queryRef: DbRef) {
     }
   }
 
-  // Local storage fallback for queries
-  const localItems = getAllLocalDocsForTable(table);
-  let filtered = localItems;
-
-  if (queryRef.constraints) {
-    for (const c of queryRef.constraints) {
+  let items = Zs(table);
+  if (ref.constraints) {
+    for (const c of ref.constraints) {
       if (c.field && c.op === '==') {
-        filtered = filtered.filter((item) => item.data[c.field!] === c.value);
+        items = items.filter((i) => i.data[c.field!] === c.value);
       } else if (c.field && c.op === 'in' && Array.isArray(c.value)) {
-        filtered = filtered.filter((item) => c.value.includes(item.data[c.field!]));
+        items = items.filter((i) => c.value.includes(i.data[c.field!]));
       }
     }
-    const limitConstraint = queryRef.constraints.find((c) => typeof c.limit === 'number');
-    if (limitConstraint && typeof limitConstraint.limit === 'number') {
-      filtered = filtered.slice(0, limitConstraint.limit);
+    const lim = ref.constraints.find((c) => typeof c.limit === 'number');
+    if (lim && typeof lim.limit === 'number') {
+      items = items.slice(0, lim.limit);
     }
   }
 
-  const docs: DbDocSnap[] = filtered.map((item) => ({
+  const docs = items.map((item) => ({
     id: item.id,
     data: () => ({ id: item.id, ...item.data }),
     exists: () => true,
   }));
 
   return {
+    exists: () => docs.length > 0,
+    data: () => null,
+    id: '',
     empty: docs.length === 0,
-    forEach: (cb: (docSnap: DbDocSnap) => void) => docs.forEach(cb),
+    forEach: (cb) => docs.forEach(cb),
     docs,
+    docChanges: () => [],
   };
 }
 
 export function onSnapshot(
   refOrQuery: DbRef,
   callback: (snapshot: DbSnapshot) => void,
-  errorCallback?: (err: any) => void
-) {
+  onError?: (err: any) => void
+): () => void {
   const table = resolveTableName(refOrQuery.collection);
-  const isDocQuery = Boolean(refOrQuery.path && refOrQuery.path.includes('/'));
-  const prevSnapshotMap = new globalThis.Map<string, string>();
-  let unsubscribed = false;
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const isDoc = Boolean(refOrQuery.path && refOrQuery.path.includes('/'));
+  const cacheMap = new globalThis.Map<string, string>();
+  let isUnsubscribed = false;
+  let debounceTimer: any = null;
 
-  const runFetchAndEmit = async () => {
-    if (unsubscribed) return;
+  const fetchAndDiff = async () => {
+    if (isUnsubscribed) return;
     try {
-      if (isDocQuery) {
+      if (isDoc) {
         const snap = await getDoc(refOrQuery);
-        if (unsubscribed) return;
+        if (isUnsubscribed) return;
         callback({
           exists: snap.exists,
           data: snap.data,
@@ -660,95 +630,94 @@ export function onSnapshot(
           docChanges: () => [],
         });
       } else {
-        const docsSnap = await getDocs(refOrQuery);
-        if (unsubscribed) return;
+        const snap = await getDocs(refOrQuery);
+        if (isUnsubscribed) return;
+
         const changes: DbDocChange[] = [];
         const currentIds = new Set<string>();
-        docsSnap.docs.forEach((d) => {
+
+        snap.docs.forEach((d) => {
           currentIds.add(d.id);
           const serialized = JSON.stringify(d.data());
-          const prev = prevSnapshotMap.get(d.id);
-          if (prev === undefined) {
+          const oldSerialized = cacheMap.get(d.id);
+          if (oldSerialized === undefined) {
             changes.push({ type: 'added', doc: d });
-          } else if (prev !== serialized) {
+          } else if (oldSerialized !== serialized) {
             changes.push({ type: 'modified', doc: d });
           }
-          prevSnapshotMap.set(d.id, serialized);
+          cacheMap.set(d.id, serialized);
         });
-        Array.from(prevSnapshotMap.keys()).forEach((prevId) => {
-          if (!currentIds.has(prevId)) {
-            prevSnapshotMap.delete(prevId);
+
+        cacheMap.forEach((_, id) => {
+          if (!currentIds.has(id)) {
+            cacheMap.delete(id);
           }
         });
+
         callback({
-          exists: () => !docsSnap.empty,
+          exists: () => !snap.empty,
           data: () => null,
           id: '',
-          empty: docsSnap.empty,
-          forEach: docsSnap.forEach,
-          docs: docsSnap.docs,
+          empty: snap.empty,
+          forEach: snap.forEach,
+          docs: snap.docs,
           docChanges: () => changes,
         });
       }
     } catch (err: any) {
-      if (errorCallback && !unsubscribed) {
-        // Do not spam rate limit errors to UI
-        if (!/rate limit|rate exceeded|429/i.test(String(err?.message || ''))) {
-          errorCallback(err);
+      if (onError && !isUnsubscribed) {
+        if (/rate limit|rate exceeded|429/i.test(String(err?.message || ''))) {
+          onError(err);
         }
       }
     }
   };
 
-  // Trailing-edge debounce prevents rate-limiting / rapid query bursts
-  const scheduleFetchAndEmit = () => {
+  const scheduleFetch = () => {
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      runFetchAndEmit();
-    }, 200);
+      fetchAndDiff();
+    }, 220);
   };
 
-  const key = refOrQuery.path || refOrQuery.collection;
-  if (!localRefListeners.has(key)) {
-    localRefListeners.set(key, new Set());
+  const uKey = refOrQuery.path || refOrQuery.collection;
+  if (!localRefListeners.has(uKey)) {
+    localRefListeners.set(uKey, new Set());
   }
-  const localHandler = () => {
-    scheduleFetchAndEmit();
+  const localCb = () => {
+    scheduleFetch();
   };
-  localRefListeners.get(key)!.add(localHandler);
+  localRefListeners.get(uKey)!.add(localCb);
 
-  let channel: any = null;
+  let realtimeChannel: any = null;
   if (supabase && isSupabaseConfigured) {
     const channelName = `realtime_${table}_${Math.random().toString(36).slice(2, 9)}`;
-    channel = supabase
+    realtimeChannel = supabase
       .channel(channelName)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
-          table,
-          ...(isDocQuery && refOrQuery.id ? { filter: `id=eq.${refOrQuery.id}` } : {}),
+          table: table,
+          ...(isDoc && refOrQuery.id ? { filter: `id=eq.${refOrQuery.id}` } : {}),
         },
         () => {
-          scheduleFetchAndEmit();
+          scheduleFetch();
         }
       )
       .subscribe();
   }
 
-  // Initial immediate fetch
-  runFetchAndEmit();
+  fetchAndDiff();
 
   return () => {
-    unsubscribed = true;
+    isUnsubscribed = true;
     if (debounceTimer) clearTimeout(debounceTimer);
-    const set = localRefListeners.get(key);
-    if (set) {
-      set.delete(localHandler);
-    }
-    if (channel && supabase) {
-      supabase.removeChannel(channel).catch(() => {});
+    const setObj = localRefListeners.get(uKey);
+    if (setObj) setObj.delete(localCb);
+    if (realtimeChannel && supabase) {
+      supabase.removeChannel(realtimeChannel).catch(() => {});
     }
   };
 }

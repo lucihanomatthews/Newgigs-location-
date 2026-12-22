@@ -21,10 +21,6 @@ export const SUPABASE_BUCKETS = {
 
 let singletonClient: SupabaseClient | null = null;
 
-/**
- * Initializes the Supabase client once and reuses the singleton across the app.
- * Returns null if required environment variables are not yet configured.
- */
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) {
     return null;
@@ -48,9 +44,6 @@ export function getSupabaseClient(): SupabaseClient | null {
 
 export const supabase: SupabaseClient | null = getSupabaseClient();
 
-/**
- * Verifies live PostgreSQL connectivity via the configured Supabase project.
- */
 export async function checkSupabaseConnection(): Promise<{
   connected: boolean;
   missingEnvVars: string[];
@@ -98,10 +91,6 @@ function sanitizeStorageFileName(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'file';
 }
 
-/**
- * Uploads a profile picture (selfie or provider avatar) to Supabase Storage.
- * Falls back to the original dataUrl if Supabase Storage is not yet configured.
- */
 export async function uploadProfilePictureToStorage(
   userId: string,
   dataUrlOrUrl: string,
@@ -134,10 +123,6 @@ export async function uploadProfilePictureToStorage(
   }
 }
 
-/**
- * Uploads an ID document, payment proof, or listing asset to Supabase Storage.
- * Falls back to the original dataUrl if Supabase Storage is not yet configured.
- */
 export async function uploadDocumentToStorage(
   userId: string,
   folder: 'id-documents' | 'payment-proofs' | 'market-images',

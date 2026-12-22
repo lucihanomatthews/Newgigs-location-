@@ -1110,6 +1110,11 @@ export default function App() {
 
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authSuccess, setAuthSuccess] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [tempSelfie, setTempSelfie] = useState<string | null>(null);
@@ -3326,6 +3331,10 @@ export default function App() {
   }, [authStep]);
 
   const handleGoogleSignIn = async () => {
+    if (authSubmitting) return;
+    setAuthError('');
+    setAuthSuccess('');
+    setAuthSubmitting(true);
     try {
       const pendingRef = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
       if (pendingRef) {
@@ -3336,30 +3345,83 @@ export default function App() {
       await signInWithGoogleOAuth();
     } catch (err: any) {
       console.warn('Google OAuth Sign-In error:', err);
-      alert(err?.message || 'Google Sign-In failed. Please check Supabase Auth Google provider settings.');
+      const msg = String(err?.message || '');
+      if (/provider is not enabled|unsupported provider/i.test(msg)) {
+        setAuthError('Google Sign-In is not enabled in the authentication provider settings.');
+      } else if (/redirect|mismatch/i.test(msg)) {
+        setAuthError('Google Sign-In redirect URL is misconfigured. Please contact support or use email signup.');
+      } else {
+        setAuthError(msg || 'Google Sign-In failed. Please try again or register with your email.');
+      }
+    } finally {
+      setAuthSubmitting(false);
     }
   };
 
   const handleEmailAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!emailInput || !passwordInput) return;
+    if (authSubmitting) return;
+    setAuthError('');
+    setAuthSuccess('');
+
+    const cleanEmail = emailInput.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+
+    if (!passwordInput) {
+      setAuthError('Please enter your password.');
+      return;
+    }
 
     if (authMode === 'register') {
-      if (!registerAgreedTerms) {
-        alert('Please review and check the box confirming acceptance of the Terms of Service and acknowledgement of the Privacy Policy to register.');
+      if (passwordInput.length < 6) {
+        setAuthError('Password must be at least 6 characters long.');
         return;
       }
+      if (confirmPasswordInput && passwordInput !== confirmPasswordInput) {
+        setAuthError('Passwords do not match. Please re-enter them carefully.');
+        return;
+      }
+      if (!confirmPasswordInput) {
+        setAuthError('Please confirm your password to register.');
+        return;
+      }
+      if (!registerAgreedTerms) {
+        setAuthError('Please accept the Terms of Service and acknowledge the Privacy Policy to register.');
+        return;
+      }
+
+      setAuthSubmitting(true);
       try {
-        const userCredential = await signUpWithEmailPassword(auth, emailInput, passwordInput);
-        if (!userCredential.user) {
-          alert('Check your email to confirm your account before signing in.');
+        const result = await signUpWithEmailPassword(auth, cleanEmail, passwordInput);
+
+        if (result.alreadyRegistered) {
+          setAuthMode('signin');
+          setConfirmPasswordInput('');
+          setAuthError('An account with this email is already registered. Please sign in with your password instead.');
           return;
         }
+
+        if (result.needsEmailConfirmation || !result.session) {
+          setAuthMode('signin');
+          setPasswordInput('');
+          setConfirmPasswordInput('');
+          setAuthSuccess(`Account created for ${cleanEmail}! Please open the confirmation link we sent to your email inbox, then sign in here.`);
+          return;
+        }
+
+        if (!result.user) {
+          setAuthError('Unable to create account right now. Please try again.');
+          return;
+        }
+
         const activeRefUid = extractReferrerId(manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || '');
-        const validReferrer = activeRefUid && activeRefUid !== userCredential.user.uid ? activeRefUid : undefined;
+        const validReferrer = activeRefUid && activeRefUid !== result.user.uid ? activeRefUid : undefined;
 
         const newProfile: UserProfile = {
-          email: userCredential.user.email || emailInput,
+          email: result.user.email || cleanEmail,
           name: '',
           surname: '',
           location: '',
@@ -3375,23 +3437,32 @@ export default function App() {
         };
         setUserProfile(newProfile);
         setProfileForm(newProfile);
-        await setDoc(doc(db, 'users', userCredential.user.uid), newProfile, { merge: true });
+        await setDoc(doc(db, 'users', result.user.uid), newProfile, { merge: true });
+        setConfirmPasswordInput('');
         setAuthStep('verify_selfie');
       } catch (err: any) {
         const msg = String(err?.message || '');
         if (/already registered|already exists/i.test(msg)) {
           setAuthMode('signin');
-          alert('This account is already registered. Please sign in with your password instead.');
-          return;
+          setConfirmPasswordInput('');
+          setAuthError('This email is already registered. Please sign in with your password instead.');
+        } else if (/rate limit|rate exceeded|over_.*rate_limit|security purposes/i.test(msg)) {
+          setAuthError('Too many requests. Please wait a minute before trying again, or continue with Google.');
+        } else if (/password/i.test(msg)) {
+          setAuthError('Please choose a stronger password (at least 6 characters).');
+        } else {
+          setAuthError(msg || 'Registration failed. Please check your details and try again.');
         }
-        alert(msg || 'Registration failed.');
+      } finally {
+        setAuthSubmitting(false);
       }
     } else {
       // Sign-in mode
+      setAuthSubmitting(true);
       try {
-        const userCredential = await signInWithEmailPassword(auth, emailInput, passwordInput);
+        const userCredential = await signInWithEmailPassword(auth, cleanEmail, passwordInput);
         if (!userCredential.user) {
-          alert('Unable to complete sign-in. Please check your credentials and try again.');
+          setAuthError('Unable to complete sign-in. Please check your credentials and try again.');
           return;
         }
         const userDocRef = doc(db, 'users', userCredential.user.uid);
@@ -3419,13 +3490,17 @@ export default function App() {
         setAuthStep('verify_selfie');
       } catch (err: any) {
         const msg = String(err?.message || '');
-        if (/rate limit|rate exceeded|over_.*rate_limit|security purposes/i.test(msg)) {
-          alert('Rate limit exceeded: Please wait a moment before trying again, or use your existing password to sign in.');
+        if (/email not confirmed/i.test(msg)) {
+          setAuthError('Please confirm your email address first using the link sent to your inbox, then try signing in again.');
+        } else if (/rate limit|rate exceeded|over_.*rate_limit|security purposes/i.test(msg)) {
+          setAuthError('Too many attempts. Please wait a moment before trying again.');
         } else if (/invalid login credentials|user not found|invalid/i.test(msg)) {
-          alert('Account not found or invalid password. If you are a new user, please switch to Register.');
+          setAuthError('Incorrect email or password. If you are new to NewGiGs, switch to Register.');
         } else {
-          alert(msg || 'Failed to sign in.');
+          setAuthError(msg || 'Failed to sign in. Please try again.');
         }
+      } finally {
+        setAuthSubmitting(false);
       }
     }
   };
@@ -9962,15 +10037,15 @@ export default function App() {
               </div>
             </div>
 
-            {/* Signup / Sign-In Form Column (Zero-scroll full-height fit) */}
-            <div className="col-span-1 lg:col-span-7 xl:col-span-6 w-full h-full flex flex-col justify-center bg-white px-5 py-3 sm:px-8 sm:py-4 overflow-hidden" style={{ boxSizing: 'border-box' }}>
-              <div className="w-full max-w-[420px] mx-auto flex flex-col justify-center">
+            {/* Signup / Sign-In Form Column (Scrollable on compact/mobile viewports, centered when tall) */}
+            <div className="col-span-1 lg:col-span-7 xl:col-span-6 w-full h-full flex flex-col bg-white px-5 sm:px-8 overflow-y-auto overscroll-contain" style={{ boxSizing: 'border-box', WebkitOverflowScrolling: 'touch' }}>
+              <div className="w-full max-w-[420px] mx-auto my-auto py-5 sm:py-6 flex flex-col">
                 {/* Mobile Wordmark */}
-                <div className="flex lg:hidden items-center justify-center mb-2.5">
+                <div className="flex lg:hidden items-center justify-center mb-3">
                   <span
                     style={{
                       fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
-                      fontSize: '20px',
+                      fontSize: '22px',
                       fontWeight: 800,
                       color: '#0f172a',
                       letterSpacing: '-0.03em'
@@ -10038,20 +10113,20 @@ export default function App() {
                 )}
 
                 {/* Heading */}
-                <div style={{ textAlign: 'center', marginBottom: '10px' }}>
+                <div style={{ textAlign: 'center', marginBottom: '12px' }}>
                   <h2
                     style={{
                       fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
-                      fontSize: 'clamp(1.3rem, 2.5vw, 1.55rem)',
+                      fontSize: 'clamp(1.35rem, 2.5vw, 1.6rem)',
                       fontWeight: 800,
                       color: '#0f172a',
-                      margin: '0 0 3px 0',
+                      margin: '0 0 4px 0',
                       letterSpacing: '-0.02em'
                     }}
                   >
                     {authMode === 'signin' ? 'Account Sign-In' : 'Create an Account'}
                   </h2>
-                  <p style={{ fontSize: '12px', color: '#64748b', margin: 0, lineHeight: 1.35 }}>
+                  <p style={{ fontSize: '12.5px', color: '#64748b', margin: 0, lineHeight: 1.4 }}>
                     {authMode === 'signin'
                       ? 'Sign in to access your verified profile and work trade services.'
                       : 'Register a new account to start using NewGiGs.'}
@@ -10059,7 +10134,7 @@ export default function App() {
                 </div>
 
                 {extractReferrerId(manualReferralInput || invitedByUid) && (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#ede9fe', color: '#5b21b6', borderRadius: '10px', padding: '6px 10px', marginBottom: '10px', fontSize: '11px', fontWeight: 700, textAlign: 'left' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: '#ede9fe', color: '#5b21b6', borderRadius: '10px', padding: '7px 11px', marginBottom: '10px', fontSize: '11.5px', fontWeight: 700, textAlign: 'left' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Link2 style={{ width: '13px', height: '13px', flexShrink: 0 }} /> Joining through Referral Link
                     </span>
@@ -10070,20 +10145,26 @@ export default function App() {
                 )}
 
                 {/* Mode Selector: Sign In vs Register */}
-                <div style={{ display: 'flex', backgroundColor: '#f1f5f9', borderRadius: '11px', padding: '3px', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', backgroundColor: '#f1f5f9', borderRadius: '11px', padding: '3px', marginBottom: '12px' }}>
                   <button
                     type="button"
-                    onClick={() => { playClickSound(); setAuthMode('signin'); }}
+                    disabled={authSubmitting}
+                    onClick={() => {
+                      playClickSound();
+                      setAuthMode('signin');
+                      setAuthError('');
+                      setAuthSuccess('');
+                    }}
                     style={{
                       flex: 1,
-                      padding: '7px 10px',
+                      padding: '8px 10px',
                       borderRadius: '8px',
                       border: 'none',
                       backgroundColor: authMode === 'signin' ? '#ffffff' : 'transparent',
                       color: authMode === 'signin' ? '#0f172a' : '#64748b',
                       fontWeight: authMode === 'signin' ? 700 : 500,
                       fontSize: '13px',
-                      cursor: 'pointer',
+                      cursor: authSubmitting ? 'not-allowed' : 'pointer',
                       boxShadow: authMode === 'signin' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
                       transition: 'all 0.15s'
                     }}
@@ -10092,17 +10173,23 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => { playClickSound(); setAuthMode('register'); }}
+                    disabled={authSubmitting}
+                    onClick={() => {
+                      playClickSound();
+                      setAuthMode('register');
+                      setAuthError('');
+                      setAuthSuccess('');
+                    }}
                     style={{
                       flex: 1,
-                      padding: '7px 10px',
+                      padding: '8px 10px',
                       borderRadius: '8px',
                       border: 'none',
                       backgroundColor: authMode === 'register' ? '#ffffff' : 'transparent',
                       color: authMode === 'register' ? '#0f172a' : '#64748b',
                       fontWeight: authMode === 'register' ? 700 : 500,
                       fontSize: '13px',
-                      cursor: 'pointer',
+                      cursor: authSubmitting ? 'not-allowed' : 'pointer',
                       boxShadow: authMode === 'register' ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
                       transition: 'all 0.15s'
                     }}
@@ -10111,16 +10198,86 @@ export default function App() {
                   </button>
                 </div>
 
+                {/* Inline Error & Success Feedback (iframe-safe, replaces browser alert) */}
+                {authError && (
+                  <div
+                    role="alert"
+                    className="smooth-fade"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '8px',
+                      backgroundColor: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      color: '#b91c1c',
+                      borderRadius: '10px',
+                      padding: '9px 11px',
+                      marginBottom: '10px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      lineHeight: 1.4,
+                      textAlign: 'left'
+                    }}
+                  >
+                    <AlertCircle style={{ width: '15px', height: '15px', flexShrink: 0, marginTop: '1px' }} />
+                    <span>{authError}</span>
+                  </div>
+                )}
+
+                {authSuccess && (
+                  <div
+                    role="status"
+                    className="smooth-fade"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '8px',
+                      backgroundColor: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                      color: '#065f46',
+                      borderRadius: '10px',
+                      padding: '9px 11px',
+                      marginBottom: '10px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      lineHeight: 1.4,
+                      textAlign: 'left'
+                    }}
+                  >
+                    <CheckCircle2 style={{ width: '15px', height: '15px', flexShrink: 0, marginTop: '1px', color: '#059669' }} />
+                    <span>{authSuccess}</span>
+                  </div>
+                )}
+
                 {/* Google Sign In Button */}
                 <button
                   type="button"
+                  disabled={authSubmitting}
                   onClick={() => {
                     playClickSound();
                     handleGoogleSignIn();
                   }}
-                  style={{ width: '100%', padding: '10px 14px', backgroundColor: '#ffffff', color: '#1e293b', border: '1px solid #cbd5e1', borderRadius: '11px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: '10px', transition: 'background-color 0.15s' }}
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    backgroundColor: authSubmitting ? '#f8fafc' : '#ffffff',
+                    color: '#1e293b',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '11px',
+                    fontSize: '13.5px',
+                    fontWeight: 600,
+                    cursor: authSubmitting ? 'wait' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '10px',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                    marginBottom: '10px',
+                    opacity: authSubmitting ? 0.7 : 1,
+                    transition: 'background-color 0.15s, opacity 0.15s'
+                  }}
                 >
-                  <svg style={{ width: '17px', height: '17px' }} viewBox="0 0 24 24">
+                  <svg style={{ width: '17px', height: '17px', flexShrink: 0 }} viewBox="0 0 24 24" aria-hidden="true">
                     <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                     <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
                     <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
@@ -10129,19 +10286,23 @@ export default function App() {
                   Continue with Google
                 </button>
 
-                <div style={{ display: 'flex', alignItems: 'center', margin: '8px 0', color: '#94a3b8', fontSize: '11.5px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', margin: '8px 0 10px', color: '#94a3b8', fontSize: '11.5px' }}>
                   <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
                   <span style={{ padding: '0 10px' }}>or use email</span>
                   <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
                 </div>
 
-                <form onSubmit={handleEmailAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '8px', textAlign: 'left' }}>
+                <form onSubmit={handleEmailAuthSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '10px', textAlign: 'left' }}>
                   {authMode === 'register' && (
                     <div>
-                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>Referral Invite Link or Code (Optional)</label>
+                      <label htmlFor="auth-referral-input" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
+                        Referral Invite Link or Code <span style={{ color: '#94a3b8', fontWeight: 500 }}>(Optional)</span>
+                      </label>
                       <input
+                        id="auth-referral-input"
                         type="text"
                         value={manualReferralInput}
+                        disabled={authSubmitting}
                         onChange={(e) => {
                           const val = e.target.value;
                           setManualReferralInput(val);
@@ -10155,41 +10316,103 @@ export default function App() {
                           }
                         }}
                         placeholder="Paste referral link (?ref=...) or code"
-                        style={{ width: '100%', padding: '8px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '12.5px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                        className="w-full px-3 py-2.5 rounded-[10px] border border-slate-300 text-[13px] bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
                       />
                     </div>
                   )}
+
                   <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>Email Address</label>
+                    <label htmlFor="auth-email-input" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
+                      Email Address
+                    </label>
                     <input
+                      id="auth-email-input"
                       type="email"
+                      autoComplete="email"
                       required
+                      disabled={authSubmitting}
                       value={emailInput}
-                      onChange={(e) => setEmailInput(e.target.value)}
+                      onChange={(e) => {
+                        setEmailInput(e.target.value);
+                        if (authError) setAuthError('');
+                      }}
                       placeholder="you@example.com"
-                      style={{ width: '100%', padding: '8px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>Password</label>
-                    <input
-                      type="password"
-                      required
-                      value={passwordInput}
-                      onChange={(e) => setPasswordInput(e.target.value)}
-                      placeholder="••••••••"
-                      style={{ width: '100%', padding: '8px 11px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '13px', backgroundColor: '#f8fafc', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                      className="w-full px-3 py-2.5 rounded-[10px] border border-slate-300 text-[13px] bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
                     />
                   </div>
 
+                  <div>
+                    <label htmlFor="auth-password-input" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
+                      Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="auth-password-input"
+                        type={showAuthPassword ? 'text' : 'password'}
+                        autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                        required
+                        disabled={authSubmitting}
+                        value={passwordInput}
+                        onChange={(e) => {
+                          setPasswordInput(e.target.value);
+                          if (authError) setAuthError('');
+                        }}
+                        placeholder={authMode === 'register' ? 'At least 6 characters' : 'Enter your password'}
+                        className="w-full pl-3 pr-10 py-2.5 rounded-[10px] border border-slate-300 text-[13px] bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAuthPassword((v) => !v)}
+                        aria-label={showAuthPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showAuthPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
                   {authMode === 'register' && (
-                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '11px', color: '#475569', cursor: 'pointer', marginTop: '4px', lineHeight: 1.45 }}>
+                    <div>
+                      <label htmlFor="auth-confirm-password-input" style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
+                        Confirm Password
+                      </label>
+                      <input
+                        id="auth-confirm-password-input"
+                        type={showAuthPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        disabled={authSubmitting}
+                        value={confirmPasswordInput}
+                        onChange={(e) => {
+                          setConfirmPasswordInput(e.target.value);
+                          if (authError) setAuthError('');
+                        }}
+                        placeholder="Re-enter your password"
+                        className={`w-full px-3 py-2.5 rounded-[10px] border text-[13px] bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-colors ${
+                          confirmPasswordInput && confirmPasswordInput !== passwordInput
+                            ? 'border-red-400 focus:ring-red-500/30 focus:border-red-500'
+                            : 'border-slate-300 focus:ring-blue-500/30 focus:border-blue-500'
+                        }`}
+                      />
+                      {confirmPasswordInput && confirmPasswordInput !== passwordInput && (
+                        <p className="text-[11px] font-medium text-red-600 mt-1 mb-0">Passwords do not match.</p>
+                      )}
+                    </div>
+                  )}
+
+                  {authMode === 'register' && (
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '11.5px', color: '#475569', cursor: 'pointer', marginTop: '2px', lineHeight: 1.45 }}>
                       <input
                         type="checkbox"
                         checked={registerAgreedTerms}
-                        onChange={(e) => setRegisterAgreedTerms(e.target.checked)}
-                        required
-                        style={{ marginTop: '2px', accentColor: '#2563eb', cursor: 'pointer', flexShrink: 0 }}
+                        disabled={authSubmitting}
+                        onChange={(e) => {
+                          setRegisterAgreedTerms(e.target.checked);
+                          if (e.target.checked && authError.includes('Terms of Service')) {
+                            setAuthError('');
+                          }
+                        }}
+                        style={{ marginTop: '2px', accentColor: '#2563eb', cursor: 'pointer', flexShrink: 0, width: '15px', height: '15px' }}
                       />
                       <span>
                         I accept the{' '}
@@ -10197,10 +10420,11 @@ export default function App() {
                           type="button"
                           onClick={(e) => {
                             e.preventDefault();
+                            e.stopPropagation();
                             playClickSound();
                             navigateToRoute('/terms');
                           }}
-                          style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px' }}
+                          style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11.5px' }}
                         >
                           Terms of Service
                         </button>{' '}
@@ -10209,10 +10433,11 @@ export default function App() {
                           type="button"
                           onClick={(e) => {
                             e.preventDefault();
+                            e.stopPropagation();
                             playClickSound();
                             navigateToRoute('/privacy');
                           }}
-                          style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px' }}
+                          style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11.5px' }}
                         >
                           Privacy Policy
                         </button>
@@ -10223,26 +10448,48 @@ export default function App() {
 
                   <button
                     type="submit"
-                    style={{ width: '100%', padding: '10px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer', marginTop: '4px', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.35)' }}
+                    disabled={authSubmitting}
+                    style={{
+                      width: '100%',
+                      padding: '11px 14px',
+                      backgroundColor: authSubmitting ? '#60a5fa' : '#2563eb',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '11px',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                      cursor: authSubmitting ? 'wait' : 'pointer',
+                      marginTop: '4px',
+                      boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      transition: 'background-color 0.15s'
+                    }}
                   >
-                    {authMode === 'signin' ? 'Sign In' : 'Register Account'}
+                    {authSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {authMode === 'signin'
+                      ? (authSubmitting ? 'Signing In...' : 'Sign In')
+                      : (authSubmitting ? 'Creating Account...' : 'Register Account')}
                   </button>
-                  <p style={{ textAlign: 'center', fontSize: '12px', color: '#64748b', margin: '4px 0 0 0' }}>
+
+                  <p style={{ textAlign: 'center', fontSize: '12.5px', color: '#64748b', margin: '4px 0 0 0' }}>
                     {authMode === 'signin' ? (
-                      <>Need an account? <button type="button" onClick={() => { playClickSound(); setAuthMode('register'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Register</button></>
+                      <>Need an account? <button type="button" onClick={() => { playClickSound(); setAuthMode('register'); setAuthError(''); setAuthSuccess(''); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Register</button></>
                     ) : (
-                      <>Already registered? <button type="button" onClick={() => { playClickSound(); setAuthMode('signin'); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Sign In</button></>
+                      <>Already registered? <button type="button" onClick={() => { playClickSound(); setAuthMode('signin'); setAuthError(''); setAuthSuccess(''); }} style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Sign In</button></>
                     )}
                   </p>
 
-                  <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '11px', color: '#64748b' }}>
+                  <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '11.5px', color: '#64748b' }}>
                     <button
                       type="button"
                       onClick={() => {
                         playClickSound();
                         navigateToRoute('/terms');
                       }}
-                      style={{ background: 'none', border: 'none', color: '#64748b', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px', fontWeight: 500 }}
+                      style={{ background: 'none', border: 'none', color: '#64748b', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11.5px', fontWeight: 500 }}
                     >
                       Terms of Service
                     </button>
@@ -10253,7 +10500,7 @@ export default function App() {
                         playClickSound();
                         navigateToRoute('/privacy');
                       }}
-                      style={{ background: 'none', border: 'none', color: '#64748b', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11px', fontWeight: 500 }}
+                      style={{ background: 'none', border: 'none', color: '#64748b', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: '11.5px', fontWeight: 500 }}
                     >
                       Privacy Policy
                     </button>
