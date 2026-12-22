@@ -196,6 +196,8 @@ interface MarketRequest {
   buyerEmail: string;
   buyerContact?: string;
   buyerLocation?: string;
+  buyerLat?: number;
+  buyerLng?: number;
   buyerSelfieUrl?: string;
   buyerIsVerified?: boolean;
   requestType: 'viewing' | 'buy';
@@ -668,6 +670,11 @@ interface HireRequest {
   destination: string;
   serviceLat: number;
   serviceLng: number;
+  driverLat?: number;
+  driverLng?: number;
+  driverHeading?: number | null;
+  driverSpeedKmh?: number | null;
+  driverUpdatedAt?: string;
   status: 'pending' | 'accepted' | 'declined' | 'in_progress' | 'completed' | 'cancelled';
   cancelReason?: string;
   cancelledBy?: 'user' | 'service';
@@ -677,6 +684,14 @@ interface HireRequest {
   ratingComment?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+interface NavRouteStep {
+  instruction: string;
+  distanceMeters: number;
+  durationSec: number;
+  lat: number;
+  lng: number;
 }
 
 const CLIENT_CANCEL_SUGGESTIONS = [
@@ -736,6 +751,8 @@ interface ReferralJoin {
   paymentProofTransferredAt?: string;
   paymentProofScamFrozenReferrerId?: string;
   referrerBankDetails?: BankTransferDetails;
+  monthlySubscriptionFee?: number;
+  subscriptionCurrencyCode?: string;
   resubmittedAt?: string;
   resubmissionCount?: number;
   resubmittedItem?: 'selfie' | 'id_documents' | 'both';
@@ -965,6 +982,8 @@ interface UserProfile {
   frozenReason?: string;
   acceptedTermsAt?: string;
   bankTransferDetails?: BankTransferDetails;
+  referralMonthlyFee?: number;
+  referralFeeCurrencyCode?: string;
 }
 
 const WORK_TRADES = [
@@ -1269,9 +1288,21 @@ export default function App() {
   const [referralStatusFilter, setReferralStatusFilter] = useState<'all' | 'escalated' | 'pending' | 'approved' | 'rejected' | 'frozen'>('all');
   const [copiedInviteLink, setCopiedInviteLink] = useState(false);
   const [customSubMonthlyFee, setCustomSubMonthlyFee] = useState<number>(() => {
-    const saved = localStorage.getItem('osm_custom_sub_fee');
-    return saved ? parseFloat(saved) : 0;
+    try {
+      const authRaw = localStorage.getItem('osm_current_auth_user');
+      const uid = authRaw ? JSON.parse(authRaw)?.uid : '';
+      const saved = uid ? localStorage.getItem(`osm_custom_sub_fee_${uid}`) : null;
+      return saved ? parseFloat(saved) : 0;
+    } catch {
+      return 0;
+    }
   });
+  const [referrerSetMonthlyFee, setReferrerSetMonthlyFee] = useState<{
+    amount: number;
+    currencyCode?: string;
+    referrerName?: string;
+  } | null>(null);
+  const [isSavingSubFee, setIsSavingSubFee] = useState(false);
   const [subscriptionFeeModalOpen, setSubscriptionFeeModalOpen] = useState(false);
   const [tempFeeInput, setTempFeeInput] = useState('');
   const [referralTrialDays, setReferralTrialDays] = useState<number>(() => {
@@ -2101,24 +2132,43 @@ export default function App() {
   const [waitingForAccept, setWaitingForAccept] = useState(false);
   const [hiredService, setHiredService] = useState<ServiceItem | null>(null);
 
-  // Navigation State
+  // Real Live GPS & Turn-by-Turn Navigation State (zero mock/demo timers)
   const [navigationActive, setNavigationActive] = useState(false);
-  const [remainingDistance, setRemainingDistance] = useState('2.4 km');
-  const [remainingEta, setRemainingEta] = useState('5 mins');
+  const [remainingDistance, setRemainingDistance] = useState('Calculating...');
+  const [remainingEta, setRemainingEta] = useState('Calculating...');
   const [hasArrived, setHasArrived] = useState(false);
   const [serviceCurrentLoc, setServiceCurrentLoc] = useState<[number, number] | null>(null);
+  const [navSteps, setNavSteps] = useState<NavRouteStep[]>([]);
+  const [currentNavStepIndex, setCurrentNavStepIndex] = useState(0);
+  const [navStepDistanceLabel, setNavStepDistanceLabel] = useState<string>('');
+  const [navSpeedKmh, setNavSpeedKmh] = useState<number | null>(null);
+  const [navGpsStatus, setNavGpsStatus] = useState<'acquiring' | 'live' | 'denied' | 'rerouting' | 'direct'>('acquiring');
+  const [navRouteDirectFallback, setNavRouteDirectFallback] = useState(false);
 
-  // Navigation Map Refs
+  // Navigation Map & Real GPS Sync Refs
   const routePolylineRef = useRef<L.Polyline | null>(null);
   const routeLineCasingRef = useRef<L.Polyline | null>(null);
   const serviceMovingMarkerRef = useRef<L.Marker | null>(null);
   const destMarkerRef = useRef<L.Marker | null>(null);
-  const movementTimerRef = useRef<any>(null);
   const routeCoordsRef = useRef<[number, number][]>([]);
-  const routeIndexRef = useRef<number>(0);
+  const routeTotalMetersRef = useRef<number>(0);
+  const routeTotalSecRef = useRef<number>(0);
+  const navStepsRef = useRef<NavRouteStep[]>([]);
+  const currentNavStepIdxRef = useRef<number>(0);
+  const announcedStepIdxRef = useRef<Set<number>>(new Set());
   const navGenerationRef = useRef<number>(0);
+  const activeNavRequestIdRef = useRef<string | null>(null);
   const activeHireRequestRef = useRef<HireRequest | null>(null);
   const navigationActiveRef = useRef<boolean>(false);
+  const hasArrivedRef = useRef<boolean>(false);
+  const navRouteDirectFallbackRef = useRef<boolean>(false);
+  const gpsHeadingRef = useRef<number | null>(null);
+  const gpsSpeedKmhRef = useRef<number | null>(null);
+  const lastDriverFixRef = useRef<[number, number] | null>(null);
+  const lastDriverDbWriteAtRef = useRef<number>(0);
+  const lastDriverDbWriteCoordsRef = useRef<[number, number] | null>(null);
+  const lastRerouteAtRef = useRef<number>(0);
+  const navRealtimeChannelRef = useRef<any>(null);
   useEffect(() => {
     activeHireRequestRef.current = activeHireRequest;
   }, [activeHireRequest]);
@@ -2410,12 +2460,53 @@ export default function App() {
   const defaultCenter: [number, number] = [51.505, -0.09];
   const defaultZoom = 13;
 
+  const formatNavInstruction = (step: any, isLast: boolean): string => {
+    const mType = String(step?.maneuver?.type || '').toLowerCase();
+    const mod = String(step?.maneuver?.modifier || '').toLowerCase();
+    const roadName = String(step?.name || '').trim();
+    const roadSuffix = roadName ? ` onto ${roadName}` : '';
+
+    if (mType === 'arrive' || isLast) {
+      return roadName ? `Arrive at ${roadName}` : 'Arrive at destination';
+    }
+    if (mType === 'depart') {
+      return roadName ? `Head${mod ? ` ${mod}` : ''} on ${roadName}` : `Head${mod ? ` ${mod}` : ''} toward destination`;
+    }
+    if (mType === 'roundabout' || mType === 'rotary') {
+      const exit = step?.maneuver?.exit ? ` (take exit ${step.maneuver.exit})` : '';
+      return `Enter roundabout${exit}${roadSuffix}`;
+    }
+    if (mType === 'fork' || mType === 'merge' || mType === 'on ramp' || mType === 'off ramp') {
+      const action = mType === 'fork' ? 'Keep' : mType === 'merge' ? 'Merge' : 'Take ramp';
+      return `${action}${mod ? ` ${mod}` : ''}${roadSuffix}`;
+    }
+    if (mType === 'turn' || mType === 'end of road' || mType === 'new name' || mType === 'continue') {
+      if (mod === 'straight' || mod === 'none') {
+        return roadName ? `Continue onto ${roadName}` : 'Continue straight';
+      }
+      if (mod === 'uturn') return `Make a U-turn${roadSuffix}`;
+      if (mod) return `Turn ${mod}${roadSuffix}`;
+      return roadName ? `Continue on ${roadName}` : 'Continue along road';
+    }
+    return roadName ? `Proceed via ${roadName}` : 'Follow road ahead';
+  };
+
+  const formatMetricDistance = (meters: number): string => {
+    if (!isFinite(meters) || meters < 0) return 'Calculating...';
+    if (meters < 1000) return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
+    return `${(meters / 1000).toFixed(1)} km`;
+  };
+
+  const calcHeadingDeg = (a: [number, number], b: [number, number]) => {
+    const dx = b[1] - a[1];
+    const dy = -(b[0] - a[0]);
+    if (Math.abs(dx) < 1e-7 && Math.abs(dy) < 1e-7) return 0;
+    return (Math.atan2(dy, dx) * 180) / Math.PI;
+  };
+
   const clearNavigationFromMap = () => {
     navGenerationRef.current += 1;
-    if (movementTimerRef.current) {
-      clearInterval(movementTimerRef.current);
-      movementTimerRef.current = null;
-    }
+    activeNavRequestIdRef.current = null;
     if (routePolylineRef.current && mapInstanceRef.current) {
       try { mapInstanceRef.current.removeLayer(routePolylineRef.current); } catch {}
       routePolylineRef.current = null;
@@ -2433,37 +2524,252 @@ export default function App() {
       destMarkerRef.current = null;
     }
     routeCoordsRef.current = [];
-    routeIndexRef.current = 0;
+    routeTotalMetersRef.current = 0;
+    routeTotalSecRef.current = 0;
+    navStepsRef.current = [];
+    currentNavStepIdxRef.current = 0;
+    announcedStepIdxRef.current.clear();
+    lastDriverFixRef.current = null;
+    setNavSteps([]);
+    setCurrentNavStepIndex(0);
+    setNavStepDistanceLabel('');
+    setNavSpeedKmh(null);
+    setNavGpsStatus('acquiring');
+    navRouteDirectFallbackRef.current = false;
+    setNavRouteDirectFallback(false);
+    setRemainingDistance('Calculating...');
+    setRemainingEta('Calculating...');
+    hasArrivedRef.current = false;
     setHasArrived(false);
     setServiceCurrentLoc(null);
   };
 
   const getRoadDirections = async (start: [number, number], end: [number, number]) => {
     try {
-      const url = `https://router.project-osrm.org/route/v1/driving/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson`;
-      const res = await fetch(url);
+      const url = `https://router.project-osrm.org/route/v1/driving/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson&steps=true`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
       const data = await res.json();
       if (data.routes && data.routes[0] && data.routes[0].geometry) {
-        const coords: [number, number][] = data.routes[0].geometry.coordinates.map((pt: [number, number]) => [pt[1], pt[0]]);
-        const dist = (data.routes[0].distance / 1000).toFixed(1) + ' km';
-        const duration = Math.max(1, Math.round(data.routes[0].duration / 60)) + ' mins';
-        return { coords, dist, duration };
+        const route = data.routes[0];
+        const coords: [number, number][] = route.geometry.coordinates.map((pt: [number, number]) => [pt[1], pt[0]]);
+        const totalDistanceMeters = Number(route.distance) || 0;
+        const totalDurationSec = Number(route.duration) || 0;
+        const rawSteps: any[] = route.legs?.[0]?.steps || [];
+        const parsedSteps: NavRouteStep[] = rawSteps.map((s, idx) => {
+          const loc = s?.maneuver?.location;
+          return {
+            instruction: formatNavInstruction(s, idx === rawSteps.length - 1),
+            distanceMeters: Number(s?.distance) || 0,
+            durationSec: Number(s?.duration) || 0,
+            lat: Array.isArray(loc) && loc.length >= 2 ? Number(loc[1]) : end[0],
+            lng: Array.isArray(loc) && loc.length >= 2 ? Number(loc[0]) : end[1]
+          };
+        });
+        return {
+          coords,
+          totalDistanceMeters,
+          totalDurationSec,
+          dist: formatMetricDistance(totalDistanceMeters),
+          duration: `${Math.max(1, Math.round(totalDurationSec / 60))} mins`,
+          steps: parsedSteps,
+          isDirectFallback: false
+        };
       }
     } catch (err) {
-      console.warn('OSRM routing fallback:', err);
+      console.warn('OSRM live route request failed:', err);
     }
-    // High-contrast natural road-curve fallback
-    const fallbackCoords: [number, number][] = [];
-    const segments = 24;
-    for (let i = 0; i <= segments; i++) {
-      const factor = i / segments;
-      const curve = Math.sin(factor * Math.PI) * 0.0035;
-      fallbackCoords.push([
-        start[0] + (end[0] - start[0]) * factor + curve,
-        start[1] + (end[1] - start[1]) * factor + curve
-      ]);
+
+    // Real Haversine direct line fallback when routing API is unreachable (no fake numbers)
+    const directMeters = Math.max(0, calculateDistanceMiles(start[0], start[1], end[0], end[1]) * 1609.344);
+    const estDurationSec = directMeters > 0 ? Math.max(60, Math.round(directMeters / 11.11)) : 60; // ~40 km/h real road average
+    return {
+      coords: [start, end] as [number, number][],
+      totalDistanceMeters: directMeters,
+      totalDurationSec: estDurationSec,
+      dist: formatMetricDistance(directMeters),
+      duration: `~${Math.max(1, Math.round(estDurationSec / 60))} mins`,
+      steps: [
+        {
+          instruction: 'Proceed toward destination (direct GPS bearing)',
+          distanceMeters: directMeters,
+          durationSec: estDurationSec,
+          lat: end[0],
+          lng: end[1]
+        }
+      ],
+      isDirectFallback: true
+    };
+  };
+
+  const applyRealGpsTelemetry = async (
+    lat: number,
+    lng: number,
+    headingDegInput: number | null | undefined,
+    speedKmhInput: number | null | undefined
+  ) => {
+    const req = activeHireRequestRef.current;
+    if (!navigationActiveRef.current || !req || !isFinite(lat) || !isFinite(lng)) return;
+
+    const currentPt: [number, number] = [lat, lng];
+    const destPt: [number, number] = [Number(req.clientLat), Number(req.clientLng)];
+    if (!isFinite(destPt[0]) || !isFinite(destPt[1])) return;
+
+    // Resolve true heading from device GPS or movement between real fixes
+    let resolvedHeading: number | null = typeof headingDegInput === 'number' && isFinite(headingDegInput)
+      ? (headingDegInput - 90) // Car SVG nose points right (0 deg = East, 90 deg = South in CSS)
+      : null;
+    if (resolvedHeading === null && lastDriverFixRef.current) {
+      const movedM = calculateDistanceMiles(lastDriverFixRef.current[0], lastDriverFixRef.current[1], lat, lng) * 1609.344;
+      if (movedM >= 3) {
+        resolvedHeading = calcHeadingDeg(lastDriverFixRef.current, currentPt);
+      }
     }
-    return { coords: fallbackCoords, dist: '2.5 km', duration: '6 mins' };
+    lastDriverFixRef.current = currentPt;
+
+    setServiceCurrentLoc(currentPt);
+    setNavGpsStatus(navRouteDirectFallbackRef.current ? 'direct' : 'live');
+    if (typeof speedKmhInput === 'number' && isFinite(speedKmhInput)) {
+      setNavSpeedKmh(Math.max(0, Math.round(speedKmhInput)));
+    }
+
+    // Move & rotate the real vehicle marker
+    if (serviceMovingMarkerRef.current) {
+      serviceMovingMarkerRef.current.setLatLng(currentPt);
+      if (resolvedHeading !== null) {
+        const el = serviceMovingMarkerRef.current.getElement();
+        const rotator = el ? el.querySelector('.nav-car-rotator') as HTMLElement | null : null;
+        if (rotator) {
+          rotator.style.transform = `rotate(${resolvedHeading.toFixed(1)}deg)`;
+        }
+      }
+    }
+
+    // Compute real straight-line remaining distance & nearest point on OSRM road route
+    const directRemainingM = calculateDistanceMiles(lat, lng, destPt[0], destPt[1]) * 1609.344;
+    let routeRemainingM = directRemainingM;
+    const coords = routeCoordsRef.current;
+
+    if (coords.length >= 2) {
+      let minVertexDistM = Infinity;
+      let nearestIdx = 0;
+      for (let i = 0; i < coords.length; i++) {
+        const dM = calculateDistanceMiles(lat, lng, coords[i][0], coords[i][1]) * 1609.344;
+        if (dM < minVertexDistM) {
+          minVertexDistM = dM;
+          nearestIdx = i;
+        }
+      }
+
+      // If driver genuinely moves > 75m off the road polyline, fetch updated OSRM road route
+      const now = Date.now();
+      if (minVertexDistM > 75 && directRemainingM > 60 && now - lastRerouteAtRef.current > 8500) {
+        lastRerouteAtRef.current = now;
+        setNavGpsStatus('rerouting');
+        speakLadyVoice('Recalculating route');
+        const rerouted = await getRoadDirections(currentPt, destPt);
+        if (navigationActiveRef.current && mapInstanceRef.current && activeHireRequestRef.current?.id === req.id) {
+          routeCoordsRef.current = rerouted.coords;
+          routeTotalMetersRef.current = rerouted.totalDistanceMeters;
+          routeTotalSecRef.current = rerouted.totalDurationSec;
+          navStepsRef.current = rerouted.steps;
+          currentNavStepIdxRef.current = 0;
+          announcedStepIdxRef.current.clear();
+          setNavSteps(rerouted.steps);
+          setCurrentNavStepIndex(0);
+          navRouteDirectFallbackRef.current = rerouted.isDirectFallback;
+          setNavRouteDirectFallback(rerouted.isDirectFallback);
+          setNavGpsStatus(rerouted.isDirectFallback ? 'direct' : 'live');
+          if (routeLineCasingRef.current) routeLineCasingRef.current.setLatLngs(rerouted.coords);
+          if (routePolylineRef.current) routePolylineRef.current.setLatLngs(rerouted.coords);
+        }
+        return;
+      }
+
+      // Sum remaining road meters along OSRM geometry from nearest vertex
+      let roadSumM = minVertexDistM;
+      for (let i = nearestIdx; i < coords.length - 1; i++) {
+        roadSumM += calculateDistanceMiles(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) * 1609.344;
+      }
+      routeRemainingM = Math.max(directRemainingM, roadSumM);
+    }
+
+    // Real arrival check: within 45 meters of destination coordinates
+    if (directRemainingM <= 45) {
+      if (!hasArrivedRef.current) {
+        hasArrivedRef.current = true;
+        setHasArrived(true);
+        setCancelModalOpen(false);
+        setRemainingDistance('0 m (Arrived)');
+        setRemainingEta('Arrived!');
+        setNavStepDistanceLabel('0 m');
+        const el = serviceMovingMarkerRef.current?.getElement();
+        if (el) {
+          const carBody = el.querySelector('.nav-car-body-driving') as HTMLElement | null;
+          if (carBody) carBody.style.animation = 'none';
+          const beams = el.querySelector('.nav-car-beams') as HTMLElement | null;
+          if (beams) beams.style.display = 'none';
+        }
+        speakLadyVoice('You have arrived at your destination');
+      }
+      return;
+    }
+
+    hasArrivedRef.current = false;
+    setHasArrived(false);
+    setRemainingDistance(formatMetricDistance(routeRemainingM));
+
+    // Real ETA from OSRM road speed or live GPS speed
+    const effectiveSpeedMps =
+      typeof speedKmhInput === 'number' && speedKmhInput >= 5
+        ? (speedKmhInput / 3.6)
+        : (routeTotalMetersRef.current > 0 && routeTotalSecRef.current > 0
+            ? routeTotalMetersRef.current / routeTotalSecRef.current
+            : 11.11);
+    const etaSec = Math.max(30, Math.round(routeRemainingM / Math.max(1.5, effectiveSpeedMps)));
+    setRemainingEta(etaSec < 60 ? '< 1 min' : `${Math.round(etaSec / 60)} mins`);
+
+    // Real turn-by-turn step progression
+    const steps = navStepsRef.current;
+    if (steps.length > 0) {
+      let stepIdx = currentNavStepIdxRef.current;
+      while (stepIdx < steps.length - 1) {
+        const nextManeuverDistM = calculateDistanceMiles(lat, lng, steps[stepIdx + 1].lat, steps[stepIdx + 1].lng) * 1609.344;
+        if (nextManeuverDistM <= 35) {
+          stepIdx += 1;
+        } else {
+          break;
+        }
+      }
+      if (stepIdx !== currentNavStepIdxRef.current) {
+        currentNavStepIdxRef.current = stepIdx;
+        setCurrentNavStepIndex(stepIdx);
+      }
+
+      const activeStep = steps[stepIdx];
+      const nextStepTarget = steps[Math.min(stepIdx + 1, steps.length - 1)];
+      const distToNextTurnM = calculateDistanceMiles(lat, lng, nextStepTarget.lat, nextStepTarget.lng) * 1609.344;
+      setNavStepDistanceLabel(formatMetricDistance(distToNextTurnM));
+
+      // Speak upcoming real turn instruction once when approaching within 250m (or on first step)
+      const announceIdx = stepIdx < steps.length - 1 ? stepIdx + 1 : stepIdx;
+      if (
+        !announcedStepIdxRef.current.has(announceIdx) &&
+        (announceIdx === 0 || distToNextTurnM <= 250)
+      ) {
+        announcedStepIdxRef.current.add(announceIdx);
+        const stepToSpeak = steps[announceIdx];
+        if (stepToSpeak?.instruction) {
+          speakLadyVoice(
+            announceIdx === 0
+              ? stepToSpeak.instruction
+              : `In ${formatMetricDistance(distToNextTurnM)}, ${stepToSpeak.instruction}`
+          );
+        }
+      }
+    }
   };
 
   const startNavigationRoute = async (request: HireRequest) => {
@@ -2472,26 +2778,63 @@ export default function App() {
 
     clearNavigationFromMap();
     const navGen = navGenerationRef.current;
+    activeNavRequestIdRef.current = request.id;
 
-    let startPt: [number, number] = [Number(request.serviceLat) || defaultCenter[0], Number(request.serviceLng) || defaultCenter[1]];
-    const endPt: [number, number] = [Number(request.clientLat) || defaultCenter[0], Number(request.clientLng) || defaultCenter[1]];
+    const myUid = currentUid || auth.currentUser?.uid;
+    const isDriverHere = Boolean(myUid && request.serviceProviderId === myUid);
 
-    // Ensure visible road route & live service movement even if service and user coordinates are very close
-    if (Math.abs(startPt[0] - endPt[0]) < 0.001 && Math.abs(startPt[1] - endPt[1]) < 0.001) {
-      startPt = [endPt[0] + 0.011, endPt[1] - 0.014];
+    const endPt: [number, number] = [Number(request.clientLat), Number(request.clientLng)];
+    if (!isFinite(endPt[0]) || !isFinite(endPt[1])) {
+      setRemainingDistance('Destination coordinates missing');
+      setRemainingEta('--');
+      return;
     }
 
-    const { coords, dist, duration } = await getRoadDirections(startPt, endPt);
+    // Use real driver GPS coordinate: prefer live device GPS when current user is the driver, otherwise DB driverLat/serviceLat
+    let startPt: [number, number] = [
+      Number(request.driverLat ?? request.serviceLat),
+      Number(request.driverLng ?? request.serviceLng)
+    ];
+    if (isDriverHere && userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
+      startPt = userLatLng;
+    }
+    if (!isFinite(startPt[0]) || !isFinite(startPt[1])) {
+      startPt = userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1]) ? userLatLng : endPt;
+    }
+
+    setNavGpsStatus(isDriverHere ? (userLatLng ? 'live' : 'acquiring') : (request.driverUpdatedAt ? 'live' : 'acquiring'));
+
+    const { coords, totalDistanceMeters, totalDurationSec, dist, duration, steps, isDirectFallback } =
+      await getRoadDirections(startPt, endPt);
     if (navGen !== navGenerationRef.current || !mapInstanceRef.current) return;
+
     routeCoordsRef.current = coords;
-    routeIndexRef.current = 0;
+    routeTotalMetersRef.current = totalDistanceMeters;
+    routeTotalSecRef.current = totalDurationSec;
+    navStepsRef.current = steps;
+    currentNavStepIdxRef.current = 0;
+    announcedStepIdxRef.current.clear();
+
+    setNavSteps(steps);
+    setCurrentNavStepIndex(0);
+    setNavStepDistanceLabel(steps[1] ? formatMetricDistance(calculateDistanceMiles(startPt[0], startPt[1], steps[1].lat, steps[1].lng) * 1609.344) : dist);
+    navRouteDirectFallbackRef.current = isDirectFallback;
+    setNavRouteDirectFallback(isDirectFallback);
+    setNavGpsStatus(isDirectFallback ? 'direct' : 'live');
     setRemainingDistance(dist);
     setRemainingEta(duration);
-    setHasArrived(false);
-    setServiceCurrentLoc(coords[0]);
 
-    // Concise lady voice announcement on navigation start
-    speakLadyVoice('Start navigation');
+    const directDistM = calculateDistanceMiles(startPt[0], startPt[1], endPt[0], endPt[1]) * 1609.344;
+    const arrivedInitially = directDistM <= 45 && (isDriverHere ? Boolean(userLatLng) : Boolean(request.driverUpdatedAt));
+    hasArrivedRef.current = arrivedInitially;
+    setHasArrived(arrivedInitially);
+    setServiceCurrentLoc(startPt);
+
+    speakLadyVoice(
+      steps[0]?.instruction
+        ? `Navigation started. ${steps[0].instruction}`
+        : 'Start navigation'
+    );
 
     // Outer road glow casing
     const casing = L.polyline(coords, {
@@ -2509,17 +2852,18 @@ export default function App() {
       weight: 5,
       opacity: 0.95,
       lineCap: 'round',
-      lineJoin: 'round'
+      lineJoin: 'round',
+      ...(isDirectFallback ? { dashArray: '8 8' } : {})
     }).addTo(map);
     routePolylineRef.current = polyline;
 
-    // Destination Pin (User Destination)
+    // Destination Pin (Real User Destination)
     const destIcon = L.divIcon({
       className: 'dest-pin',
       html: `
         <div style="position: relative; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -100%);">
           <div style="background-color: #ef4444; color: white; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 700; box-shadow: 0 4px 10px rgba(239, 68, 68, 0.4); white-space: nowrap; margin-bottom: 2px;">
-            🎯 ${request.destination || 'User Destination'}
+            🎯 ${request.destination || 'Destination'}
           </div>
           <div style="width: 14px; height: 14px; background-color: #ef4444; transform: rotate(45deg); border: 2px solid white; box-shadow: 0 2px 4px rgba(0,0,0,0.2);"></div>
         </div>
@@ -2530,13 +2874,6 @@ export default function App() {
     destMarker.bindPopup(`<b>Destination</b><br/>${request.destination}<br/>Client: ${request.clientName}`);
     destMarkerRef.current = destMarker;
 
-    // Animated small top-down car marker (rotates smoothly to follow road direction)
-    const calcHeadingDeg = (a: [number, number], b: [number, number]) => {
-      const dx = b[1] - a[1];
-      const dy = -(b[0] - a[0]);
-      if (Math.abs(dx) < 1e-7 && Math.abs(dy) < 1e-7) return 0;
-      return (Math.atan2(dy, dx) * 180) / Math.PI;
-    };
     const initialHeading = coords.length > 1 ? calcHeadingDeg(coords[0], coords[1]) : 0;
 
     const serviceIcon = L.divIcon({
@@ -2547,25 +2884,18 @@ export default function App() {
           <div class="nav-car-rotator" style="transform: rotate(${initialHeading.toFixed(1)}deg); display: flex; align-items: center; justify-content: center; width: 46px; height: 30px; position: relative;">
             <div class="nav-car-beams" style="position: absolute; right: -10px; top: 50%; width: 16px; height: 18px; margin-top: -9px; background: linear-gradient(90deg, rgba(254, 240, 138, 0.85), rgba(254, 240, 138, 0)); clip-path: polygon(0% 28%, 100% 0%, 100% 100%, 0% 72%); pointer-events: none;"></div>
             <svg class="nav-car-body-driving" width="34" height="19" viewBox="0 0 38 22" style="filter: drop-shadow(0 3px 5px rgba(15, 23, 42, 0.45)); display: block;" aria-hidden="true">
-              <!-- Tires -->
               <rect x="6" y="1" width="7" height="3" rx="1.2" fill="#0f172a" />
               <rect x="24" y="1" width="7" height="3" rx="1.2" fill="#0f172a" />
               <rect x="6" y="18" width="7" height="3" rx="1.2" fill="#0f172a" />
               <rect x="24" y="18" width="7" height="3" rx="1.2" fill="#0f172a" />
-              <!-- Side mirrors -->
               <ellipse cx="23.5" cy="2.2" rx="1.2" ry="1.8" fill="#1d4ed8" />
               <ellipse cx="23.5" cy="19.8" rx="1.2" ry="1.8" fill="#1d4ed8" />
-              <!-- Car body -->
               <rect x="2" y="3" width="34" height="16" rx="6" fill="#2563eb" stroke="#ffffff" stroke-width="1.4" />
-              <!-- Roof / Cabin -->
               <rect x="9" y="5.5" width="17" height="11" rx="3.8" fill="#60a5fa" />
-              <!-- Windshield & rear glass -->
               <path d="M22.5 6.2c2.2.8 3.2 2.4 3.2 4.8s-1 4-3.2 4.8l-1.5-1.1c1-.6 1.5-1.9 1.5-3.7s-.5-3.1-1.5-3.7l1.5-1.1z" fill="#0f172a" />
               <path d="M11.2 6.8l-1.6 1c-.6.9-.8 2-.8 3.2s.2 2.3.8 3.2l1.6 1c-.4-.9-.6-2.4-.6-4.2s.2-3.3.6-4.2z" fill="#1e293b" />
-              <!-- Headlights (front = right) -->
               <rect x="34.2" y="5.5" width="2" height="3.2" rx="0.8" fill="#fef08a" />
               <rect x="34.2" y="13.3" width="2" height="3.2" rx="0.8" fill="#fef08a" />
-              <!-- Taillights (back = left) -->
               <rect x="1.8" y="5.8" width="1.8" height="3" rx="0.7" fill="#ef4444" />
               <rect x="1.8" y="13.2" width="1.8" height="3" rx="0.7" fill="#ef4444" />
             </svg>
@@ -2574,61 +2904,20 @@ export default function App() {
       `,
       iconSize: [0, 0]
     });
-    const sMarker = L.marker(coords[0], { icon: serviceIcon }).addTo(map);
-    sMarker.bindPopup(`<b>${request.serviceName}</b><br/>${request.serviceTrade || 'Service'} En Route`);
+    const sMarker = L.marker(startPt, { icon: serviceIcon }).addTo(map);
+    sMarker.bindPopup(`<b>${request.serviceName}</b><br/>${request.serviceTrade || 'Live GPS'} En Route`);
     serviceMovingMarkerRef.current = sMarker;
 
-    // Fit map bounds safely to show entire road route
     try {
       const size = map.getSize();
       if (size && size.x > 50 && size.y > 50) {
-        map.fitBounds(polyline.getBounds(), { padding: [90, 90] });
+        if (directDistM > 50) {
+          map.fitBounds(polyline.getBounds(), { padding: [90, 90] });
+        } else {
+          map.setView(startPt, 16);
+        }
       }
     } catch {}
-
-    // Step-by-step movement along road waypoints so user monitors service movement
-    const totalDistNum = parseFloat(dist) || 3.0;
-    const totalMinsNum = parseInt(duration) || 6;
-
-    movementTimerRef.current = setInterval(() => {
-      routeIndexRef.current += 1;
-      const curIdx = routeIndexRef.current;
-      if (curIdx < coords.length) {
-        const prevPt = coords[Math.max(0, curIdx - 1)];
-        const pt = coords[curIdx];
-        const headingDeg = calcHeadingDeg(prevPt, pt);
-        setServiceCurrentLoc(pt);
-        if (serviceMovingMarkerRef.current) {
-          serviceMovingMarkerRef.current.setLatLng(pt);
-          const el = serviceMovingMarkerRef.current.getElement();
-          const rotator = el ? el.querySelector('.nav-car-rotator') as HTMLElement | null : null;
-          if (rotator) {
-            rotator.style.transform = `rotate(${headingDeg.toFixed(1)}deg)`;
-          }
-        }
-        const remainingRatio = Math.max(0, 1 - (curIdx / coords.length));
-        const remD = (totalDistNum * remainingRatio).toFixed(1);
-        setRemainingDistance(remD > '0.1' ? `${remD} km` : `${Math.round(remainingRatio * 800)} m`);
-        setRemainingEta(`${Math.max(1, Math.round(totalMinsNum * remainingRatio))} mins`);
-      } else {
-        setHasArrived(true);
-        setCancelModalOpen(false);
-        setRemainingDistance('0 m (Arrived)');
-        setRemainingEta('Arrived!');
-        const el = serviceMovingMarkerRef.current?.getElement();
-        if (el) {
-          const carBody = el.querySelector('.nav-car-body-driving') as HTMLElement | null;
-          if (carBody) carBody.style.animation = 'none';
-          const beams = el.querySelector('.nav-car-beams') as HTMLElement | null;
-          if (beams) beams.style.display = 'none';
-        }
-        speakLadyVoice('Arrived at destination');
-        if (movementTimerRef.current) {
-          clearInterval(movementTimerRef.current);
-          movementTimerRef.current = null;
-        }
-      }
-    }, 1800);
   };
 
   const initials = userProfile.name && userProfile.surname 
@@ -2854,6 +3143,8 @@ export default function App() {
     if (!currentUid) {
       setJoinedReferrals([]);
       setMyReferralRecord(null);
+      setCustomSubMonthlyFee(0);
+      setReferrerSetMonthlyFee(null);
       setReferralApprovedCongratModalOpen(false);
       setReferralApprovedCongratData(null);
       shownApprovalSignatureRef.current = null;
@@ -3148,6 +3439,19 @@ export default function App() {
               localStorage.setItem(`osm_bank_transfer_details_${authUser.uid}`, JSON.stringify(normalized));
               localStorage.setItem('osm_bank_transfer_details', JSON.stringify(normalized));
             } catch {}
+          }
+          if (typeof mergedData.referralMonthlyFee === 'number' && mergedData.referralMonthlyFee >= 0) {
+            setCustomSubMonthlyFee(mergedData.referralMonthlyFee);
+            try {
+              localStorage.setItem(`osm_custom_sub_fee_${authUser.uid}`, String(mergedData.referralMonthlyFee));
+            } catch {}
+          } else {
+            try {
+              const savedScoped = localStorage.getItem(`osm_custom_sub_fee_${authUser.uid}`);
+              setCustomSubMonthlyFee(savedScoped ? (parseFloat(savedScoped) || 0) : 0);
+            } catch {
+              setCustomSubMonthlyFee(0);
+            }
           }
           try {
             localStorage.setItem(cacheKey, JSON.stringify(mergedData));
@@ -3894,17 +4198,23 @@ export default function App() {
     };
   }, [authResolved, pendingDeepLinkTarget, marketListings, services, currentUid, userProfile.isVerified, userProfile.accountDisabled, isReferralRejectedGate, userProfile.isFrozen, isMainAdmin]);
 
-  // Load referrer bank transfer details when viewing My Standing
+  // Load referrer bank transfer details & referrer-set monthly subscription fee (referral cannot override their own fee)
   useEffect(() => {
-    const referrerId = userProfile?.referredBy;
-    if (!referralsMenuOpen || referralsPhoneSubView !== 'standing' || !referrerId || referrerBankDetails) return;
+    const effectiveReferrerId = myReferralRecord?.referrerId || userProfile?.referredBy;
+    if (!effectiveReferrerId || effectiveReferrerId === currentUid) {
+      setReferrerSetMonthlyFee(null);
+      return;
+    }
     let cancelled = false;
-    setIsLoadingReferrerBank(true);
-    getDoc(doc(db, 'users', referrerId))
+    if (referralsMenuOpen && referralsPhoneSubView === 'standing' && !referrerBankDetails) {
+      setIsLoadingReferrerBank(true);
+    }
+    getDoc(doc(db, 'users', effectiveReferrerId))
       .then((snap) => {
         if (cancelled) return;
         if (snap.exists()) {
           const data = snap.data() as UserProfile;
+          const refFullName = `${data.name || ''} ${data.surname || ''}`.trim() || data.email || 'Referrer';
           if (data.bankTransferDetails?.accountNumber) {
             setReferrerBankDetails({
               bankName: String(data.bankTransferDetails.bankName || ''),
@@ -3913,6 +4223,25 @@ export default function App() {
               routingOrBranchCode: String(data.bankTransferDetails.routingOrBranchCode || ''),
               paymentReference: String(data.bankTransferDetails.paymentReference || ''),
               updatedAt: data.bankTransferDetails.updatedAt
+            });
+          }
+          if (typeof data.referralMonthlyFee === 'number' && data.referralMonthlyFee > 0) {
+            setReferrerSetMonthlyFee({
+              amount: data.referralMonthlyFee,
+              currencyCode: data.referralFeeCurrencyCode || data.currencyCode,
+              referrerName: refFullName
+            });
+          } else if (typeof myReferralRecord?.monthlySubscriptionFee === 'number' && myReferralRecord.monthlySubscriptionFee > 0) {
+            setReferrerSetMonthlyFee({
+              amount: myReferralRecord.monthlySubscriptionFee,
+              currencyCode: myReferralRecord.subscriptionCurrencyCode,
+              referrerName: refFullName
+            });
+          } else {
+            setReferrerSetMonthlyFee({
+              amount: 0,
+              currencyCode: data.currencyCode,
+              referrerName: refFullName
             });
           }
         }
@@ -3924,7 +4253,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [referralsMenuOpen, referralsPhoneSubView, userProfile?.referredBy, referrerBankDetails]);
+  }, [currentUid, myReferralRecord?.referrerId, myReferralRecord?.monthlySubscriptionFee, myReferralRecord?.subscriptionCurrencyCode, userProfile?.referredBy, referralsMenuOpen, referralsPhoneSubView, referrerBankDetails]);
 
   // Real-time synchronization of hireRequests & gig applications for active user
   useEffect(() => {
@@ -4084,17 +4413,152 @@ export default function App() {
     return () => unsub();
   }, [currentUid]);
 
-  // Trigger navigation route plotting when GiGs tab is active
+  // Trigger real navigation route plotting when GiGs tab is active
   useEffect(() => {
     if (activeTab === 'gigs' && navigationActive && activeHireRequest) {
-      const timer = setTimeout(() => {
-        if (!routePolylineRef.current) {
+      if (activeNavRequestIdRef.current !== activeHireRequest.id || !routePolylineRef.current) {
+        const timer = setTimeout(() => {
           startNavigationRoute(activeHireRequest);
-        }
-      }, 350);
-      return () => clearTimeout(timer);
+        }, 250);
+        return () => clearTimeout(timer);
+      }
     }
-  }, [activeTab, navigationActive, activeHireRequest]);
+  }, [activeTab, navigationActive, activeHireRequest?.id]);
+
+  // Real Live GPS Streaming & Cross-Device Vehicle Sync (Driver broadcasts real GPS; Viewer receives real GPS)
+  useEffect(() => {
+    if (!navigationActive || !activeHireRequest?.id) return;
+    const reqId = activeHireRequest.id;
+    const activeUid = currentUid || auth.currentUser?.uid;
+    const isDriverDevice = Boolean(activeUid && activeHireRequest.serviceProviderId === activeUid);
+
+    let channel: any = null;
+    if (supabase) {
+      channel = supabase
+        .channel(`hire_nav_${reqId}`, {
+          config: { broadcast: { self: false } }
+        })
+        .on('broadcast', { event: 'gps_update' }, (msg: any) => {
+          const p = msg?.payload;
+          if (!p || !isFinite(Number(p.lat)) || !isFinite(Number(p.lng))) return;
+          if (!isDriverDevice) {
+            void applyRealGpsTelemetry(
+              Number(p.lat),
+              Number(p.lng),
+              typeof p.heading === 'number' ? p.heading : null,
+              typeof p.speedKmh === 'number' ? p.speedKmh : null
+            );
+          }
+        })
+        .subscribe();
+      navRealtimeChannelRef.current = channel;
+    }
+
+    let watchId: number | null = null;
+    const publishDriverPosition = (lat: number, lng: number, heading: number | null, speedKmh: number | null) => {
+      if (!navigationActiveRef.current) return;
+      void applyRealGpsTelemetry(lat, lng, heading, speedKmh);
+
+      // Immediate WebSocket Broadcast for sub-second vehicle tracking on the other device
+      if (channel) {
+        try {
+          channel.send({
+            type: 'broadcast',
+            event: 'gps_update',
+            payload: { lat, lng, heading, speedKmh, ts: Date.now() }
+          });
+        } catch {}
+      }
+
+      // Persisted DB sync (throttled every 3s or >15m moved)
+      const now = Date.now();
+      const lastCoords = lastDriverDbWriteCoordsRef.current;
+      const movedM = lastCoords ? calculateDistanceMiles(lastCoords[0], lastCoords[1], lat, lng) * 1609.344 : Infinity;
+      if (now - lastDriverDbWriteAtRef.current >= 3000 || movedM >= 15) {
+        lastDriverDbWriteAtRef.current = now;
+        lastDriverDbWriteCoordsRef.current = [lat, lng];
+        updateDoc(doc(db, 'hireRequests', reqId), {
+          driverLat: lat,
+          driverLng: lng,
+          driverHeading: heading,
+          driverSpeedKmh: speedKmh,
+          driverUpdatedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }).catch(() => {});
+      }
+    };
+
+    if (isDriverDevice && typeof navigator !== 'undefined' && navigator.geolocation) {
+      if (userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])) {
+        publishDriverPosition(userLatLng[0], userLatLng[1], gpsHeadingRef.current, gpsSpeedKmhRef.current);
+      }
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          if (!isFinite(lat) || !isFinite(lng)) return;
+          const speedKmh = typeof pos.coords.speed === 'number' && isFinite(pos.coords.speed) && pos.coords.speed >= 0
+            ? pos.coords.speed * 3.6
+            : null;
+          const heading = typeof pos.coords.heading === 'number' && isFinite(pos.coords.heading)
+            ? pos.coords.heading
+            : null;
+          gpsSpeedKmhRef.current = speedKmh;
+          gpsHeadingRef.current = heading;
+          publishDriverPosition(lat, lng, heading, speedKmh);
+        },
+        (err) => {
+          console.warn('Live navigation GPS watch error:', err.message);
+          if (err.code === 1) {
+            setNavGpsStatus('denied');
+          }
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 1000 }
+      );
+    }
+
+    return () => {
+      if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+      if (channel && supabase) {
+        try { supabase.removeChannel(channel); } catch {}
+      }
+      if (navRealtimeChannelRef.current === channel) {
+        navRealtimeChannelRef.current = null;
+      }
+    };
+  }, [navigationActive, activeHireRequest?.id, currentUid]);
+
+  // Apply real DB driver coordinate updates synced via hireRequests snapshot for non-driver viewer
+  useEffect(() => {
+    if (!navigationActive || !activeHireRequest) return;
+    const activeUid = currentUid || auth.currentUser?.uid;
+    const isDriverDevice = Boolean(activeUid && activeHireRequest.serviceProviderId === activeUid);
+    if (isDriverDevice) return;
+    if (
+      typeof activeHireRequest.driverLat === 'number' &&
+      typeof activeHireRequest.driverLng === 'number' &&
+      isFinite(activeHireRequest.driverLat) &&
+      isFinite(activeHireRequest.driverLng)
+    ) {
+      void applyRealGpsTelemetry(
+        activeHireRequest.driverLat,
+        activeHireRequest.driverLng,
+        activeHireRequest.driverHeading ?? null,
+        activeHireRequest.driverSpeedKmh ?? null
+      );
+    }
+  }, [
+    navigationActive,
+    activeHireRequest?.id,
+    activeHireRequest?.driverLat,
+    activeHireRequest?.driverLng,
+    activeHireRequest?.driverHeading,
+    activeHireRequest?.driverSpeedKmh,
+    currentUid
+  ]);
 
   const stopCamera = () => {
     const activeStream = cameraStreamRef.current || (videoRef.current?.srcObject as MediaStream | null);
@@ -4738,12 +5202,18 @@ export default function App() {
 
         let origRefEmail = '';
         let origRefName = '';
+        let origRefMonthlyFee: number | undefined = undefined;
+        let origRefCurrencyCode: string | undefined = undefined;
         try {
           const refOwnerSnap = await getDoc(doc(db, 'users', validReferrerId));
           if (refOwnerSnap.exists()) {
             const refOwnerData = refOwnerSnap.data() as UserProfile;
             origRefEmail = (refOwnerData.email || '').slice(0, 128);
             origRefName = `${refOwnerData.name || ''} ${refOwnerData.surname || ''}`.trim().slice(0, 128);
+            if (typeof refOwnerData.referralMonthlyFee === 'number' && refOwnerData.referralMonthlyFee > 0) {
+              origRefMonthlyFee = refOwnerData.referralMonthlyFee;
+            }
+            origRefCurrencyCode = refOwnerData.referralFeeCurrencyCode || refOwnerData.currencyCode;
           }
         } catch {}
         const safeSelfie = attachedSelfie || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -4752,6 +5222,8 @@ export default function App() {
           originalReferrerId: validReferrerId,
           ...(origRefEmail ? { originalReferrerEmail: origRefEmail } : {}),
           ...(origRefName ? { originalReferrerName: origRefName } : {}),
+          ...(typeof origRefMonthlyFee === 'number' ? { monthlySubscriptionFee: origRefMonthlyFee } : {}),
+          ...(origRefCurrencyCode ? { subscriptionCurrencyCode: origRefCurrencyCode } : {}),
           referredUserId: uid,
           referredName: `${persistedProfile.name} ${persistedProfile.surname}`.trim() || (persistedProfile.email ? persistedProfile.email.split('@')[0] : 'New Referral'),
           referredEmail: (persistedProfile.email || auth.currentUser.email || 'unknown@user').slice(0, 128),
@@ -5410,6 +5882,12 @@ export default function App() {
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
+        if (typeof pos.coords.speed === 'number' && isFinite(pos.coords.speed) && pos.coords.speed >= 0) {
+          gpsSpeedKmhRef.current = pos.coords.speed * 3.6;
+        }
+        if (typeof pos.coords.heading === 'number' && isFinite(pos.coords.heading)) {
+          gpsHeadingRef.current = pos.coords.heading;
+        }
         if (isFinite(lat) && isFinite(lng)) {
           updateMapMarker(lat, lng, pos.coords.accuracy, false);
         }
@@ -5417,7 +5895,7 @@ export default function App() {
       (err) => {
         console.warn('Watch position error:', err.message);
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
     );
 
     return () => {
@@ -6565,7 +7043,7 @@ export default function App() {
     const ratingVal = selectedRating;
     const commentVal = ratingFeedback.trim();
     const serviceId = activeHireRequest.serviceId;
-    const isSelfDemo = activeHireRequest.serviceProviderId === (currentUid || auth.currentUser?.uid);
+    const isOwnServiceProvider = activeHireRequest.serviceProviderId === (currentUid || auth.currentUser?.uid);
 
     // 1. Update hire request
     try {
@@ -6573,7 +7051,7 @@ export default function App() {
         status: 'completed',
         rating: ratingVal,
         ratingComment: commentVal,
-        serviceNotified: isSelfDemo ? true : false,
+        serviceNotified: isOwnServiceProvider ? true : false,
         updatedAt: new Date().toISOString()
       });
     } catch (err) {
@@ -7181,6 +7659,9 @@ export default function App() {
         buyerEmail: (userProfile.email || auth.currentUser.email || 'user@app').slice(0, 128),
         ...(userProfile.contact ? { buyerContact: userProfile.contact.slice(0, 64) } : {}),
         ...(userProfile.location ? { buyerLocation: userProfile.location.slice(0, 256) } : {}),
+        ...(userLatLng && isFinite(userLatLng[0]) && isFinite(userLatLng[1])
+          ? { buyerLat: userLatLng[0], buyerLng: userLatLng[1] }
+          : {}),
         ...(safeBuyerSelfie && safeBuyerSelfie.length <= 350000 ? { buyerSelfieUrl: safeBuyerSelfie } : {}),
         buyerIsVerified: Boolean(userProfile.isVerified),
         requestType: mode,
@@ -7269,9 +7750,9 @@ export default function App() {
           : (userLatLng && isFinite(userLatLng[1]) ? userLatLng[1] : defaultCenter[1]);
         const ownerDestination = listing?.location || req.listingLocation || userProfile.location || 'Item Owner Location';
 
-        let buyerStartLat = ownerLat + 0.013;
-        let buyerStartLng = ownerLng - 0.016;
-        if (req.buyerLocation && req.buyerLocation.trim().length >= 3) {
+        let buyerStartLat = typeof req.buyerLat === 'number' && isFinite(req.buyerLat) ? req.buyerLat : ownerLat;
+        let buyerStartLng = typeof req.buyerLng === 'number' && isFinite(req.buyerLng) ? req.buyerLng : ownerLng;
+        if ((!isFinite(Number(req.buyerLat)) || !isFinite(Number(req.buyerLng))) && req.buyerLocation && req.buyerLocation.trim().length >= 3) {
           try {
             const ctrl = new AbortController();
             const tid = setTimeout(() => ctrl.abort(), 3500);
@@ -7283,11 +7764,6 @@ export default function App() {
               buyerStartLng = Number(firstMatch.lon);
             }
           } catch {}
-        }
-        // Keep visible road route if buyer and item owner coordinates are identical
-        if (Math.abs(buyerStartLat - ownerLat) < 0.001 && Math.abs(buyerStartLng - ownerLng) < 0.001) {
-          buyerStartLat = ownerLat + 0.013;
-          buyerStartLng = ownerLng - 0.016;
         }
 
         const ownerDisplayName = req.ownerName || `${userProfile.name} ${userProfile.surname}`.trim() || 'Item Owner';
@@ -8113,12 +8589,73 @@ export default function App() {
     }
   };
 
+  // Fee the current user charges their own downline referrals
   const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : getSubscriptionProfitPerReferral(activeCurrency);
   const approvedReferralsCount = useMemo(
     () => joinedReferrals.filter(r => String(r.paymentProofStatus || '').trim().toLowerCase() === 'approved').length,
     [joinedReferrals]
   );
   const totalSubscriptionProfitBalance = approvedReferralsCount * perReferralProfit;
+
+  // Fee the current user pays to their own referrer (strictly read-only; set ONLY by their referrer)
+  const myPayableFeeInfo = useMemo(() => {
+    const rawCode = myReferralRecord?.subscriptionCurrencyCode || referrerSetMonthlyFee?.currencyCode || activeCurrency.code;
+    const matchedCurrency = Object.values(COUNTRY_CURRENCY_MAP).find(c => c.code === rawCode) || activeCurrency;
+    const rawAmount = (typeof myReferralRecord?.monthlySubscriptionFee === 'number' && myReferralRecord.monthlySubscriptionFee > 0)
+      ? myReferralRecord.monthlySubscriptionFee
+      : (typeof referrerSetMonthlyFee?.amount === 'number' && referrerSetMonthlyFee.amount > 0)
+        ? referrerSetMonthlyFee.amount
+        : getSubscriptionProfitPerReferral(matchedCurrency);
+    const referrerLabel = referrerSetMonthlyFee?.referrerName || myReferralRecord?.referrerName || myReferralRecord?.originalReferrerName || 'Your Referrer';
+    return {
+      amount: rawAmount,
+      currency: matchedCurrency,
+      referrerLabel,
+      formatted: formatCurrencyBalance(rawAmount, matchedCurrency)
+    };
+  }, [myReferralRecord?.monthlySubscriptionFee, myReferralRecord?.subscriptionCurrencyCode, myReferralRecord?.referrerName, myReferralRecord?.originalReferrerName, referrerSetMonthlyFee, activeCurrency]);
+
+  const handleSaveDownlineSubscriptionFee = async (feeValue: number) => {
+    const sanitized = isFinite(feeValue) && feeValue >= 0 ? Math.round(feeValue * 100) / 100 : 0;
+    const uid = auth.currentUser?.uid || currentUid;
+    setIsSavingSubFee(true);
+    try {
+      setCustomSubMonthlyFee(sanitized);
+      try {
+        if (uid) {
+          if (sanitized > 0) {
+            localStorage.setItem(`osm_custom_sub_fee_${uid}`, String(sanitized));
+          } else {
+            localStorage.removeItem(`osm_custom_sub_fee_${uid}`);
+          }
+        }
+      } catch {}
+
+      if (uid) {
+        await setDoc(doc(db, 'users', uid), {
+          email: userProfile.email || auth.currentUser?.email || '',
+          referralMonthlyFee: sanitized,
+          referralFeeCurrencyCode: activeCurrency.code
+        }, { merge: true });
+
+        // Update all downline referral records owned by this user (never touch the user's own referral record!)
+        const downlineRefs = joinedReferrals.filter(
+          r => r.referrerId === uid && r.referredUserId !== uid && r.id !== uid
+        );
+        await Promise.allSettled(
+          downlineRefs.map((refRow) =>
+            updateDoc(doc(db, 'referrals', refRow.id), {
+              monthlySubscriptionFee: sanitized,
+              subscriptionCurrencyCode: activeCurrency.code
+            })
+          )
+        );
+      }
+      setSubscriptionFeeModalOpen(false);
+    } finally {
+      setIsSavingSubFee(false);
+    }
+  };
 
   const filteredJoinedReferrals = joinedReferrals.filter(ref => {
     if (referralStatusFilter === 'escalated') {
@@ -8574,9 +9111,45 @@ export default function App() {
             <div ref={mapContainerRef} style={{ width: '100%', height: '100%', position: 'relative', zIndex: 1 }} />
           </div>
 
-          {/* LIVE ROAD NAVIGATION HUD (Shown when service accepts hire request) */}
-          {navigationActive && activeHireRequest && (
+          {/* REAL LIVE TURN-BY-TURN ROAD NAVIGATION HUD */}
+          {navigationActive && activeHireRequest && (() => {
+            const activeTurnStep = navSteps[Math.min(currentNavStepIndex, Math.max(0, navSteps.length - 1))] || null;
+            const nextTurnStep = navSteps[currentNavStepIndex + 1] || activeTurnStep;
+            const externalMapsHref = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${activeHireRequest.clientLat},${activeHireRequest.clientLng}`)}&travelmode=driving`;
+            const gpsBadgeColor = navGpsStatus === 'denied'
+              ? { bg: '#fee2e2', fg: '#dc2626', text: 'GPS Blocked' }
+              : navGpsStatus === 'rerouting'
+                ? { bg: '#fef3c7', fg: '#b45309', text: 'Rerouting...' }
+                : navGpsStatus === 'acquiring'
+                  ? { bg: '#f1f5f9', fg: '#475569', text: 'Waiting GPS' }
+                  : navGpsStatus === 'direct'
+                    ? { bg: '#fef3c7', fg: '#b45309', text: 'Direct GPS' }
+                    : { bg: '#dcfce7', fg: '#15803d', text: 'Live GPS' };
+            return (
             <div style={{ position: 'absolute', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: 1050, width: '92%', maxWidth: '480px', backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(14px)', borderRadius: '20px', padding: '14px 16px', boxShadow: '0 12px 30px rgba(0, 0, 0, 0.22)', border: '1px solid rgba(255, 255, 255, 0.9)', boxSizing: 'border-box' }}>
+              {/* Live OSRM Turn-by-Turn Instruction Banner */}
+              {nextTurnStep && !hasArrived && (
+                <div style={{ backgroundColor: '#0f172a', color: '#ffffff', borderRadius: '14px', padding: '10px 12px', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0, flex: 1 }}>
+                    <div style={{ width: '32px', height: '32px', borderRadius: '10px', backgroundColor: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Navigation style={{ width: '16px', height: '16px', color: '#ffffff' }} />
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#ffffff', lineHeight: 1.25 }}>
+                        {nextTurnStep.instruction}
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: '#93c5fd', fontWeight: 600, marginTop: '2px' }}>
+                        {navStepDistanceLabel ? `In ${navStepDistanceLabel}` : remainingDistance}
+                        {navSpeedKmh !== null ? ` • ${navSpeedKmh} km/h` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <span style={{ backgroundColor: gpsBadgeColor.bg, color: gpsBadgeColor.fg, fontSize: '10px', fontWeight: 800, padding: '3px 7px', borderRadius: '9999px', flexShrink: 0 }}>
+                    {gpsBadgeColor.text}
+                  </span>
+                </div>
+              )}
+
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
                   <div style={{ position: 'relative', width: '40px', height: '40px', flexShrink: 0 }}>
@@ -8604,27 +9177,38 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Track Service Button */}
-                {serviceCurrentLoc && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClickSound();
-                      if (mapInstanceRef.current && serviceCurrentLoc) {
-                        try {
-                          mapInstanceRef.current.flyTo(serviceCurrentLoc, 16, { animate: true, duration: 0.8 });
-                        } catch {}
-                      }
-                    }}
-                    style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
-                    title="Center on moving service"
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  {serviceCurrentLoc && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        if (mapInstanceRef.current && serviceCurrentLoc) {
+                          try {
+                            mapInstanceRef.current.flyTo(serviceCurrentLoc, 16, { animate: true, duration: 0.8 });
+                          } catch {}
+                        }
+                      }}
+                      style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                      title="Center on live GPS location"
+                    >
+                      <Navigation style={{ width: '16px', height: '16px' }} />
+                    </button>
+                  )}
+                  <a
+                    href={externalMapsHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => playClickSound()}
+                    title="Open turn-by-turn GPS in Google Maps"
+                    style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#ecfdf5', color: '#059669', border: '1px solid #a7f3d0', display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', flexShrink: 0 }}
                   >
-                    <Navigation style={{ width: '16px', height: '16px' }} />
-                  </button>
-                )}
+                    <ExternalLink style={{ width: '15px', height: '15px' }} />
+                  </a>
+                </div>
               </div>
 
-              {/* Distance & ETA Bar */}
+              {/* Real Distance & ETA Bar */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#f8fafc', borderRadius: '12px', padding: '8px 12px', marginBottom: '10px', border: '1px solid #e2e8f0', fontSize: '12px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#0f172a', fontWeight: 600 }}>
                   <MapPin style={{ width: '14px', height: '14px', color: '#2563eb' }} />
@@ -8702,7 +9286,8 @@ export default function App() {
                 )}
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* Active Searched Location Filter Banner */}
           {searchedAreaFilter && !navigationActive && !searchOpen && (
@@ -10257,7 +10842,7 @@ export default function App() {
                             <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Safety &amp; Trust</span>
                           </button>
 
-                          {/* 6. Set Sub Fee */}
+                          {/* 6. Set Referrals Fee */}
                           <button
                             type="button"
                             onClick={() => {
@@ -10274,7 +10859,7 @@ export default function App() {
                                 <circle cx="9.5" cy="14" r="2.2" fill="#ffffff" />
                               </svg>
                             </div>
-                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Set Sub Fee</span>
+                            <span style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: '11px', fontWeight: 600, color: '#000000', textAlign: 'center', lineHeight: 1.15 }}>Referrals Fee</span>
                           </button>
 
                           {/* 7. Trial Days */}
@@ -10526,7 +11111,7 @@ export default function App() {
                               }}
                               style={{ width: '100%', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '8px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
                             >
-                              <Coins style={{ width: '13px', height: '13px' }} /> Customize Monthly Sub Fee
+                              <Coins style={{ width: '13px', height: '13px' }} /> Set Fee For Your Referrals
                             </button>
                             <button
                               type="button"
@@ -10823,8 +11408,16 @@ export default function App() {
                               </span>
                             </div>
                             <div style={{ fontSize: '11px', color: '#475569' }}>
-                              <strong>Referrer:</strong> {userProfile?.referredBy ? userProfile.referredBy : 'Direct Platform Registration'}
+                              <strong>Referrer:</strong> {userProfile?.referredBy ? myPayableFeeInfo.referrerLabel : 'Direct Platform Registration'}
                             </div>
+                            {userProfile?.referredBy && (
+                              <div style={{ fontSize: '11px', color: '#0f172a', backgroundColor: '#fef9c3', padding: '6px 8px', borderRadius: '8px', border: '1px solid #fde047' }}>
+                                <strong>Monthly Fee You Pay:</strong> {myPayableFeeInfo.formatted}/mo
+                                <div style={{ fontSize: '9.5px', color: '#854d0e', marginTop: '2px' }}>
+                                  Set by your referrer (read-only). You set your own fee for referrals who join through your link.
+                                </div>
+                              </div>
+                            )}
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingTop: '6px', borderTop: '1px solid #fef08a', fontSize: '10px', color: '#475569' }}>
                               <div>Face Selfie: <strong style={{ color: userProfile?.selfieUrl ? '#059669' : '#dc2626' }}>{userProfile?.selfieUrl ? 'Uploaded & Verified' : 'None'}</strong></div>
                               <div>ID Document: <strong style={{ color: userProfile?.idDocumentUploaded ? '#059669' : '#dc2626' }}>{userProfile?.idDocumentUploaded ? 'Uploaded & Protected' : 'Pending'}</strong></div>
@@ -13397,13 +13990,11 @@ export default function App() {
                           const isApprovedSub = myReferralRecord?.paymentProofStatus === 'approved';
                           const isExpired = remainingMs <= 0 && !isApprovedSub;
                           const refBank = myReferralRecord?.referrerBankDetails || DEFAULT_BANK_DETAILS;
-                          const defaultProfit = getSubscriptionProfitPerReferral(activeCurrency);
-                          const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : defaultProfit;
 
                           if (isApprovedSub) {
                             return (
                               <div style={{ fontSize: '13px', color: '#15803d', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '12px 14px' }}>
-                                ✓ Your monthly subscription is active and paid via bank transfer to your referrer.
+                                ✓ Your monthly subscription ({myPayableFeeInfo.formatted}) is active and paid via bank transfer to {myPayableFeeInfo.referrerLabel}.
                               </div>
                             );
                           }
@@ -13411,7 +14002,10 @@ export default function App() {
                           if (remainingMs > 0) {
                             return (
                               <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
-                                Your free trial is active. Once your trial ends, a monthly subscription fee of <strong>{formatCurrencyBalance(perReferralProfit, activeCurrency)}</strong> will be due via bank transfer to your referrer.
+                                Your free trial is active. Once your trial ends, a monthly subscription fee of <strong>{myPayableFeeInfo.formatted}</strong> (set by {myPayableFeeInfo.referrerLabel}) will be due via bank transfer to your referrer.
+                                <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '6px' }}>
+                                  Note: Only your referrer sets your subscription fee — you set the monthly fee for people who join using your referral link.
+                                </div>
                               </div>
                             );
                           }
@@ -13419,7 +14013,7 @@ export default function App() {
                           return (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                               <div style={{ fontSize: '13px', color: '#991b1b', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '12px', padding: '12px 14px', lineHeight: 1.45 }}>
-                                <strong>Trial Expired:</strong> Please transfer <strong>{formatCurrencyBalance(perReferralProfit, activeCurrency)}</strong> to your referrer's bank account below and upload your payment proof document.
+                                <strong>Trial Expired:</strong> Please transfer <strong>{myPayableFeeInfo.formatted}</strong> (set by {myPayableFeeInfo.referrerLabel}) to your referrer's bank account below and upload your payment proof document.
                               </div>
 
                               <div style={{ backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '12px', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -19531,9 +20125,9 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
             style={{ backgroundColor: '#ffffff', borderRadius: '22px', width: '100%', maxWidth: '380px', padding: '22px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)', animation: 'bounceIn 0.3s ease-out', boxSizing: 'border-box' }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
               <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                Set Monthly Subscription Fee ({activeCurrency.code})
+                Set Monthly Fee For Your Referrals ({activeCurrency.code})
               </h3>
               <button
                 type="button"
@@ -19546,9 +20140,14 @@ export default function App() {
                 <X style={{ width: '18px', height: '18px' }} />
               </button>
             </div>
-            <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 14px 0' }}>
-              Customize the monthly profit earned per approved active referral subscription.
+            <p style={{ fontSize: '12px', color: '#475569', margin: '0 0 10px 0', lineHeight: 1.45 }}>
+              Set the monthly subscription fee that <strong>your downline referrals</strong> pay you. You cannot set your own payable fee—your referrer sets yours, and your referrals set the fee for their own referrals.
             </p>
+            {userProfile?.referredBy && (
+              <div style={{ fontSize: '11.5px', color: '#1e40af', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '8px 10px', marginBottom: '12px' }}>
+                Fee you pay to {myPayableFeeInfo.referrerLabel}: <strong>{myPayableFeeInfo.formatted}/mo</strong> (locked by your referrer)
+              </div>
+            )}
             <input
               type="number"
               min="0"
@@ -19561,30 +20160,28 @@ export default function App() {
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 type="button"
+                disabled={isSavingSubFee}
                 onClick={() => {
                   playClickSound();
-                  setCustomSubMonthlyFee(0);
-                  localStorage.removeItem('osm_custom_sub_fee');
-                  setSubscriptionFeeModalOpen(false);
+                  void handleSaveDownlineSubscriptionFee(0);
                 }}
-                style={{ flex: 1, padding: '10px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                style={{ flex: 1, padding: '10px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: isSavingSubFee ? 'not-allowed' : 'pointer' }}
               >
                 Reset Default
               </button>
               <button
                 type="button"
+                disabled={isSavingSubFee}
                 onClick={() => {
                   playClickSound();
                   const val = parseFloat(tempFeeInput);
                   if (!isNaN(val) && val >= 0) {
-                    setCustomSubMonthlyFee(val);
-                    localStorage.setItem('osm_custom_sub_fee', String(val));
+                    void handleSaveDownlineSubscriptionFee(val);
                   }
-                  setSubscriptionFeeModalOpen(false);
                 }}
-                style={{ flex: 1, padding: '10px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                style={{ flex: 1, padding: '10px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12px', fontWeight: 700, cursor: isSavingSubFee ? 'not-allowed' : 'pointer' }}
               >
-                Save Fee
+                {isSavingSubFee ? 'Saving...' : 'Save For Referrals'}
               </button>
             </div>
           </div>
