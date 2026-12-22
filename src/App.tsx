@@ -3756,29 +3756,32 @@ export default function App() {
   }, [navCallStatus]);
 
   // Attach MediaStreams cleanly via helper so remounts (PIP <-> Split <-> Mini) bind instantly
-  const syncVideoElementStream = (el: HTMLVideoElement | null, stream: MediaStream | null) => {
+  const syncVideoElementStream = (el: HTMLVideoElement | null, stream: MediaStream | null, isLocal = false) => {
     if (!el) return;
-    el.muted = true;
+    el.muted = isLocal;
     const vidTracks = stream ? stream.getVideoTracks().filter(t => t.readyState !== 'ended') : [];
     const cur = el.srcObject instanceof MediaStream ? el.srcObject : null;
     const curTracks = cur ? cur.getTracks() : [];
     const same = curTracks.length === vidTracks.length && curTracks.every((t, i) => t.id === vidTracks[i]?.id);
-    if (!same) {
-      el.srcObject = vidTracks.length > 0 ? new MediaStream(vidTracks) : null;
+    if (!same || el.srcObject !== (vidTracks.length > 0 ? stream : null)) {
+      el.srcObject = vidTracks.length > 0 ? stream : null;
     }
     if (vidTracks.length > 0) {
-      el.play().catch(() => {});
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
     }
   };
 
   const attachLocalVideoEl = (el: HTMLVideoElement | null) => {
     navCallLocalVideoRef.current = el;
-    if (el) syncVideoElementStream(el, navCallLocalStreamRef.current);
+    if (el) syncVideoElementStream(el, navCallLocalStreamRef.current, true);
   };
 
   const attachRemoteVideoEl = (el: HTMLVideoElement | null) => {
     navCallRemoteVideoRef.current = el;
-    if (el) syncVideoElementStream(el, navCallRemoteStreamRef.current);
+    if (el) syncVideoElementStream(el, navCallRemoteStreamRef.current, false);
   };
 
   useEffect(() => {
@@ -3789,8 +3792,8 @@ export default function App() {
       return aTracks.every((t, i) => t.id === bTracks[i]?.id);
     };
 
-    syncVideoElementStream(navCallLocalVideoRef.current, navCallLocalStream);
-    syncVideoElementStream(navCallRemoteVideoRef.current, navCallRemoteStream);
+    syncVideoElementStream(navCallLocalVideoRef.current, navCallLocalStream, true);
+    syncVideoElementStream(navCallRemoteVideoRef.current, navCallRemoteStream, false);
 
     if (navCallRemoteAudioRef.current) {
       const audioEl = navCallRemoteAudioRef.current;
