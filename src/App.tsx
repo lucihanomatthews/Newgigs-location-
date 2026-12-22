@@ -1250,6 +1250,7 @@ export default function App() {
   const [isLoadingReferrerBank, setIsLoadingReferrerBank] = useState(false);
   const [paymentProofFiles, setPaymentProofFiles] = useState<ReferralIdDocument[]>([]);
   const [isSubmittingPaymentProof, setIsSubmittingPaymentProof] = useState(false);
+  const [paymentProofCongratModalOpen, setPaymentProofCongratModalOpen] = useState(false);
 
   const handleSaveBankTransferDetails = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -7145,23 +7146,33 @@ export default function App() {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     const newDocs: ReferralIdDocument[] = [];
-    Array.from(files).forEach((file) => {
+    const filesArr = Array.from(files);
+    let loadedCount = 0;
+    filesArr.forEach((file) => {
       const reader = new FileReader();
       reader.onload = (event) => {
         const dataUrl = event.target?.result as string;
         if (dataUrl) {
           newDocs.push({
             name: file.name,
-            fileType: file.type || 'image/jpeg',
+            fileType: file.type || 'application/octet-stream',
             dataUrl
           });
-          if (newDocs.length === files.length) {
-            setPaymentProofFiles(prev => [...prev, ...newDocs].slice(0, 3));
-          }
+        }
+        loadedCount++;
+        if (loadedCount === filesArr.length) {
+          setPaymentProofFiles(prev => [...prev, ...newDocs].slice(0, 5));
+        }
+      };
+      reader.onerror = () => {
+        loadedCount++;
+        if (loadedCount === filesArr.length && newDocs.length > 0) {
+          setPaymentProofFiles(prev => [...prev, ...newDocs].slice(0, 5));
         }
       };
       reader.readAsDataURL(file);
     });
+    e.target.value = '';
   };
 
   const handleUploadPaymentProofSubmit = async () => {
@@ -7169,7 +7180,7 @@ export default function App() {
     setIsSubmittingPaymentProof(true);
     try {
       const uploadedProofs = await Promise.all(
-        paymentProofFiles.slice(0, 3).map(async (docItem) => ({
+        paymentProofFiles.slice(0, 5).map(async (docItem) => ({
           ...docItem,
           dataUrl: await uploadDocumentToStorage(currentUid, 'payment-proofs', docItem.dataUrl, docItem.name, docItem.fileType),
         }))
@@ -7177,10 +7188,17 @@ export default function App() {
       await updateDoc(doc(db, 'referrals', currentUid), {
         paymentProofDocuments: uploadedProofs,
         paymentProofStatus: 'pending',
-        paymentProofRejectionReason: ''
+        paymentProofRejectionReason: '',
+        resubmittedAt: new Date().toISOString()
       });
-      setSuccessMessage('Payment proof documents uploaded successfully! Waiting for referrer approval.');
-      setSuccessModalOpen(true);
+      setMyReferralRecord(prev => prev ? {
+        ...prev,
+        paymentProofDocuments: uploadedProofs,
+        paymentProofStatus: 'pending',
+        paymentProofRejectionReason: ''
+      } : prev);
+      setPaymentProofFiles([]);
+      setPaymentProofCongratModalOpen(true);
     } catch (err) {
       handleDbError(err, DbOperationType.UPDATE, `referrals/${currentUid}`);
     } finally {
@@ -8099,39 +8117,6 @@ export default function App() {
                 >
                   Yes, Show Available
                 </button>
-              </div>
-            </div>
-          )}
-
-          {/* Big Subscription Total Profit Balance over map at top (Unboxed, no bubble or card) */}
-          {!searchOpen && !nearbyGigsDrawerOpen && !navigationActive && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 'max(14px, calc(env(safe-area-inset-top, 0px) + 8px))',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 1400,
-                textAlign: 'center',
-                pointerEvents: 'none',
-                background: 'transparent',
-                border: 'none',
-                boxShadow: 'none',
-                padding: 0,
-                maxWidth: 'calc(100% - 140px)',
-                width: 'max-content'
-              }}
-            >
-              <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#0f172a', textShadow: '0 1px 4px rgba(255,255,255,0.95), 0 0 10px rgba(255,255,255,0.95)', marginBottom: '1px' }}>
-                Subscription Total Profit
-              </div>
-              <div style={{ fontSize: '34px', fontWeight: 900, color: '#0f172a', lineHeight: 1.1, letterSpacing: '-0.03em', textShadow: '0 2px 8px rgba(255,255,255,0.95), 0 0 14px rgba(255,255,255,0.95)', fontVariantNumeric: 'tabular-nums' }}>
-                {formatCurrencyBalance(totalSubscriptionProfitBalance, activeCurrency)}
-              </div>
-              <div style={{ fontSize: '11px', color: '#334155', fontWeight: 700, textShadow: '0 1px 4px rgba(255,255,255,0.95)', marginTop: '2px' }}>
-                {approvedReferralsCount > 0
-                  ? `${approvedReferralsCount} active approved referral${approvedReferralsCount === 1 ? '' : 's'}`
-                  : '0 approved referrals'}
               </div>
             </div>
           )}
@@ -10513,7 +10498,128 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* Row 2: Compact Document Downloads & Review Actions */}
+                          {/* Attached Proof of Payment Documents Section on Referral Card */}
+                          <div style={{ backgroundColor: '#f8fafc', borderRadius: '10px', padding: '8px 10px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <CreditCard style={{ width: '13px', height: '13px', color: '#2563eb' }} />
+                                <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a' }}>Subscription Proof:</span>
+                                <span style={{
+                                  fontSize: '10px',
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: '9999px',
+                                  backgroundColor: referral.paymentProofStatus === 'approved' ? '#dcfce7' : referral.paymentProofStatus === 'pending' ? '#fef3c7' : referral.paymentProofStatus === 'rejected' ? '#fee2e2' : '#f1f5f9',
+                                  color: referral.paymentProofStatus === 'approved' ? '#15803d' : referral.paymentProofStatus === 'pending' ? '#b45309' : referral.paymentProofStatus === 'rejected' ? '#dc2626' : '#64748b'
+                                }}>
+                                  {referral.paymentProofStatus === 'approved' ? '✓ Paid & Approved' : referral.paymentProofStatus === 'pending' ? '⏳ Under Review (~12h)' : referral.paymentProofStatus === 'rejected' ? '✗ Rejected' : 'Not Uploaded'}
+                                </span>
+                              </div>
+                              {referral.paymentProofDocuments && referral.paymentProofDocuments.length > 0 && (
+                                <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
+                                  {referral.paymentProofDocuments.length} document{referral.paymentProofDocuments.length === 1 ? '' : 's'} attached
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Attached POP Documents Buttons for Full-Screen View */}
+                            {referral.paymentProofDocuments && referral.paymentProofDocuments.length > 0 ? (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                {referral.paymentProofDocuments.map((popDoc, pIdx) => (
+                                  <button
+                                    key={pIdx}
+                                    type="button"
+                                    onClick={() => {
+                                      playClickSound();
+                                      setSelectedReferralReview(referral);
+                                      setAttachmentZoom(1);
+                                      setFocusedAttachment({
+                                        label: `Proof of Payment ${pIdx + 1}: ${popDoc.name || 'Receipt'}`,
+                                        fileType: popDoc.fileType,
+                                        dataUrl: popDoc.dataUrl
+                                      });
+                                    }}
+                                    style={{
+                                      backgroundColor: '#ffffff',
+                                      color: '#0f172a',
+                                      border: '1px solid #cbd5e1',
+                                      borderRadius: '6px',
+                                      padding: '4px 8px',
+                                      fontSize: '10.5px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+                                    }}
+                                    title="Click to view full screen"
+                                  >
+                                    <FileText style={{ width: '12px', height: '12px', color: '#2563eb' }} />
+                                    <span style={{ maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {popDoc.name || `Proof ${pIdx + 1}`}
+                                    </span>
+                                    <Maximize2 style={{ width: '10px', height: '10px', color: '#64748b' }} />
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: '10.5px', color: '#94a3b8', fontStyle: 'italic' }}>
+                                No payment proof documents uploaded yet by this referral.
+                              </div>
+                            )}
+
+                            {/* Direct Quick Approve / Reject for POP if Pending */}
+                            {referral.paymentProofStatus === 'pending' && (
+                              <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    const reason = prompt('Enter reason for rejecting subscription payment proof:');
+                                    if (reason) {
+                                      handleRejectPaymentProof(referral, reason);
+                                    }
+                                  }}
+                                  style={{
+                                    flex: 1,
+                                    padding: '5px 8px',
+                                    backgroundColor: '#fef2f2',
+                                    color: '#dc2626',
+                                    border: '1px solid #fecaca',
+                                    borderRadius: '6px',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Reject Payment
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    handleApprovePaymentProof(referral);
+                                  }}
+                                  style={{
+                                    flex: 1,
+                                    padding: '5px 8px',
+                                    backgroundColor: '#059669',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    borderRadius: '6px',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Approve Payment &amp; Referral
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Row 3: Compact Document Downloads & Review Actions */}
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', paddingTop: '6px', borderTop: '1px solid #f1f5f9', flexWrap: 'wrap' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                               <button
@@ -10555,7 +10661,7 @@ export default function App() {
                               }}
                               style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 10px', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
                             >
-                              Review Profile
+                              Review Full Profile
                             </button>
                           </div>
                         </div>
@@ -12192,7 +12298,7 @@ export default function App() {
                                     type="file"
                                     id="payment-proof-upload"
                                     multiple
-                                    accept="image/*,.pdf"
+                                    accept="*/*"
                                     onChange={handlePaymentProofUpload}
                                     style={{ display: 'none' }}
                                   />
@@ -12200,7 +12306,7 @@ export default function App() {
                                     htmlFor="payment-proof-upload"
                                     style={{ width: '100%', padding: '10px', backgroundColor: '#f8fafc', border: '1.5px dashed #cbd5e1', borderRadius: '10px', textAlign: 'center', cursor: 'pointer', fontSize: '13px', fontWeight: 600, color: '#0f172a', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                                   >
-                                    <Upload style={{ width: '15px', height: '15px' }} /> Upload Proof of Payment (Receipt/Screenshot)
+                                    <Upload style={{ width: '15px', height: '15px' }} /> Upload Proof of Payment (Any Format from Device)
                                   </label>
 
                                   {paymentProofFiles.length > 0 && (
@@ -16803,15 +16909,43 @@ export default function App() {
                       <img
                         src={focusedAttachment.dataUrl}
                         alt={focusedAttachment.label}
-                        style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', transform: `scale(${attachmentZoom})`, transition: 'transform 0.2s', borderRadius: '12px' }}
+                        style={{ maxWidth: '100%', maxHeight: '68vh', objectFit: 'contain', transform: `scale(${attachmentZoom})`, transition: 'transform 0.2s', borderRadius: '12px' }}
                       />
                     ) : (
                       <iframe
                         src={focusedAttachment.dataUrl}
                         title={focusedAttachment.label}
-                        style={{ width: '100%', height: '72vh', border: 'none', borderRadius: '12px', backgroundColor: '#ffffff' }}
+                        style={{ width: '100%', height: '68vh', border: 'none', borderRadius: '12px', backgroundColor: '#ffffff' }}
                       />
                     )}
+                  </div>
+                  {/* Full-Screen Decision Controls */}
+                  <div style={{ display: 'flex', gap: '10px', width: '100%', maxWidth: '420px', justifyContent: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        const reason = prompt('Enter reason for rejecting payment proof / referral:');
+                        if (reason) {
+                          handleRejectPaymentProof(liveReferral, reason);
+                          setFocusedAttachment(null);
+                        }
+                      }}
+                      style={{ flex: 1, padding: '10px 14px', backgroundColor: '#7f1d1d', color: '#fca5a5', border: '1px solid #ef4444', borderRadius: '10px', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Reject Payment
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        handleApprovePaymentProof(liveReferral);
+                        setFocusedAttachment(null);
+                      }}
+                      style={{ flex: 1, padding: '10px 14px', backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '12.5px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 12px rgba(5, 150, 105, 0.3)' }}
+                    >
+                      Approve Payment &amp; Referral
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -17790,7 +17924,48 @@ export default function App() {
         </div>
       )}
 
-      {/* PURCHASED ITEM REMOVAL CONFIRMATION POP-UP (ITEM OWNER) */}
+      {/* CONGRATULATIONS: PROOF OF PAYMENT SUBMITTED POP-UP MODAL */}
+      {paymentProofCongratModalOpen && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(7px)', zIndex: 3100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '420px', padding: '26px 22px', boxShadow: '0 25px 60px -12px rgba(0,0,0,0.35)', textAlign: 'center', boxSizing: 'border-box', position: 'relative' }}>
+            <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#dcfce7', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto', boxShadow: '0 8px 20px rgba(22, 163, 74, 0.25)' }}>
+              <Sparkles style={{ width: '32px', height: '32px' }} />
+            </div>
+
+            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', margin: '0 0 6px 0' }}>
+              Congratulations! 🎉
+            </h3>
+            <p style={{ fontSize: '14px', fontWeight: 700, color: '#059669', margin: '0 0 10px 0' }}>
+              Proof of Payment Submitted Successfully
+            </p>
+
+            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px', textAlign: 'left', marginBottom: '16px', fontSize: '13px', lineHeight: 1.5, color: '#334155' }}>
+              <p style={{ margin: '0 0 10px 0' }}>
+                Your monthly subscription fee payment proof has been forwarded to your referrer for verification.
+              </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '10px 12px', color: '#1d4ed8', fontWeight: 700, fontSize: '12.5px' }}>
+                <Clock style={{ width: '16px', height: '16px', flexShrink: 0 }} />
+                <span>Review takes about 12 hours</span>
+              </div>
+            </div>
+
+            <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 20px 0', lineHeight: 1.4 }}>
+              Your account status will automatically activate as soon as your referrer verifies the transfer documents.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setPaymentProofCongratModalOpen(false);
+              }}
+              style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 14px rgba(15, 23, 42, 0.25)' }}
+            >
+              Great, Understood!
+            </button>
+          </div>
+        </div>
+      )}
       {purchasedItemRemovalModal && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(7px)', zIndex: 2900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '420px', padding: '24px', boxShadow: '0 25px 55px -12px rgba(0,0,0,0.35)', textAlign: 'center', boxSizing: 'border-box', position: 'relative' }}>
