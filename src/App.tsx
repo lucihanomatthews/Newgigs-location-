@@ -2802,36 +2802,33 @@ export default function App() {
       } catch {}
     }
 
-    const pc = new RTCPeerConnection({
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
-        { urls: 'stun:stun3.l.google.com:19302' },
-        { urls: 'stun:stun4.l.google.com:19302' },
-        { urls: 'stun:stun.cloudflare.com:3478' },
+    const customTurnUrl = typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_TURN_URL;
+    const customTurnUser = typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_TURN_USER;
+    const customTurnCred = typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_TURN_CREDENTIAL;
+
+    const iceServers: RTCIceServer[] = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    ];
+
+    if (customTurnUrl) {
+      iceServers.push({
+        urls: customTurnUrl,
+        ...(customTurnUser ? { username: customTurnUser } : {}),
+        ...(customTurnCred ? { credential: customTurnCred } : {})
+      });
+    } else {
+      iceServers.push(
         { urls: 'stun:openrelay.metered.ca:80' },
-        {
-          urls: 'turn:openrelay.metered.ca:80',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        },
-        {
-          urls: 'turns:openrelay.metered.ca:443',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        }
-      ],
+        { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+        { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+        { urls: 'turns:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' }
+      );
+    }
+
+    const pc = new RTCPeerConnection({
+      iceServers,
       iceCandidatePoolSize: 6
     });
     navCallPcRef.current = pc;
