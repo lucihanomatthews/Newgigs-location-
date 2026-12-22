@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark, CreditCard, MessageCircle, Send } from 'lucide-react';
+import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark, CreditCard, MessageCircle, Send, Video, VideoOff, Mic, MicOff, PhoneOff, PhoneIncoming, Minimize2, RefreshCw } from 'lucide-react';
 
 import splashWallpaperImg from './assets/images/newgigs_splash_wallpaper_1797416528215.jpg';
 import {
@@ -2176,6 +2176,768 @@ export default function App() {
     navigationActiveRef.current = navigationActive;
     updateAllMapMarkersRef.current();
   }, [navigationActive]);
+
+  // Live Navigation Voice & Video Call State (Real WebRTC + Supabase Realtime Signaling)
+  type NavCallMode = 'video' | 'audio';
+  type NavCallStatus = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'connected';
+  const [navCallStatus, setNavCallStatus] = useState<NavCallStatus>('idle');
+  const [navCallMode, setNavCallMode] = useState<NavCallMode>('video');
+  const [navCallId, setNavCallId] = useState<string | null>(null);
+  const [navCallPeer, setNavCallPeer] = useState<{ uid: string; name: string; avatar?: string } | null>(null);
+  const [navCallLocalStream, setNavCallLocalStream] = useState<MediaStream | null>(null);
+  const [navCallRemoteStream, setNavCallRemoteStream] = useState<MediaStream | null>(null);
+  const [navCallRemoteHasVideo, setNavCallRemoteHasVideo] = useState(false);
+  const [navCallMicMuted, setNavCallMicMuted] = useState(false);
+  const [navCallCameraOff, setNavCallCameraOff] = useState(false);
+  const [navCallRemoteMuted, setNavCallRemoteMuted] = useState(false);
+  const [navCallRemoteCameraOff, setNavCallRemoteCameraOff] = useState(false);
+  const [navCallCameraFacing, setNavCallCameraFacing] = useState<'user' | 'environment'>('user');
+  const [navCallExpanded, setNavCallExpanded] = useState(false);
+  const [navCallDurationSec, setNavCallDurationSec] = useState(0);
+  const [navCallStatusHint, setNavCallStatusHint] = useState<string>('');
+  const [navCallNotice, setNavCallNotice] = useState<string | null>(null);
+
+  const navCallPcRef = useRef<RTCPeerConnection | null>(null);
+  const navCallLocalStreamRef = useRef<MediaStream | null>(null);
+  const navCallRemoteStreamRef = useRef<MediaStream | null>(null);
+  const navCallIdRef = useRef<string | null>(null);
+  const navCallStatusRef = useRef<NavCallStatus>('idle');
+  const navCallModeRef = useRef<NavCallMode>('video');
+  const navCallPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const navCallLocalVideoRef = useRef<HTMLVideoElement | null>(null);
+  const navCallRemoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const navCallRemoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const handleNavWebRtcSignalRef = useRef<(payload: any) => void>(() => {});
+
+  useEffect(() => { navCallIdRef.current = navCallId; }, [navCallId]);
+  useEffect(() => { navCallStatusRef.current = navCallStatus; }, [navCallStatus]);
+  useEffect(() => { navCallModeRef.current = navCallMode; }, [navCallMode]);
+
+  const formatCallDuration = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
+
+  const getNavCallPeer = (req: HireRequest | null) => {
+    if (!req) return null;
+    const myUid = currentUid || auth.currentUser?.uid || '';
+    const isDriver = Boolean(myUid && req.serviceProviderId === myUid);
+    return isDriver
+      ? {
+          uid: req.clientId,
+          name: req.clientName || 'Client',
+          avatar: req.clientSelfieUrl
+        }
+      : {
+          uid: req.serviceProviderId,
+          name: req.serviceName || 'Provider',
+          avatar: req.serviceProviderLogo
+        };
+  };
+
+  const showNavCallNotice = (msg: string) => {
+    setNavCallNotice(msg);
+    setTimeout(() => {
+      setNavCallNotice(prev => (prev === msg ? null : prev));
+    }, 3500);
+  };
+
+  const sendNavWebRtcSignal = async (payload: Record<string, any>) => {
+    const req = activeHireRequestRef.current;
+    if (!req?.id) return;
+    const myUid = currentUid || auth.currentUser?.uid || '';
+    const myName = `${userProfile.name || ''} ${userProfile.surname || ''}`.trim() || auth.currentUser?.displayName || 'User';
+    const fullPayload = {
+      ...payload,
+      fromUid: myUid,
+      fromName: myName,
+      fromAvatar: userProfile.selfieUrl || undefined,
+      ts: Date.now()
+    };
+
+    const ch = navRealtimeChannelRef.current;
+    if (ch) {
+      try {
+        await ch.send({
+          type: 'broadcast',
+          event: 'webrtc_signal',
+          payload: fullPayload
+        });
+        return;
+      } catch {}
+    }
+
+    const client = (await ensureSupabaseClient()) || supabase;
+    if (client) {
+      try {
+        const tempCh = client.channel(`hire_nav_${req.id}`, { config: { broadcast: { self: false } } });
+        tempCh.subscribe((status: string) => {
+          if (status === 'SUBSCRIBED') {
+            tempCh.send({ type: 'broadcast', event: 'webrtc_signal', payload: fullPayload }).catch(() => {});
+          }
+        });
+      } catch {}
+    }
+  };
+
+  const teardownNavCall = (notifyPeer = false, noticeMsg?: string) => {
+    const callId = navCallIdRef.current;
+    const req = activeHireRequestRef.current;
+    const peer = getNavCallPeer(req);
+    if (notifyPeer && callId && peer?.uid) {
+      void sendNavWebRtcSignal({
+        type: 'call_hangup',
+        callId,
+        toUid: peer.uid
+      });
+    }
+
+    if (navCallPcRef.current) {
+      try {
+        navCallPcRef.current.onicecandidate = null;
+        navCallPcRef.current.ontrack = null;
+        navCallPcRef.current.onconnectionstatechange = null;
+        navCallPcRef.current.close();
+      } catch {}
+      navCallPcRef.current = null;
+    }
+
+    if (navCallLocalStreamRef.current) {
+      try {
+        navCallLocalStreamRef.current.getTracks().forEach(t => t.stop());
+      } catch {}
+      navCallLocalStreamRef.current = null;
+    }
+
+    if (navCallRemoteStreamRef.current) {
+      try {
+        navCallRemoteStreamRef.current.getTracks().forEach(t => t.stop());
+      } catch {}
+      navCallRemoteStreamRef.current = null;
+    }
+
+    if (navCallLocalVideoRef.current) navCallLocalVideoRef.current.srcObject = null;
+    if (navCallRemoteVideoRef.current) navCallRemoteVideoRef.current.srcObject = null;
+    if (navCallRemoteAudioRef.current) navCallRemoteAudioRef.current.srcObject = null;
+
+    navCallPendingIceRef.current = [];
+    navCallIdRef.current = null;
+    navCallStatusRef.current = 'idle';
+    setNavCallLocalStream(null);
+    setNavCallRemoteStream(null);
+    setNavCallRemoteHasVideo(false);
+    setNavCallId(null);
+    setNavCallStatus('idle');
+    setNavCallPeer(null);
+    setNavCallMicMuted(false);
+    setNavCallCameraOff(false);
+    setNavCallRemoteMuted(false);
+    setNavCallRemoteCameraOff(false);
+    setNavCallExpanded(false);
+    setNavCallDurationSec(0);
+    setNavCallStatusHint('');
+    if (noticeMsg) showNavCallNotice(noticeMsg);
+  };
+
+  const acquireNavCallMedia = async (mode: NavCallMode, facing: 'user' | 'environment'): Promise<{ stream: MediaStream | null; actualVideo: boolean; hint: string }> => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return { stream: null, actualVideo: false, hint: 'Browser media unavailable — listen-only mode' };
+    }
+    if (mode === 'video') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }
+        });
+        return { stream, actualVideo: true, hint: '' };
+      } catch {
+        try {
+          const audioOnly = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            video: false
+          });
+          return { stream: audioOnly, actualVideo: false, hint: 'Camera unavailable — voice active' };
+        } catch {
+          return { stream: null, actualVideo: false, hint: 'Mic/camera blocked — receive-only mode' };
+        }
+      }
+    }
+    try {
+      const audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false
+      });
+      return { stream: audioStream, actualVideo: false, hint: '' };
+    } catch {
+      return { stream: null, actualVideo: false, hint: 'Microphone blocked — listen-only mode' };
+    }
+  };
+
+  const createNavCallPeerConnection = (callId: string, peerUid: string, mode: NavCallMode): RTCPeerConnection => {
+    if (navCallPcRef.current) {
+      try {
+        navCallPcRef.current.onicecandidate = null;
+        navCallPcRef.current.ontrack = null;
+        navCallPcRef.current.onconnectionstatechange = null;
+        navCallPcRef.current.close();
+      } catch {}
+    }
+
+    const pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' }
+      ]
+    });
+    navCallPcRef.current = pc;
+
+    const localStream = navCallLocalStreamRef.current;
+    if (localStream) {
+      localStream.getTracks().forEach((track) => {
+        pc.addTrack(track, localStream);
+      });
+    } else {
+      try {
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+        if (mode === 'video') {
+          pc.addTransceiver('video', { direction: 'recvonly' });
+        }
+      } catch {}
+    }
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        void sendNavWebRtcSignal({
+          type: 'rtc_ice',
+          callId,
+          toUid: peerUid,
+          candidate: event.candidate.toJSON()
+        });
+      }
+    };
+
+    pc.ontrack = (event) => {
+      let targetStream = navCallRemoteStreamRef.current;
+      if (!targetStream) {
+        targetStream = new MediaStream();
+      }
+      if (event.streams && event.streams[0]) {
+        event.streams[0].getTracks().forEach((t) => {
+          if (!targetStream!.getTracks().some(existing => existing.id === t.id)) {
+            targetStream!.addTrack(t);
+          }
+        });
+      } else if (event.track && !targetStream.getTracks().some(existing => existing.id === event.track.id)) {
+        targetStream.addTrack(event.track);
+      }
+
+      const cloned = new MediaStream(targetStream.getTracks());
+      navCallRemoteStreamRef.current = cloned;
+      setNavCallRemoteStream(cloned);
+      const hasLiveVideo = cloned.getVideoTracks().some(t => t.readyState === 'live' && t.enabled);
+      setNavCallRemoteHasVideo(hasLiveVideo);
+      if (hasLiveVideo) {
+        setNavCallMode('video');
+      }
+      setNavCallStatus('connected');
+      setNavCallStatusHint('');
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') {
+        setNavCallStatus('connected');
+        setNavCallStatusHint('');
+      } else if (pc.connectionState === 'connecting') {
+        if (navCallStatusRef.current !== 'connected') {
+          setNavCallStatus('connecting');
+          setNavCallStatusHint('Connecting media...');
+        }
+      } else if (pc.connectionState === 'failed') {
+        setNavCallStatusHint('Reconnecting...');
+        try {
+          if (typeof pc.restartIce === 'function') pc.restartIce();
+        } catch {}
+      } else if (pc.connectionState === 'closed') {
+        teardownNavCall(false);
+      }
+    };
+
+    return pc;
+  };
+
+  const flushPendingNavIce = async (pc: RTCPeerConnection) => {
+    const queued = [...navCallPendingIceRef.current];
+    navCallPendingIceRef.current = [];
+    for (const c of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(c));
+      } catch {}
+    }
+  };
+
+  const startNavigationCall = async (mode: NavCallMode) => {
+    const req = activeHireRequestRef.current;
+    if (!navigationActiveRef.current || !req) return;
+    if (navCallStatusRef.current !== 'idle') {
+      setNavCallExpanded(true);
+      return;
+    }
+    const peer = getNavCallPeer(req);
+    if (!peer?.uid) return;
+
+    const newCallId = `navcall_${req.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    navCallIdRef.current = newCallId;
+    navCallStatusRef.current = 'outgoing';
+    navCallModeRef.current = mode;
+    setNavCallId(newCallId);
+    setNavCallMode(mode);
+    setNavCallPeer(peer);
+    setNavCallStatus('outgoing');
+    setNavCallMicMuted(false);
+    setNavCallCameraOff(false);
+    setNavCallRemoteMuted(false);
+    setNavCallRemoteCameraOff(false);
+    setNavCallExpanded(mode === 'video');
+    setNavCallDurationSec(0);
+    setNavCallStatusHint(`Calling ${peer.name}...`);
+
+    const { stream, actualVideo, hint } = await acquireNavCallMedia(mode, navCallCameraFacing);
+    if (navCallIdRef.current !== newCallId || (navCallStatusRef.current as NavCallStatus) === 'idle') {
+      stream?.getTracks().forEach(t => t.stop());
+      return;
+    }
+    navCallLocalStreamRef.current = stream;
+    setNavCallLocalStream(stream);
+    if (mode === 'video' && !actualVideo) {
+      setNavCallCameraOff(true);
+    }
+    if (hint) setNavCallStatusHint(hint);
+
+    await sendNavWebRtcSignal({
+      type: 'call_invite',
+      callId: newCallId,
+      toUid: peer.uid,
+      mode
+    });
+  };
+
+  const acceptIncomingNavigationCall = async (answerMode?: NavCallMode) => {
+    const callId = navCallIdRef.current;
+    const req = activeHireRequestRef.current;
+    const peer = navCallPeer || getNavCallPeer(req);
+    if (!callId || !peer?.uid) return;
+
+    const chosenMode: NavCallMode = answerMode || navCallModeRef.current;
+    navCallModeRef.current = chosenMode;
+    setNavCallMode(chosenMode);
+    setNavCallStatus('connecting');
+    setNavCallStatusHint('Connecting...');
+    setNavCallExpanded(chosenMode === 'video');
+
+    const { stream, actualVideo, hint } = await acquireNavCallMedia(chosenMode, navCallCameraFacing);
+    if (navCallIdRef.current !== callId) {
+      stream?.getTracks().forEach(t => t.stop());
+      return;
+    }
+    navCallLocalStreamRef.current = stream;
+    setNavCallLocalStream(stream);
+    if (chosenMode === 'video' && !actualVideo) {
+      setNavCallCameraOff(true);
+    }
+    if (hint) setNavCallStatusHint(hint);
+
+    createNavCallPeerConnection(callId, peer.uid, chosenMode);
+    await sendNavWebRtcSignal({
+      type: 'call_accept',
+      callId,
+      toUid: peer.uid,
+      mode: chosenMode
+    });
+  };
+
+  const declineIncomingNavigationCall = () => {
+    const callId = navCallIdRef.current;
+    const peer = navCallPeer || getNavCallPeer(activeHireRequestRef.current);
+    if (callId && peer?.uid) {
+      void sendNavWebRtcSignal({
+        type: 'call_decline',
+        callId,
+        toUid: peer.uid
+      });
+    }
+    teardownNavCall(false);
+  };
+
+  const toggleNavCallMic = () => {
+    const nextMuted = !navCallMicMuted;
+    setNavCallMicMuted(nextMuted);
+    if (navCallLocalStreamRef.current) {
+      navCallLocalStreamRef.current.getAudioTracks().forEach(t => {
+        t.enabled = !nextMuted;
+      });
+    }
+    const callId = navCallIdRef.current;
+    const peer = navCallPeer || getNavCallPeer(activeHireRequestRef.current);
+    if (callId && peer?.uid) {
+      void sendNavWebRtcSignal({
+        type: 'call_media_state',
+        callId,
+        toUid: peer.uid,
+        micMuted: nextMuted,
+        cameraOff: navCallCameraOff
+      });
+    }
+  };
+
+  const toggleNavCallCamera = async () => {
+    const stream = navCallLocalStreamRef.current;
+    const pc = navCallPcRef.current;
+    const callId = navCallIdRef.current;
+    const peer = navCallPeer || getNavCallPeer(activeHireRequestRef.current);
+
+    if (navCallModeRef.current === 'audio' || !stream || stream.getVideoTracks().length === 0) {
+      // Upgrade voice call or enable camera dynamically
+      try {
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: navCallCameraFacing, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        const camTrack = camStream.getVideoTracks()[0];
+        if (!camTrack) return;
+        const baseStream = stream ? new MediaStream([...stream.getTracks(), camTrack]) : new MediaStream([camTrack]);
+        navCallLocalStreamRef.current = baseStream;
+        setNavCallLocalStream(baseStream);
+        setNavCallCameraOff(false);
+        setNavCallMode('video');
+        navCallModeRef.current = 'video';
+        setNavCallExpanded(true);
+
+        if (pc && callId && peer?.uid) {
+          const videoSender = pc.getSenders().find(s => s.track?.kind === 'video');
+          if (videoSender) {
+            await videoSender.replaceTrack(camTrack);
+          } else {
+            pc.addTrack(camTrack, baseStream);
+          }
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await sendNavWebRtcSignal({
+            type: 'rtc_offer',
+            callId,
+            toUid: peer.uid,
+            mode: 'video',
+            sdp: pc.localDescription
+          });
+        }
+        if (callId && peer?.uid) {
+          void sendNavWebRtcSignal({
+            type: 'call_media_state',
+            callId,
+            toUid: peer.uid,
+            micMuted: navCallMicMuted,
+            cameraOff: false,
+            mode: 'video'
+          });
+        }
+      } catch {
+        showNavCallNotice('Camera permission unavailable on this device.');
+      }
+      return;
+    }
+
+    const nextCamOff = !navCallCameraOff;
+    setNavCallCameraOff(nextCamOff);
+    stream.getVideoTracks().forEach(t => {
+      t.enabled = !nextCamOff;
+    });
+    if (callId && peer?.uid) {
+      void sendNavWebRtcSignal({
+        type: 'call_media_state',
+        callId,
+        toUid: peer.uid,
+        micMuted: navCallMicMuted,
+        cameraOff: nextCamOff
+      });
+    }
+  };
+
+  const flipNavCallCamera = async () => {
+    const nextFacing = navCallCameraFacing === 'user' ? 'environment' : 'user';
+    setNavCallCameraFacing(nextFacing);
+    const stream = navCallLocalStreamRef.current;
+    const pc = navCallPcRef.current;
+    if (!stream) return;
+    try {
+      const newCam = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: nextFacing, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      const newTrack = newCam.getVideoTracks()[0];
+      if (!newTrack) return;
+      const oldTracks = stream.getVideoTracks();
+      oldTracks.forEach(t => {
+        t.stop();
+        stream.removeTrack(t);
+      });
+      stream.addTrack(newTrack);
+      newTrack.enabled = !navCallCameraOff;
+      const updated = new MediaStream(stream.getTracks());
+      navCallLocalStreamRef.current = updated;
+      setNavCallLocalStream(updated);
+      if (pc) {
+        const sender = pc.getSenders().find(s => s.track?.kind === 'video');
+        if (sender) await sender.replaceTrack(newTrack);
+      }
+    } catch {
+      showNavCallNotice('Could not switch camera on this device.');
+    }
+  };
+
+  // Keep signal handler ref fresh for the live navigation channel
+  handleNavWebRtcSignalRef.current = async (payload: any) => {
+    const activeUid = currentUid || auth.currentUser?.uid || '';
+    if (!payload || !payload.type || !payload.callId) return;
+    if (payload.fromUid && payload.fromUid === activeUid) return;
+    if (payload.toUid && activeUid && payload.toUid !== activeUid) return;
+
+    const sigType = String(payload.type);
+    const callId = String(payload.callId);
+
+    if (sigType === 'call_invite') {
+      if (navCallStatusRef.current !== 'idle') {
+        if (navCallIdRef.current !== callId && payload.fromUid) {
+          void sendNavWebRtcSignal({
+            type: 'call_busy',
+            callId,
+            toUid: payload.fromUid
+          });
+        }
+        return;
+      }
+      const req = activeHireRequestRef.current;
+      const fallbackPeer = getNavCallPeer(req);
+      const mode: NavCallMode = payload.mode === 'audio' ? 'audio' : 'video';
+      navCallIdRef.current = callId;
+      navCallStatusRef.current = 'incoming';
+      navCallModeRef.current = mode;
+      setNavCallId(callId);
+      setNavCallMode(mode);
+      setNavCallPeer({
+        uid: payload.fromUid || fallbackPeer?.uid || '',
+        name: payload.fromName || fallbackPeer?.name || 'User',
+        avatar: payload.fromAvatar || fallbackPeer?.avatar
+      });
+      setNavCallStatus('incoming');
+      setNavCallRemoteMuted(false);
+      setNavCallRemoteCameraOff(false);
+      setNavCallStatusHint('');
+      return;
+    }
+
+    if (callId !== navCallIdRef.current) return;
+
+    if (sigType === 'call_decline') {
+      teardownNavCall(false, `${navCallPeer?.name || 'User'} declined the call.`);
+      return;
+    }
+    if (sigType === 'call_busy') {
+      teardownNavCall(false, `${navCallPeer?.name || 'User'} is on another call.`);
+      return;
+    }
+    if (sigType === 'call_hangup') {
+      teardownNavCall(false, 'Call ended.');
+      return;
+    }
+    if (sigType === 'call_media_state') {
+      if (typeof payload.micMuted === 'boolean') setNavCallRemoteMuted(payload.micMuted);
+      if (typeof payload.cameraOff === 'boolean') setNavCallRemoteCameraOff(payload.cameraOff);
+      if (payload.mode === 'video') {
+        setNavCallMode('video');
+        setNavCallRemoteHasVideo(true);
+      }
+      return;
+    }
+    if (sigType === 'call_accept') {
+      const peerUid = payload.fromUid || navCallPeer?.uid || '';
+      const mode: NavCallMode = payload.mode === 'audio' ? 'audio' : navCallModeRef.current;
+      setNavCallStatus('connecting');
+      setNavCallStatusHint('Connecting video & audio...');
+      try {
+        const pc = createNavCallPeerConnection(callId, peerUid, mode);
+        const offer = await pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true
+        });
+        await pc.setLocalDescription(offer);
+        await sendNavWebRtcSignal({
+          type: 'rtc_offer',
+          callId,
+          toUid: peerUid,
+          mode,
+          sdp: pc.localDescription
+        });
+      } catch (err) {
+        console.warn('WebRTC offer creation failed:', err);
+        teardownNavCall(true, 'Could not start media connection.');
+      }
+      return;
+    }
+    if (sigType === 'rtc_offer' && payload.sdp) {
+      const peerUid = payload.fromUid || navCallPeer?.uid || '';
+      const mode: NavCallMode = payload.mode === 'video' ? 'video' : navCallModeRef.current;
+      if (mode === 'video') {
+        setNavCallMode('video');
+        navCallModeRef.current = 'video';
+      }
+      try {
+        const pc = navCallPcRef.current || createNavCallPeerConnection(callId, peerUid, mode);
+        await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+        await flushPendingNavIce(pc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sendNavWebRtcSignal({
+          type: 'rtc_answer',
+          callId,
+          toUid: peerUid,
+          mode,
+          sdp: pc.localDescription
+        });
+      } catch (err) {
+        console.warn('WebRTC offer handling failed:', err);
+      }
+      return;
+    }
+    if (sigType === 'rtc_answer' && payload.sdp) {
+      const pc = navCallPcRef.current;
+      if (!pc) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+        await flushPendingNavIce(pc);
+      } catch (err) {
+        console.warn('WebRTC answer handling failed:', err);
+      }
+      return;
+    }
+    if (sigType === 'rtc_ice' && payload.candidate) {
+      const pc = navCallPcRef.current;
+      if (pc && pc.remoteDescription) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+        } catch {}
+      } else {
+        navCallPendingIceRef.current.push(payload.candidate);
+      }
+    }
+  };
+
+  // End call automatically when navigation stops or active hire request changes
+  useEffect(() => {
+    if (!navigationActive || !activeHireRequest?.id) {
+      if (navCallStatusRef.current !== 'idle') {
+        teardownNavCall(false);
+      }
+    }
+  }, [navigationActive, activeHireRequest?.id]);
+
+  // Repeat call_invite gently while outgoing ringing (in case peer finishes loading navigation) & auto-timeout at 35s
+  useEffect(() => {
+    if (navCallStatus !== 'outgoing' || !navCallId || !navCallPeer?.uid) return;
+    const pingTimer = setInterval(() => {
+      void sendNavWebRtcSignal({
+        type: 'call_invite',
+        callId: navCallId,
+        toUid: navCallPeer.uid,
+        mode: navCallModeRef.current
+      });
+    }, 2500);
+    const timeoutTimer = setTimeout(() => {
+      if (navCallStatusRef.current === 'outgoing' && navCallIdRef.current === navCallId) {
+        teardownNavCall(true, 'No answer.');
+      }
+    }, 35000);
+    return () => {
+      clearInterval(pingTimer);
+      clearTimeout(timeoutTimer);
+    };
+  }, [navCallStatus, navCallId, navCallPeer?.uid]);
+
+  // Play soft Web Audio ringtone / ringback while calling or receiving a call
+  useEffect(() => {
+    if ((navCallStatus !== 'incoming' && navCallStatus !== 'outgoing') || !soundEnabled) return;
+    const playToneBurst = () => {
+      try {
+        const ctx = getOrCreateAudioCtx();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const playBeep = (freq: number, startOffset: number, dur: number, vol: number) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + startOffset);
+          gain.gain.setValueAtTime(0.0001, now + startOffset);
+          gain.gain.exponentialRampToValueAtTime(vol, now + startOffset + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + startOffset);
+          osc.stop(now + startOffset + dur + 0.02);
+        };
+        if (navCallStatus === 'incoming') {
+          playBeep(660, 0, 0.24, 0.16);
+          playBeep(880, 0.28, 0.28, 0.16);
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([180, 100, 180]);
+          }
+        } else {
+          playBeep(440, 0, 0.35, 0.07);
+          playBeep(480, 0, 0.35, 0.05);
+        }
+      } catch {}
+    };
+    playToneBurst();
+    const interval = setInterval(playToneBurst, navCallStatus === 'incoming' ? 2200 : 2800);
+    return () => clearInterval(interval);
+  }, [navCallStatus, soundEnabled]);
+
+  // Live call duration timer
+  useEffect(() => {
+    if (navCallStatus !== 'connected') return;
+    const timer = setInterval(() => {
+      setNavCallDurationSec(prev => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [navCallStatus]);
+
+  // Attach MediaStreams to <video> and <audio> elements cleanly whenever UI layout toggles
+  useEffect(() => {
+    if (navCallLocalVideoRef.current) {
+      if (navCallLocalVideoRef.current.srcObject !== navCallLocalStream) {
+        navCallLocalVideoRef.current.srcObject = navCallLocalStream;
+      }
+      if (navCallLocalStream) {
+        navCallLocalVideoRef.current.play().catch(() => {});
+      }
+    }
+    if (navCallRemoteVideoRef.current) {
+      if (navCallRemoteVideoRef.current.srcObject !== navCallRemoteStream) {
+        navCallRemoteVideoRef.current.srcObject = navCallRemoteStream;
+      }
+      if (navCallRemoteStream) {
+        navCallRemoteVideoRef.current.play().catch(() => {});
+      }
+    }
+    if (navCallRemoteAudioRef.current) {
+      if (navCallRemoteAudioRef.current.srcObject !== navCallRemoteStream) {
+        navCallRemoteAudioRef.current.srcObject = navCallRemoteStream;
+      }
+      if (navCallRemoteStream) {
+        navCallRemoteAudioRef.current.play().catch(() => {});
+      }
+    }
+  }, [navCallLocalStream, navCallRemoteStream, navCallExpanded, navCallMode, navCallStatus, navCallRemoteHasVideo, navCallCameraOff]);
 
   // Ring loud realistic bell immediately and repeat while incoming hire request / GiG application popup is visible
   useEffect(() => {
@@ -4425,16 +5187,22 @@ export default function App() {
     }
   }, [activeTab, navigationActive, activeHireRequest?.id]);
 
-  // Real Live GPS Streaming & Cross-Device Vehicle Sync (Driver broadcasts real GPS; Viewer receives real GPS)
+  // Real Live GPS Streaming & WebRTC Call Signaling Channel (Driver broadcasts real GPS; both users signal voice/video calls)
   useEffect(() => {
     if (!navigationActive || !activeHireRequest?.id) return;
     const reqId = activeHireRequest.id;
     const activeUid = currentUid || auth.currentUser?.uid;
     const isDriverDevice = Boolean(activeUid && activeHireRequest.serviceProviderId === activeUid);
 
+    let active = true;
     let channel: any = null;
-    if (supabase) {
-      channel = supabase
+    let activeClient: typeof supabase = null;
+
+    const setupChannel = async () => {
+      const client = (await ensureSupabaseClient()) || supabase;
+      if (!active || !client) return;
+      activeClient = client;
+      const ch = client
         .channel(`hire_nav_${reqId}`, {
           config: { broadcast: { self: false } }
         })
@@ -4450,9 +5218,16 @@ export default function App() {
             );
           }
         })
+        .on('broadcast', { event: 'webrtc_signal' }, (msg: any) => {
+          if (!active) return;
+          handleNavWebRtcSignalRef.current(msg?.payload);
+        })
         .subscribe();
-      navRealtimeChannelRef.current = channel;
-    }
+      channel = ch;
+      navRealtimeChannelRef.current = ch;
+    };
+
+    void setupChannel();
 
     let watchId: number | null = null;
     const publishDriverPosition = (lat: number, lng: number, heading: number | null, speedKmh: number | null) => {
@@ -4460,9 +5235,10 @@ export default function App() {
       void applyRealGpsTelemetry(lat, lng, heading, speedKmh);
 
       // Immediate WebSocket Broadcast for sub-second vehicle tracking on the other device
-      if (channel) {
+      const activeCh = navRealtimeChannelRef.current || channel;
+      if (activeCh) {
         try {
-          channel.send({
+          activeCh.send({
             type: 'broadcast',
             event: 'gps_update',
             payload: { lat, lng, heading, speedKmh, ts: Date.now() }
@@ -4519,11 +5295,12 @@ export default function App() {
     }
 
     return () => {
+      active = false;
       if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchId);
       }
-      if (channel && supabase) {
-        try { supabase.removeChannel(channel); } catch {}
+      if (channel && activeClient) {
+        try { activeClient.removeChannel(channel); } catch {}
       }
       if (navRealtimeChannelRef.current === channel) {
         navRealtimeChannelRef.current = null;
@@ -9178,6 +9955,47 @@ export default function App() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  {navCallStatus === 'idle' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          void startNavigationCall('audio');
+                        }}
+                        style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                        title="Voice Call"
+                        aria-label="Voice Call"
+                      >
+                        <Phone style={{ width: '15px', height: '15px' }} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          void startNavigationCall('video');
+                        }}
+                        style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', border: '1px solid #047857', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0, boxShadow: '0 2px 8px rgba(5, 150, 105, 0.3)' }}
+                        title="Video Call"
+                        aria-label="Video Call"
+                      >
+                        <Video style={{ width: '15px', height: '15px' }} />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setNavCallExpanded(true);
+                      }}
+                      style={{ height: '34px', padding: '0 10px', borderRadius: '9999px', backgroundColor: '#059669', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', flexShrink: 0 }}
+                      title="Open Active Call"
+                    >
+                      {navCallMode === 'video' ? <Video style={{ width: '13px', height: '13px' }} /> : <Phone style={{ width: '13px', height: '13px' }} />}
+                      <span>{navCallStatus === 'connected' ? formatCallDuration(navCallDurationSec) : 'Call'}</span>
+                    </button>
+                  )}
                   {serviceCurrentLoc && (
                     <button
                       type="button"
@@ -20474,6 +21292,397 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* CALL STATUS TOAST NOTICE */}
+      {navCallNotice && (
+        <div style={{ position: 'fixed', bottom: '88px', left: '50%', transform: 'translateX(-50%)', zIndex: 2990, backgroundColor: '#0f172a', color: '#ffffff', padding: '9px 16px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700, boxShadow: '0 10px 25px rgba(0,0,0,0.28)', display: 'flex', alignItems: 'center', gap: '7px' }}>
+          <Phone style={{ width: '13px', height: '13px', color: '#38bdf8' }} />
+          <span>{navCallNotice}</span>
+        </div>
+      )}
+
+      {/* INCOMING VOICE / VIDEO CALL POP-UP WHILE NAVIGATING */}
+      {navigationActive && navCallStatus === 'incoming' && navCallPeer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Incoming Call"
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', zIndex: 2985, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+        >
+          <div style={{ width: '100%', maxWidth: '360px', backgroundColor: '#0f172a', color: '#ffffff', borderRadius: '26px', padding: '24px 20px', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 25px 60px rgba(0,0,0,0.5)', textAlign: 'center' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', backgroundColor: 'rgba(16, 185, 129, 0.18)', color: '#6ee7b7', padding: '4px 12px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '16px' }}>
+              {navCallMode === 'video' ? <Video style={{ width: '13px', height: '13px' }} /> : <PhoneIncoming style={{ width: '13px', height: '13px' }} />}
+              <span>{navCallMode === 'video' ? 'Incoming Live Video Call' : 'Incoming Voice Call'}</span>
+            </div>
+
+            <div style={{ position: 'relative', width: '88px', height: '88px', margin: '0 auto 14px' }}>
+              <div style={{ position: 'absolute', inset: '-6px', borderRadius: '50%', border: '2px solid rgba(16, 185, 129, 0.55)', animation: 'ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite' }} />
+              {navCallPeer.avatar ? (
+                <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '88px', height: '88px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #10b981', position: 'relative' }} />
+              ) : (
+                <div style={{ width: '88px', height: '88px', borderRadius: '50%', backgroundColor: '#1e293b', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '28px', fontWeight: 800, border: '3px solid #10b981', position: 'relative' }}>
+                  {navCallPeer.name.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+            </div>
+
+            <h3 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 4px 0', color: '#ffffff' }}>
+              {navCallPeer.name}
+            </h3>
+            <p style={{ fontSize: '12.5px', color: '#94a3b8', margin: '0 0 22px 0' }}>
+              Calling you while navigation is active...
+            </p>
+
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  declineIncomingNavigationCall();
+                }}
+                style={{ flex: 1, padding: '12px 14px', borderRadius: '14px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', fontSize: '13px', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+              >
+                <PhoneOff style={{ width: '16px', height: '16px' }} /> Decline
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  void acceptIncomingNavigationCall(navCallMode);
+                }}
+                style={{ flex: 1.25, padding: '12px 14px', borderRadius: '14px', backgroundColor: '#059669', color: '#ffffff', border: 'none', fontSize: '13px', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 8px 20px rgba(5, 150, 105, 0.4)' }}
+              >
+                {navCallMode === 'video' ? <Video style={{ width: '16px', height: '16px' }} /> : <Phone style={{ width: '16px', height: '16px' }} />}
+                {navCallMode === 'video' ? 'Answer Video' : 'Answer Call'}
+              </button>
+            </div>
+
+            {navCallMode === 'video' && (
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  void acceptIncomingNavigationCall('audio');
+                }}
+                style={{ marginTop: '10px', width: '100%', padding: '9px', borderRadius: '12px', backgroundColor: 'rgba(255,255,255,0.08)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.14)', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Answer Voice Only
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ACTIVE ON-SCREEN VOICE / VIDEO CALL OVERLAY WHILE NAVIGATING */}
+      {navigationActive && (navCallStatus === 'outgoing' || navCallStatus === 'connecting' || navCallStatus === 'connected') && navCallPeer && (
+        <>
+          {/* Audio output element only when in audio-only mode or remote video is absent */}
+          {(navCallMode === 'audio' || !navCallRemoteHasVideo) && (
+            <audio ref={navCallRemoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
+          )}
+
+          {navCallMode === 'video' ? (
+            navCallExpanded ? (
+              /* EXPANDED ON-SCREEN VIDEO CALL VIEW */
+              <div
+                style={{ position: 'fixed', inset: '14px 14px 86px 14px', zIndex: 2980, backgroundColor: '#020617', borderRadius: '24px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.18)', boxShadow: '0 25px 60px rgba(0,0,0,0.55)', display: 'flex', flexDirection: 'column', maxWidth: '500px', margin: '0 auto' }}
+              >
+                {/* Remote Video Area */}
+                <div style={{ position: 'relative', flex: 1, backgroundColor: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                  {navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? (
+                    <video
+                      ref={navCallRemoteVideoRef}
+                      autoPlay
+                      playsInline
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', padding: '20px', textAlign: 'center' }}>
+                      {navCallPeer.avatar ? (
+                        <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '96px', height: '96px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb' }} />
+                      ) : (
+                        <div style={{ width: '96px', height: '96px', borderRadius: '50%', backgroundColor: '#1e293b', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '30px', fontWeight: 800, border: '3px solid #2563eb' }}>
+                          {navCallPeer.name.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div style={{ color: '#ffffff', fontSize: '18px', fontWeight: 800 }}>{navCallPeer.name}</div>
+                      <div style={{ color: '#94a3b8', fontSize: '12.5px', fontWeight: 600 }}>
+                        {navCallStatus === 'outgoing'
+                          ? 'Calling...'
+                          : navCallStatus === 'connecting'
+                            ? 'Connecting live video...'
+                            : navCallRemoteCameraOff
+                              ? 'Camera turned off'
+                              : 'Waiting for video stream...'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Top Call Info Overlay */}
+                  <div style={{ position: 'absolute', top: '12px', left: '12px', right: '116px', display: 'flex', flexDirection: 'column', gap: '4px', pointerEvents: 'none' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', color: '#ffffff', padding: '5px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700 }}>
+                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: navCallStatus === 'connected' ? '#10b981' : '#f59e0b' }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '150px' }}>{navCallPeer.name}</span>
+                      {navCallStatus === 'connected' && <span style={{ color: '#6ee7b7' }}>• {formatCallDuration(navCallDurationSec)}</span>}
+                    </div>
+                    {(navCallRemoteMuted || navCallStatusHint) && (
+                      <div style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#fde68a', padding: '3px 9px', borderRadius: '9999px', fontSize: '10.5px', fontWeight: 700 }}>
+                        {navCallRemoteMuted ? 'Peer microphone muted' : navCallStatusHint}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Minimize back to map PIP */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setNavCallExpanded(false);
+                    }}
+                    style={{ position: 'absolute', top: '12px', left: '12px', marginTop: '36px', width: '36px', height: '36px', borderRadius: '50%', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title="Show Map & Mini Video"
+                  >
+                    <Minimize2 style={{ width: '16px', height: '16px' }} />
+                  </button>
+
+                  {/* Local Camera Self-View PIP */}
+                  <div style={{ position: 'absolute', top: '12px', right: '12px', width: '96px', height: '132px', borderRadius: '14px', overflow: 'hidden', backgroundColor: '#1e293b', border: '2px solid rgba(255,255,255,0.45)', boxShadow: '0 8px 20px rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {navCallLocalStream && !navCallCameraOff ? (
+                      <video
+                        ref={navCallLocalVideoRef}
+                        autoPlay
+                        muted
+                        playsInline
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', transform: navCallCameraFacing === 'user' ? 'scaleX(-1)' : 'none', display: 'block' }}
+                      />
+                    ) : (
+                      <VideoOff style={{ width: '22px', height: '22px', color: '#94a3b8' }} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Call Controls Footer */}
+                <div style={{ backgroundColor: 'rgba(15, 23, 42, 0.96)', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-around', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      toggleNavCallMic();
+                    }}
+                    style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: navCallMicMuted ? '#ef4444' : 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title={navCallMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
+                  >
+                    {navCallMicMuted ? <MicOff style={{ width: '20px', height: '20px' }} /> : <Mic style={{ width: '20px', height: '20px' }} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      void toggleNavCallCamera();
+                    }}
+                    style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: navCallCameraOff ? '#ef4444' : 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title={navCallCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
+                  >
+                    {navCallCameraOff ? <VideoOff style={{ width: '20px', height: '20px' }} /> : <Video style={{ width: '20px', height: '20px' }} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      void flipNavCallCamera();
+                    }}
+                    style={{ width: '46px', height: '46px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title="Flip Camera"
+                  >
+                    <RefreshCw style={{ width: '19px', height: '19px' }} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      teardownNavCall(true, 'Call ended.');
+                    }}
+                    style={{ width: '54px', height: '46px', borderRadius: '9999px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', boxShadow: '0 4px 12px rgba(220, 38, 38, 0.45)' }}
+                    title="End Call"
+                  >
+                    <PhoneOff style={{ width: '20px', height: '20px' }} />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* COMPACT PICTURE-IN-PICTURE ON-SCREEN VIDEO CALL WINDOW OVER LIVE MAP */
+              <div
+                style={{ position: 'fixed', bottom: '86px', right: '14px', width: '176px', height: '234px', zIndex: 2980, backgroundColor: '#0f172a', borderRadius: '20px', overflow: 'hidden', border: '2px solid rgba(255,255,255,0.28)', boxShadow: '0 16px 36px rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column' }}
+              >
+                <div
+                  onClick={() => {
+                    playClickSound();
+                    setNavCallExpanded(true);
+                  }}
+                  style={{ position: 'relative', flex: 1, cursor: 'pointer', backgroundColor: '#1e293b', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+                >
+                  {navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff ? (
+                    <video
+                      ref={navCallRemoteVideoRef}
+                      autoPlay
+                      playsInline
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px', padding: '10px', textAlign: 'center' }}>
+                      {navCallPeer.avatar ? (
+                        <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #10b981' }} />
+                      ) : (
+                        <div style={{ width: '48px', height: '48px', borderRadius: '50%', backgroundColor: '#334155', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '15px' }}>
+                          {navCallPeer.name.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#e2e8f0' }}>
+                        {navCallStatus === 'outgoing' ? 'Calling...' : navCallStatus === 'connecting' ? 'Connecting...' : 'Video Active'}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Top status badge */}
+                  <div style={{ position: 'absolute', top: '6px', left: '6px', backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', padding: '2px 7px', borderRadius: '9999px', fontSize: '10px', fontWeight: 700, maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {navCallStatus === 'connected' ? formatCallDuration(navCallDurationSec) : navCallPeer.name}
+                  </div>
+
+                  {/* Mini Local Camera PIP */}
+                  <div style={{ position: 'absolute', top: '6px', right: '6px', width: '48px', height: '64px', borderRadius: '10px', overflow: 'hidden', backgroundColor: '#0f172a', border: '1.5px solid rgba(255,255,255,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {navCallLocalStream && !navCallCameraOff ? (
+                      <video
+                        ref={navCallLocalVideoRef}
+                        autoPlay
+                        muted
+                        playsInline
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', transform: navCallCameraFacing === 'user' ? 'scaleX(-1)' : 'none', display: 'block' }}
+                      />
+                    ) : (
+                      <VideoOff style={{ width: '14px', height: '14px', color: '#94a3b8' }} />
+                    )}
+                  </div>
+                </div>
+
+                {/* Compact Controls Bar */}
+                <div style={{ backgroundColor: 'rgba(15, 23, 42, 0.95)', padding: '7px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      toggleNavCallMic();
+                    }}
+                    style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: navCallMicMuted ? '#ef4444' : 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title={navCallMicMuted ? 'Unmute' : 'Mute'}
+                  >
+                    {navCallMicMuted ? <MicOff style={{ width: '14px', height: '14px' }} /> : <Mic style={{ width: '14px', height: '14px' }} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      void toggleNavCallCamera();
+                    }}
+                    style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: navCallCameraOff ? '#ef4444' : 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title={navCallCameraOff ? 'Camera On' : 'Camera Off'}
+                  >
+                    {navCallCameraOff ? <VideoOff style={{ width: '14px', height: '14px' }} /> : <Video style={{ width: '14px', height: '14px' }} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setNavCallExpanded(true);
+                    }}
+                    style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title="Expand Video"
+                  >
+                    <Maximize2 style={{ width: '14px', height: '14px' }} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      teardownNavCall(true, 'Call ended.');
+                    }}
+                    style={{ width: '36px', height: '32px', borderRadius: '9999px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    title="End Call"
+                  >
+                    <PhoneOff style={{ width: '14px', height: '14px' }} />
+                  </button>
+                </div>
+              </div>
+            )
+          ) : (
+            /* VOICE CALL FLOATING BAR OVER LIVE MAP */
+            <div
+              style={{ position: 'fixed', bottom: '86px', left: '50%', transform: 'translateX(-50%)', width: '92%', maxWidth: '420px', zIndex: 2980, backgroundColor: '#0f172a', color: '#ffffff', borderRadius: '9999px', padding: '8px 10px 8px 14px', border: '1px solid rgba(255,255,255,0.18)', boxShadow: '0 14px 34px rgba(0,0,0,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', boxSizing: 'border-box' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0, flex: 1 }}>
+                {navCallPeer.avatar ? (
+                  <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #10b981', flexShrink: 0 }} />
+                ) : (
+                  <div style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#1e293b', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 800, border: '2px solid #10b981', flexShrink: 0 }}>
+                    {navCallPeer.name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {navCallPeer.name}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#6ee7b7', fontWeight: 700 }}>
+                    {navCallStatus === 'outgoing'
+                      ? 'Calling...'
+                      : navCallStatus === 'connecting'
+                        ? 'Connecting audio...'
+                        : `Live Voice • ${formatCallDuration(navCallDurationSec)}`}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    toggleNavCallMic();
+                  }}
+                  style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: navCallMicMuted ? '#ef4444' : 'rgba(255,255,255,0.14)', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title={navCallMicMuted ? 'Unmute Mic' : 'Mute Mic'}
+                >
+                  {navCallMicMuted ? <MicOff style={{ width: '16px', height: '16px' }} /> : <Mic style={{ width: '16px', height: '16px' }} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    void toggleNavCallCamera();
+                  }}
+                  style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title="Switch to Video Call"
+                >
+                  <Video style={{ width: '16px', height: '16px' }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    teardownNavCall(true, 'Call ended.');
+                  }}
+                  style={{ width: '42px', height: '36px', borderRadius: '9999px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  title="End Call"
+                >
+                  <PhoneOff style={{ width: '16px', height: '16px' }} />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
 
       {/* FIXED 2D BOLT-STYLE WHITE BOTTOM NAVIGATION BAR (GiGs strictly in the middle) */}
       {!hideBottomNav && (() => {
