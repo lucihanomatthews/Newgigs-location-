@@ -7370,6 +7370,11 @@ export default function App() {
   };
 
   const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : getSubscriptionProfitPerReferral(activeCurrency);
+  const approvedReferralsCount = useMemo(
+    () => joinedReferrals.filter(r => String(r.status || '').trim().toLowerCase() === 'approved').length,
+    [joinedReferrals]
+  );
+  const totalSubscriptionProfitBalance = approvedReferralsCount * perReferralProfit;
 
   const filteredJoinedReferrals = joinedReferrals.filter(ref => {
     if (referralStatusFilter === 'escalated') {
@@ -8098,6 +8103,39 @@ export default function App() {
             </div>
           )}
 
+          {/* Big Subscription Total Profit Balance over map at top (Unboxed, no bubble or card) */}
+          {!searchOpen && !nearbyGigsDrawerOpen && !navigationActive && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 'max(14px, calc(env(safe-area-inset-top, 0px) + 8px))',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 1400,
+                textAlign: 'center',
+                pointerEvents: 'none',
+                background: 'transparent',
+                border: 'none',
+                boxShadow: 'none',
+                padding: 0,
+                maxWidth: 'calc(100% - 140px)',
+                width: 'max-content'
+              }}
+            >
+              <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#0f172a', textShadow: '0 1px 4px rgba(255,255,255,0.95), 0 0 10px rgba(255,255,255,0.95)', marginBottom: '1px' }}>
+                Subscription Total Profit
+              </div>
+              <div style={{ fontSize: '34px', fontWeight: 900, color: '#0f172a', lineHeight: 1.1, letterSpacing: '-0.03em', textShadow: '0 2px 8px rgba(255,255,255,0.95), 0 0 14px rgba(255,255,255,0.95)', fontVariantNumeric: 'tabular-nums' }}>
+                {formatCurrencyBalance(totalSubscriptionProfitBalance, activeCurrency)}
+              </div>
+              <div style={{ fontSize: '11px', color: '#334155', fontWeight: 700, textShadow: '0 1px 4px rgba(255,255,255,0.95)', marginTop: '2px' }}>
+                {approvedReferralsCount > 0
+                  ? `${approvedReferralsCount} active approved referral${approvedReferralsCount === 1 ? '' : 's'}`
+                  : '0 approved referrals'}
+              </div>
+            </div>
+          )}
+
           {/* Top-Right Corner: Search Icon next to Dancing Notification Bell (hidden while searching, navigating, or when nearby gigs screen is open) */}
           {!searchOpen && !nearbyGigsDrawerOpen && !navigationActive && (
             <div style={{ position: 'absolute', top: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))', right: '16px', zIndex: 1500, transform: 'translate3d(0, 0, 0)', WebkitTransform: 'translate3d(0, 0, 0)', display: 'flex', alignItems: 'center', gap: '10px', pointerEvents: 'auto' }}>
@@ -8570,6 +8608,21 @@ export default function App() {
                 <div style={{ position: 'relative', zIndex: 10, width: '100%', padding: '16px 16px 12px 16px', backgroundColor: 'rgba(241, 245, 249, 0.85)', backdropFilter: 'blur(12px)', borderBottom: '1px solid rgba(226, 232, 240, 0.8)', boxSizing: 'border-box', flexShrink: 0 }}>
                   <div style={{ maxWidth: '600px', margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
                     
+                    {/* Big Subscription Total Profit Balance at Top (Unboxed, no bubble or card) */}
+                    <div style={{ textAlign: 'center', padding: '2px 0 0 0', background: 'transparent', border: 'none', boxShadow: 'none' }}>
+                      <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#64748b', marginBottom: '2px' }}>
+                        Subscription Total Profit
+                      </div>
+                      <div style={{ fontSize: '38px', fontWeight: 900, color: '#0f172a', lineHeight: 1.1, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>
+                        {formatCurrencyBalance(totalSubscriptionProfitBalance, activeCurrency)}
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600, marginTop: '3px' }}>
+                        {approvedReferralsCount > 0
+                          ? `${approvedReferralsCount} active approved referral${approvedReferralsCount === 1 ? '' : 's'}`
+                          : '0 approved referrals'}
+                      </div>
+                    </div>
+
                     {/* Search Bar */}
                     <div style={{ display: 'flex', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderRadius: '9999px', padding: '8px 12px 8px 16px', boxShadow: '0 4px 15px rgba(0, 0, 0, 0.08)', border: '1px solid #cbd5e1', boxSizing: 'border-box', width: '100%', gap: '8px' }}>
                       <Search style={{ width: '16px', height: '16px', color: '#64748b', flexShrink: 0 }} />
