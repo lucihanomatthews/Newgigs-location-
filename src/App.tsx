@@ -7,11 +7,13 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark, CreditCard } from 'lucide-react';
+import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark, CreditCard, MessageCircle, Send } from 'lucide-react';
 
 import splashWallpaperImg from './assets/images/newgigs_splash_wallpaper_1797416528215.jpg';
 import {
   checkSupabaseConnection,
+  ensureSupabaseClient,
+  supabase,
   uploadProfilePictureToStorage,
   uploadDocumentToStorage,
 } from './lib/supabase';
@@ -740,6 +742,21 @@ interface ReferralJoin {
   previousRejectionReason?: string;
   selfieStatus?: 'pending' | 'approved' | 'rejected';
   idStatus?: 'pending' | 'approved' | 'rejected';
+  chatMessages?: ReferralChatMessage[];
+  lastChatAt?: string;
+  lastChatSenderUid?: string;
+  lastReadByReferralAt?: string;
+  lastReadByReferrerAt?: string;
+}
+
+interface ReferralChatMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: 'referral' | 'referrer';
+  senderSelfieUrl?: string;
+  text: string;
+  createdAt: string;
 }
 
 function inferReferralRejectTarget(reason?: string): 'selfie' | 'id' | 'both' {
@@ -2152,6 +2169,16 @@ export default function App() {
   } | null>(null);
   const shownAdminScamAlertSignaturesRef = useRef<Set<string>>(new Set());
   const processingPaymentProofSlaRef = useRef<Set<string>>(new Set());
+  const [referralChatOpen, setReferralChatOpen] = useState(false);
+  const [referralChatTargetId, setReferralChatTargetId] = useState<string>('');
+  const [referralChatInput, setReferralChatInput] = useState('');
+  const [isSendingReferralChat, setIsSendingReferralChat] = useState(false);
+  const [referralChatPartnerInfo, setReferralChatPartnerInfo] = useState<Record<string, { name: string; selfieUrl?: string; email?: string; isVerified?: boolean }>>({});
+  const [liveBroadcastMessagesMap, setLiveBroadcastMessagesMap] = useState<Record<string, ReferralChatMessage[]>>({});
+  const [referralChatTypingMap, setReferralChatTypingMap] = useState<Record<string, { name: string; expiresAt: number }>>({});
+  const referralChatMessagesEndRef = useRef<HTMLDivElement | null>(null);
+  const referralChatBroadcastChannelRef = useRef<any>(null);
+  const lastTypingBroadcastAtRef = useRef<number>(0);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const processingSlaReferralIdsRef = useRef<Set<string>>(new Set());
   const shownSlaWarningSessionRef = useRef<string>('');
@@ -3606,6 +3633,168 @@ export default function App() {
       }
     })();
   }, [authResolved, currentUid, isMainAdmin, joinedReferrals, myReferralRecord, mainAdminUid, nowTickMs]);
+
+  // Resolve active live referral-to-referrer chat conversation and unread count
+  const activeReferralChatDoc = useMemo<ReferralJoin | null>(() => {
+    if (referralChatTargetId) {
+      if (myReferralRecord && myReferralRecord.id === referralChatTargetId) {
+        return myReferralRecord;
+      }
+      const matched = joinedReferrals.find(r => r.id === referralChatTargetId);
+      if (matched) return matched;
+    }
+    if (myReferralRecord) return myReferralRecord;
+    return joinedReferrals[0] || null;
+  }, [referralChatTargetId, myReferralRecord, joinedReferrals]);
+
+  const getMergedReferralChatMessages = (refDoc: ReferralJoin | null): ReferralChatMessage[] => {
+    if (!refDoc) return [];
+    const byId: Record<string, ReferralChatMessage> = {};
+    const dbMsgs = Array.isArray(refDoc.chatMessages) ? refDoc.chatMessages : [];
+    const liveMsgs = Array.isArray(liveBroadcastMessagesMap[refDoc.id]) ? liveBroadcastMessagesMap[refDoc.id] : [];
+    for (const m of [...dbMsgs, ...liveMsgs]) {
+      if (m && m.id && m.text) {
+        byId[m.id] = m;
+      }
+    }
+    return Object.values(byId).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  };
+
+  const countUnreadReferralMessages = (refDoc: ReferralJoin | null): number => {
+    if (!refDoc || !currentUid) return 0;
+    const isReferralSelf = refDoc.referredUserId === currentUid || refDoc.id === currentUid;
+    const lastRead = isReferralSelf ? (refDoc.lastReadByReferralAt || '') : (refDoc.lastReadByReferrerAt || '');
+    const msgs = getMergedReferralChatMessages(refDoc);
+    return msgs.filter(m => m.senderUid !== currentUid && (!lastRead || (m.createdAt || '') > lastRead)).length;
+  };
+
+  const totalUnreadReferralChatCount = useMemo(() => {
+    let total = 0;
+    const seen = new Set<string>();
+    if (myReferralRecord) {
+      seen.add(myReferralRecord.id);
+      total += countUnreadReferralMessages(myReferralRecord);
+    }
+    for (const r of joinedReferrals) {
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        total += countUnreadReferralMessages(r);
+      }
+    }
+    return total;
+  }, [myReferralRecord, joinedReferrals, liveBroadcastMessagesMap, currentUid]);
+
+  // Fetch referrer profile details so referral sees live name & avatar when chatting
+  useEffect(() => {
+    const refUid = myReferralRecord?.referrerId;
+    if (!currentUid || !refUid || refUid === MAIN_ADMIN_FALLBACK_REFERRER_ID) return;
+    if (referralChatPartnerInfo[refUid]) return;
+
+    let cancelled = false;
+    getDoc(doc(db, 'users', refUid))
+      .then((snap) => {
+        if (cancelled || !snap.exists()) return;
+        const uData = snap.data() as UserProfile;
+        const fullName = `${uData.name || ''} ${uData.surname || ''}`.trim()
+          || myReferralRecord?.referrerName
+          || myReferralRecord?.originalReferrerName
+          || uData.email
+          || 'Referrer User';
+        setReferralChatPartnerInfo(prev => ({
+          ...prev,
+          [refUid]: {
+            name: fullName,
+            selfieUrl: uData.selfieUrl || undefined,
+            email: uData.email || undefined,
+            isVerified: Boolean(uData.isVerified && !uData.isFrozen && !uData.accountDisabled)
+          }
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUid, myReferralRecord?.referrerId, myReferralRecord?.referrerName, myReferralRecord?.originalReferrerName]);
+
+  // Subscribe to Supabase Realtime WebSocket Broadcast + Typing for live referral-referrer chat
+  useEffect(() => {
+    if (!currentUid || !referralChatOpen || !activeReferralChatDoc?.id) {
+      return;
+    }
+    const threadId = activeReferralChatDoc.id;
+    let active = true;
+    let activeChannel: any = null;
+    let activeClient: typeof supabase = null;
+
+    const attachChannel = async () => {
+      const client = (await ensureSupabaseClient()) || supabase;
+      if (!active || !client) return;
+      activeClient = client;
+      const ch = client.channel(`referral_live_chat_${threadId}`, {
+        config: { broadcast: { self: false } }
+      });
+      ch.on('broadcast', { event: 'message' }, ({ payload }: { payload: any }) => {
+        if (!active || !payload?.message?.id) return;
+        const incoming: ReferralChatMessage = payload.message;
+        setLiveBroadcastMessagesMap(prev => {
+          const existing = prev[threadId] || [];
+          if (existing.some(m => m.id === incoming.id)) return prev;
+          return { ...prev, [threadId]: [...existing, incoming] };
+        });
+        if (incoming.senderUid !== currentUid) {
+          playClickSound();
+        }
+      });
+      ch.on('broadcast', { event: 'typing' }, ({ payload }: { payload: any }) => {
+        if (!active || !payload || payload.senderUid === currentUid) return;
+        const expiresAt = Date.now() + 2800;
+        setReferralChatTypingMap(prev => ({
+          ...prev,
+          [threadId]: { name: String(payload.senderName || 'Typing'), expiresAt }
+        }));
+      });
+      ch.subscribe();
+      activeChannel = ch;
+      referralChatBroadcastChannelRef.current = ch;
+    };
+
+    attachChannel();
+
+    return () => {
+      active = false;
+      if (referralChatBroadcastChannelRef.current === activeChannel) {
+        referralChatBroadcastChannelRef.current = null;
+      }
+      if (activeChannel && activeClient) {
+        activeClient.removeChannel(activeChannel).catch(() => {});
+      }
+    };
+  }, [currentUid, referralChatOpen, activeReferralChatDoc?.id]);
+
+  // Mark active chat messages as read and scroll to newest message
+  useEffect(() => {
+    if (!referralChatOpen || !activeReferralChatDoc || !currentUid) return;
+    const msgs = getMergedReferralChatMessages(activeReferralChatDoc);
+    if (referralChatMessagesEndRef.current) {
+      setTimeout(() => {
+        referralChatMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+    }
+    const isReferralSelf = activeReferralChatDoc.referredUserId === currentUid || activeReferralChatDoc.id === currentUid;
+    const unread = countUnreadReferralMessages(activeReferralChatDoc);
+    if (unread > 0) {
+      const readAt = new Date().toISOString();
+      const readField = isReferralSelf ? 'lastReadByReferralAt' : 'lastReadByReferrerAt';
+      updateDoc(doc(db, 'referrals', activeReferralChatDoc.id), {
+        [readField]: readAt
+      }).catch(() => {});
+      if (isReferralSelf) {
+        setMyReferralRecord(prev => (prev && prev.id === activeReferralChatDoc.id ? { ...prev, [readField]: readAt } : prev));
+      } else {
+        setJoinedReferrals(prev => prev.map(r => (r.id === activeReferralChatDoc.id ? { ...r, [readField]: readAt } : r)));
+      }
+    }
+  }, [referralChatOpen, activeReferralChatDoc?.id, activeReferralChatDoc?.chatMessages?.length, liveBroadcastMessagesMap[activeReferralChatDoc?.id || '']?.length, currentUid]);
 
   // Enforce registration, enabled-account, rejected-referral & frozen-account gate across all tabs
   useEffect(() => {
@@ -7441,6 +7630,108 @@ export default function App() {
     }
   };
 
+  const handleReferralChatTyping = (nextText: string) => {
+    setReferralChatInput(nextText);
+    if (!currentUid || !activeReferralChatDoc?.id || !referralChatBroadcastChannelRef.current) return;
+    const now = Date.now();
+    if (now - lastTypingBroadcastAtRef.current < 1400) return;
+    lastTypingBroadcastAtRef.current = now;
+    const senderName = `${userProfile.name || ''} ${userProfile.surname || ''}`.trim() || userProfile.email || 'User';
+    referralChatBroadcastChannelRef.current.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: {
+        senderUid: currentUid,
+        senderName
+      }
+    }).catch(() => {});
+  };
+
+  const handleSendReferralChatMessage = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmedText = referralChatInput.trim();
+    if (!trimmedText || !currentUid || !activeReferralChatDoc || isSendingReferralChat) return;
+
+    const threadId = activeReferralChatDoc.id;
+    const isReferralSelf = activeReferralChatDoc.referredUserId === currentUid || activeReferralChatDoc.id === currentUid;
+    const senderRole: 'referral' | 'referrer' = isReferralSelf ? 'referral' : 'referrer';
+    const senderName =
+      `${userProfile.name || ''} ${userProfile.surname || ''}`.trim()
+      || userProfile.email
+      || auth.currentUser?.email
+      || (senderRole === 'referrer' ? 'Referrer User' : 'Referral');
+    const nowIso = new Date().toISOString();
+    const newMsg: ReferralChatMessage = {
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      senderUid: currentUid,
+      senderName: senderName.slice(0, 80),
+      senderRole,
+      senderSelfieUrl: userProfile.selfieUrl || undefined,
+      text: trimmedText.slice(0, 1000),
+      createdAt: nowIso
+    };
+
+    setReferralChatInput('');
+    setIsSendingReferralChat(true);
+
+    // Optimistic local state + live Supabase WebSocket Broadcast
+    setLiveBroadcastMessagesMap(prev => ({
+      ...prev,
+      [threadId]: [...(prev[threadId] || []), newMsg]
+    }));
+
+    if (referralChatBroadcastChannelRef.current) {
+      referralChatBroadcastChannelRef.current.send({
+        type: 'broadcast',
+        event: 'message',
+        payload: { threadId, message: newMsg }
+      }).catch(() => {});
+    }
+
+    try {
+      const latestSnap = await getDoc(doc(db, 'referrals', threadId));
+      const existingData = latestSnap.exists() ? (latestSnap.data() as ReferralJoin) : activeReferralChatDoc;
+      const existingMsgs = Array.isArray(existingData?.chatMessages) ? existingData.chatMessages : [];
+      const mergedMap: Record<string, ReferralChatMessage> = {};
+      for (const m of [...existingMsgs, newMsg]) {
+        if (m && m.id && m.text) mergedMap[m.id] = m;
+      }
+      const nextMessages = Object.values(mergedMap)
+        .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
+        .slice(-150);
+
+      const readField = isReferralSelf ? 'lastReadByReferralAt' : 'lastReadByReferrerAt';
+      await updateDoc(doc(db, 'referrals', threadId), {
+        chatMessages: nextMessages,
+        lastChatAt: nowIso,
+        lastChatSenderUid: currentUid,
+        [readField]: nowIso
+      });
+
+      if (isReferralSelf) {
+        setMyReferralRecord(prev => (prev && prev.id === threadId ? {
+          ...prev,
+          chatMessages: nextMessages,
+          lastChatAt: nowIso,
+          lastChatSenderUid: currentUid,
+          [readField]: nowIso
+        } : prev));
+      } else {
+        setJoinedReferrals(prev => prev.map(r => (r.id === threadId ? {
+          ...r,
+          chatMessages: nextMessages,
+          lastChatAt: nowIso,
+          lastChatSenderUid: currentUid,
+          [readField]: nowIso
+        } : r)));
+      }
+    } catch (err) {
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${threadId}`);
+    } finally {
+      setIsSendingReferralChat(false);
+    }
+  };
+
   const syncProviderVerifiedForUser = async (targetUid: string, verified: boolean) => {
     if (!targetUid) return;
     const svcIds = services.filter((s) => s.userId === targetUid).map((s) => s.id);
@@ -10907,21 +11198,40 @@ export default function App() {
                                 </button>
                               ))}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                playClickSound();
-                                setSelectedReferralReview(referral);
-                                setRejectReasonMode(false);
-                                setFreezeReasonMode(false);
-                                setReferralRejectReason(referral.rejectionReason || '');
-                                setReferralFreezeReason(referral.frozenReason || '');
-                                setFocusedAttachment(null);
-                              }}
-                              style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 10px', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
-                            >
-                              Review Full Profile
-                            </button>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    setReferralChatTargetId(referral.id);
+                                    setReferralChatOpen(true);
+                                  }}
+                                  style={{ backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '4px 9px', fontSize: '10px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', position: 'relative' }}
+                                >
+                                  <MessageCircle style={{ width: '11px', height: '11px' }} />
+                                  Chat
+                                  {countUnreadReferralMessages(referral) > 0 && (
+                                    <span style={{ backgroundColor: '#dc2626', color: '#ffffff', borderRadius: '9999px', padding: '0 4px', fontSize: '9px', fontWeight: 800, lineHeight: '14px', minWidth: '14px', textAlign: 'center' }}>
+                                      {countUnreadReferralMessages(referral)}
+                                    </span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    setSelectedReferralReview(referral);
+                                    setRejectReasonMode(false);
+                                    setFreezeReasonMode(false);
+                                    setReferralRejectReason(referral.rejectionReason || '');
+                                    setReferralFreezeReason(referral.frozenReason || '');
+                                    setFocusedAttachment(null);
+                                  }}
+                                  style={{ backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '6px', padding: '4px 10px', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                  Review Full Profile
+                                </button>
+                              </div>
                           </div>
                         </div>
                       );
@@ -10929,6 +11239,355 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {/* SMALL FLOATING LIVE CHAT ICON IN REFERRALS FEATURE */}
+              {currentUid && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    if (!referralChatOpen) {
+                      if (!referralChatTargetId) {
+                        setReferralChatTargetId(myReferralRecord?.id || joinedReferrals[0]?.id || '');
+                      }
+                      setReferralChatOpen(true);
+                    } else {
+                      setReferralChatOpen(false);
+                    }
+                  }}
+                  aria-label="Open live chat with referrer"
+                  title={myReferralRecord ? 'Chat live with your referrer' : 'Open referral live chat'}
+                  style={{
+                    position: 'absolute',
+                    bottom: '18px',
+                    right: '18px',
+                    width: '46px',
+                    height: '46px',
+                    borderRadius: '50%',
+                    backgroundColor: referralChatOpen ? '#4f46e5' : '#0f172a',
+                    color: '#ffffff',
+                    border: '2px solid #ffffff',
+                    boxShadow: '0 8px 22px rgba(15, 23, 42, 0.34)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    zIndex: 28,
+                    transition: 'transform 0.16s ease, background-color 0.16s ease'
+                  }}
+                >
+                  {referralChatOpen ? (
+                    <X style={{ width: '20px', height: '20px' }} />
+                  ) : (
+                    <MessageCircle style={{ width: '20px', height: '20px' }} />
+                  )}
+                  {!referralChatOpen && totalUnreadReferralChatCount > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '-4px',
+                        right: '-4px',
+                        minWidth: '18px',
+                        height: '18px',
+                        padding: '0 4px',
+                        borderRadius: '9999px',
+                        backgroundColor: '#dc2626',
+                        color: '#ffffff',
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        lineHeight: '15px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: '1.5px solid #ffffff',
+                        boxSizing: 'border-box',
+                        fontVariantNumeric: 'tabular-nums'
+                      }}
+                    >
+                      {totalUnreadReferralChatCount > 99 ? '99+' : totalUnreadReferralChatCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {/* LIVE REFERRAL-TO-REFERRER CHAT PANEL */}
+              {currentUid && referralChatOpen && (() => {
+                const threadList: Array<{ id: string; label: string; docItem: ReferralJoin; roleLabel: string }> = [];
+                if (myReferralRecord) {
+                  const refPartner = referralChatPartnerInfo[myReferralRecord.referrerId];
+                  const referrerName =
+                    refPartner?.name
+                    || myReferralRecord.referrerName
+                    || myReferralRecord.originalReferrerName
+                    || (myReferralRecord.routedToMainAdmin ? MAIN_ADMIN_DISPLAY_NAME : 'Your Referrer');
+                  threadList.push({
+                    id: myReferralRecord.id,
+                    label: `Referrer: ${referrerName}`,
+                    docItem: myReferralRecord,
+                    roleLabel: 'Referrer User'
+                  });
+                }
+                for (const jr of joinedReferrals) {
+                  if (myReferralRecord && jr.id === myReferralRecord.id) continue;
+                  threadList.push({
+                    id: jr.id,
+                    label: jr.referredName || jr.referredEmail || 'Referral',
+                    docItem: jr,
+                    roleLabel: 'Referral'
+                  });
+                }
+
+                const activeDoc = activeReferralChatDoc;
+                const isChattingWithReferrer = Boolean(
+                  activeDoc && (activeDoc.referredUserId === currentUid || activeDoc.id === currentUid)
+                );
+                const partnerInfo = activeDoc && isChattingWithReferrer
+                  ? referralChatPartnerInfo[activeDoc.referrerId]
+                  : null;
+                const partnerName = activeDoc
+                  ? isChattingWithReferrer
+                    ? (partnerInfo?.name || activeDoc.referrerName || activeDoc.originalReferrerName || (activeDoc.routedToMainAdmin ? MAIN_ADMIN_DISPLAY_NAME : 'Referrer User'))
+                    : (activeDoc.referredName || activeDoc.referredEmail || 'Referral')
+                  : 'Referrer Chat';
+                const partnerSelfie = activeDoc
+                  ? isChattingWithReferrer
+                    ? partnerInfo?.selfieUrl
+                    : activeDoc.selfieUrl
+                  : undefined;
+                const partnerVerified = activeDoc
+                  ? isChattingWithReferrer
+                    ? Boolean(partnerInfo?.isVerified)
+                    : activeDoc.status === 'approved'
+                  : false;
+                const messages = getMergedReferralChatMessages(activeDoc);
+                const typingEntry = activeDoc ? referralChatTypingMap[activeDoc.id] : undefined;
+                const isPartnerTyping = Boolean(typingEntry && typingEntry.expiresAt > nowTickMs);
+
+                return (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: '74px',
+                      right: '16px',
+                      width: 'min(365px, calc(100% - 32px))',
+                      height: 'min(470px, calc(100% - 92px))',
+                      backgroundColor: '#ffffff',
+                      borderRadius: '20px',
+                      border: '1px solid #cbd5e1',
+                      boxShadow: '0 22px 54px rgba(15, 23, 42, 0.3)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      overflow: 'hidden',
+                      zIndex: 35,
+                      animation: 'bounceIn 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
+                    }}
+                  >
+                    {/* Live Chat Header */}
+                    <div style={{ padding: '12px 14px', backgroundColor: '#0f172a', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                        <div style={{ position: 'relative', width: '36px', height: '36px', flexShrink: 0 }}>
+                          {partnerSelfie ? (
+                            <img
+                              src={partnerSelfie}
+                              alt={partnerName}
+                              style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #38bdf8', display: 'block' }}
+                            />
+                          ) : (
+                            <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#1e293b', border: '1.5px solid #475569', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px', fontWeight: 800, color: '#ffffff' }}>
+                              {(partnerName || 'R').charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          {partnerVerified && renderGreenVerifiedBadge(14, -2)}
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '13px', fontWeight: 800, color: '#ffffff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {partnerName}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '10.5px', color: isPartnerTyping ? '#38bdf8' : '#86efac', fontWeight: 600 }}>
+                            <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: isPartnerTyping ? '#38bdf8' : '#22c55e', display: 'inline-block' }} />
+                            <span>
+                              {isPartnerTyping
+                                ? `${typingEntry?.name || partnerName} is typing...`
+                                : `${isChattingWithReferrer ? 'Referrer User' : 'Referral'} · Live Chat`}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setReferralChatOpen(false);
+                        }}
+                        aria-label="Close live chat"
+                        style={{ width: '30px', height: '30px', borderRadius: '8px', border: 'none', backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                      >
+                        <X style={{ width: '16px', height: '16px' }} />
+                      </button>
+                    </div>
+
+                    {/* Thread Selector if multiple conversations exist */}
+                    {threadList.length > 1 && (
+                      <div style={{ padding: '7px 10px', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', gap: '6px', overflowX: 'auto', flexShrink: 0 }}>
+                        {threadList.map(t => {
+                          const isSelected = activeDoc?.id === t.id;
+                          const unread = countUnreadReferralMessages(t.docItem);
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => {
+                                playClickSound();
+                                setReferralChatTargetId(t.id);
+                              }}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '8px',
+                                border: isSelected ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                backgroundColor: isSelected ? '#0f172a' : '#ffffff',
+                                color: isSelected ? '#ffffff' : '#334155',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                flexShrink: 0
+                              }}
+                            >
+                              <span>{t.label}</span>
+                              {unread > 0 && (
+                                <span style={{ backgroundColor: '#dc2626', color: '#ffffff', borderRadius: '9999px', padding: '0 5px', fontSize: '9.5px', fontWeight: 800 }}>
+                                  {unread}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Messages Scroll Area */}
+                    <div style={{ flex: 1, overflowY: 'auto', padding: '12px', backgroundColor: '#f1f5f9', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {!activeDoc ? (
+                        <div style={{ margin: 'auto', textAlign: 'center', padding: '18px 14px', color: '#64748b', maxWidth: '250px' }}>
+                          <MessageCircle style={{ width: '32px', height: '32px', color: '#94a3b8', margin: '0 auto 8px auto' }} />
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                            No Referral Chat Thread Yet
+                          </div>
+                          <div style={{ fontSize: '11.5px', lineHeight: 1.45 }}>
+                            Once you are linked to a referrer or someone joins via your invite link, you can chat live right here.
+                          </div>
+                        </div>
+                      ) : messages.length === 0 ? (
+                        <div style={{ margin: 'auto', textAlign: 'center', padding: '18px 14px', color: '#64748b', maxWidth: '250px' }}>
+                          <MessageCircle style={{ width: '32px', height: '32px', color: '#4f46e5', margin: '0 auto 8px auto' }} />
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                            Chat Live with {partnerName}
+                          </div>
+                          <div style={{ fontSize: '11.5px', lineHeight: 1.45 }}>
+                            Send a message below to chat in real time about your verification, trial, or monthly subscription.
+                          </div>
+                        </div>
+                      ) : (
+                        messages.map((msg) => {
+                          const isMine = msg.senderUid === currentUid;
+                          const timeLabel = msg.createdAt
+                            ? new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                            : '';
+                          return (
+                            <div
+                              key={msg.id}
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: isMine ? 'flex-end' : 'flex-start',
+                                maxWidth: '85%',
+                                alignSelf: isMine ? 'flex-end' : 'flex-start'
+                              }}
+                            >
+                              {!isMine && (
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#64748b', marginBottom: '2px', paddingLeft: '4px' }}>
+                                  {msg.senderName}
+                                </span>
+                              )}
+                              <div
+                                style={{
+                                  padding: '8px 12px',
+                                  borderRadius: isMine ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+                                  backgroundColor: isMine ? '#0f172a' : '#ffffff',
+                                  color: isMine ? '#ffffff' : '#0f172a',
+                                  border: isMine ? 'none' : '1px solid #e2e8f0',
+                                  fontSize: '12.5px',
+                                  lineHeight: 1.42,
+                                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.06)',
+                                  wordBreak: 'break-word'
+                                }}
+                              >
+                                {msg.text}
+                              </div>
+                              <span style={{ fontSize: '9.5px', color: '#94a3b8', marginTop: '2px', padding: '0 4px', fontVariantNumeric: 'tabular-nums' }}>
+                                {timeLabel}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                      <div ref={referralChatMessagesEndRef} />
+                    </div>
+
+                    {/* Message Composer */}
+                    <form
+                      onSubmit={handleSendReferralChatMessage}
+                      style={{ padding: '10px', backgroundColor: '#ffffff', borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}
+                    >
+                      <input
+                        type="text"
+                        value={referralChatInput}
+                        disabled={!activeDoc}
+                        onChange={(e) => handleReferralChatTyping(e.target.value)}
+                        placeholder={activeDoc ? `Message ${partnerName}...` : 'No active chat thread'}
+                        maxLength={1000}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          padding: '9px 12px',
+                          borderRadius: '12px',
+                          border: '1px solid #cbd5e1',
+                          backgroundColor: '#f8fafc',
+                          fontSize: '13px',
+                          color: '#0f172a',
+                          outline: 'none'
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        disabled={!activeDoc || !referralChatInput.trim() || isSendingReferralChat}
+                        onClick={() => playClickSound()}
+                        aria-label="Send message"
+                        style={{
+                          width: '38px',
+                          height: '38px',
+                          borderRadius: '11px',
+                          border: 'none',
+                          backgroundColor: (activeDoc && referralChatInput.trim()) ? '#0f172a' : '#cbd5e1',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: (activeDoc && referralChatInput.trim()) ? 'pointer' : 'not-allowed',
+                          flexShrink: 0
+                        }}
+                      >
+                        {isSendingReferralChat
+                          ? <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
+                          : <Send style={{ width: '16px', height: '16px' }} />}
+                      </button>
+                    </form>
+                  </div>
+                );
+              })()}
             </div>
           );
         })()}
