@@ -47,6 +47,36 @@ body,
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes festiveSnowFall {
+  0% {
+    transform: translateY(-10px) translateX(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(105vh) translateX(25px);
+    opacity: 0;
+  }
+}
+
+@keyframes festiveGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 15px rgba(220, 38, 38, 0.4), 0 0 30px rgba(22, 163, 74, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 25px rgba(220, 38, 38, 0.7), 0 0 45px rgba(22, 163, 74, 0.6);
+  }
+}
+
+.festive-glow {
+  animation: festiveGlowPulse 3s infinite ease-in-out;
+}
+
 .smooth-modal {
   animation: bounceIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
