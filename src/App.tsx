@@ -2139,6 +2139,97 @@ export default function App() {
   useEffect(() => {
     userVerifiedRef.current = isUserProfileVerifiedBadge;
   }, [isUserProfileVerifiedBadge]);
+  const [verifiedUserIdsFromDirectory, setVerifiedUserIdsFromDirectory] = useState<string[]>([]);
+  useEffect(() => {
+    if (!authResolved || !currentUid) {
+      setVerifiedUserIdsFromDirectory([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'users'), limit(200)));
+        if (cancelled) return;
+        const verifiedIds: string[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as Partial<UserProfile>;
+          const isEmailAdmin = isMainAdminEmail(d.email);
+          if (d.isVerified && !d.accountDisabled && (!d.isFrozen || isEmailAdmin)) {
+            verifiedIds.push(docSnap.id);
+          }
+        });
+        setVerifiedUserIdsFromDirectory(verifiedIds);
+      } catch {
+        // Non-blocking fallback if directory read is restricted
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authResolved, currentUid]);
+
+  const verifiedUserIdSet = useMemo(() => {
+    const next = new Set<string>(verifiedUserIdsFromDirectory);
+    if (isUserProfileVerifiedBadge && currentUid) {
+      next.add(currentUid);
+    }
+    joinedReferrals.forEach((r) => {
+      const st = String(r.status || '').trim().toLowerCase();
+      if (r.referredUserId) {
+        if (st === 'approved') {
+          next.add(r.referredUserId);
+        } else if (st === 'rejected' || st === 'frozen' || st === 'pending') {
+          next.delete(r.referredUserId);
+        }
+      }
+    });
+    return next;
+  }, [verifiedUserIdsFromDirectory, isUserProfileVerifiedBadge, currentUid, joinedReferrals]);
+
+  const verifiedUserIdSetRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    verifiedUserIdSetRef.current = verifiedUserIdSet;
+  }, [verifiedUserIdSet]);
+
+  const isOwnerVerifiedBadge = (ownerUid?: string, explicitFlag?: boolean): boolean => {
+    if (ownerUid && currentUid && ownerUid === currentUid) {
+      return isUserProfileVerifiedBadge;
+    }
+    if (ownerUid && verifiedUserIdSet.has(ownerUid)) return true;
+    return Boolean(explicitFlag);
+  };
+
+  // Keep existing user's services & market listings synced with current verified badge state
+  useEffect(() => {
+    if (!authResolved || !currentUid) return;
+    const outOfSyncServices = services.filter(
+      (s) => s.userId === currentUid && s.providerVerified !== isUserProfileVerifiedBadge
+    );
+    const outOfSyncMarket = marketListings.filter(
+      (m) => m.userId === currentUid && m.providerVerified !== isUserProfileVerifiedBadge
+    );
+    if (outOfSyncServices.length === 0 && outOfSyncMarket.length === 0) return;
+
+    if (outOfSyncServices.length > 0) {
+      const svcIds = outOfSyncServices.map((s) => s.id);
+      setServices((prev) =>
+        prev.map((s) => (svcIds.includes(s.id) ? { ...s, providerVerified: isUserProfileVerifiedBadge } : s))
+      );
+      void Promise.allSettled(
+        svcIds.map((id) => updateDoc(doc(db, 'services', id), { providerVerified: isUserProfileVerifiedBadge }))
+      );
+    }
+    if (outOfSyncMarket.length > 0) {
+      const mktIds = outOfSyncMarket.map((m) => m.id);
+      setMarketListings((prev) =>
+        prev.map((m) => (mktIds.includes(m.id) ? { ...m, providerVerified: isUserProfileVerifiedBadge } : m))
+      );
+      void Promise.allSettled(
+        mktIds.map((id) => updateDoc(doc(db, 'marketListings', id), { providerVerified: isUserProfileVerifiedBadge }))
+      );
+    }
+  }, [authResolved, currentUid, isUserProfileVerifiedBadge, services, marketListings]);
+
   const hideBottomNav = activeTab === 'profile' && authStep === 'signin';
 
   const renderGreenVerifiedBadge = (size = 16, offset = -2) => (
@@ -4213,7 +4304,7 @@ export default function App() {
       updateAllMapMarkersRef.current();
     }, 90);
     return () => clearTimeout(timer);
-  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode, gigsShowAll, nowTickMs, navigationActive, userProfile.selfieUrl, isUserProfileVerifiedBadge]);
+  }, [activeTab, services, marketListings, userLatLng, nearbyMilesRadius, searchedAreaFilter, userCountryCode, gigsShowAll, nowTickMs, navigationActive, userProfile.selfieUrl, isUserProfileVerifiedBadge, verifiedUserIdSet]);
 
   // Auto-advance slideshow for Market item pins on the map AND the focused map slideshow preview card
   useEffect(() => {
@@ -4509,7 +4600,9 @@ export default function App() {
              </div>`
           : '';
         const isOwnerSvcMap = Boolean(service.userId && service.userId === ownerUidForMap);
-        const isServiceVerifiedMap = isOwnerSvcMap ? userVerifiedRef.current : Boolean(service.providerVerified);
+        const isServiceVerifiedMap = isOwnerSvcMap
+          ? userVerifiedRef.current
+          : Boolean(service.providerVerified || (service.userId && verifiedUserIdSetRef.current.has(service.userId)));
         const serviceVerifiedBadgeHtml = isServiceVerifiedMap && scale >= 0.45
           ? buildGreenVerifiedBadgeHtml(Math.max(12, Math.round(16 * scale)), -2)
           : '';
@@ -4571,7 +4664,9 @@ export default function App() {
           ? currentSelfieForMarketMap
           : item.providerLogo;
         const isOwnerMktMap = Boolean(item.userId && item.userId === ownerUidForMarketMap);
-        const isSellerVerifiedMap = isOwnerMktMap ? userVerifiedRef.current : Boolean(item.providerVerified);
+        const isSellerVerifiedMap = isOwnerMktMap
+          ? userVerifiedRef.current
+          : Boolean(item.providerVerified || (item.userId && verifiedUserIdSetRef.current.has(item.userId)));
         const sellerBadgeSize = Math.max(14, Math.round(20 * scale));
         const sellerAvatarBadgeHtml = effectiveSellerLogo && scale >= 0.55
           ? `<div style="position: absolute; top: -5px; left: -5px; width: ${sellerBadgeSize}px; height: ${sellerBadgeSize}px; z-index: 4; overflow: visible;"><img src="${String(effectiveSellerLogo).replace(/"/g, '&quot;')}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; border: 2px solid #ffffff; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35); background: #ffffff; display: block;" />${isSellerVerifiedMap ? buildGreenVerifiedBadgeHtml(Math.max(9, Math.round(sellerBadgeSize * 0.54)), -3) : ''}</div>`
@@ -7580,13 +7675,16 @@ export default function App() {
             <div style={{ position: 'absolute', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: 1050, width: '92%', maxWidth: '480px', backgroundColor: 'rgba(255, 255, 255, 0.96)', backdropFilter: 'blur(14px)', borderRadius: '20px', padding: '14px 16px', boxShadow: '0 12px 30px rgba(0, 0, 0, 0.22)', border: '1px solid rgba(255, 255, 255, 0.9)', boxSizing: 'border-box' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-                  {activeHireRequest.serviceProviderLogo ? (
-                    <img src={activeHireRequest.serviceProviderLogo} alt="Service" style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', flexShrink: 0 }} />
-                  ) : (
-                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <Car style={{ width: '20px', height: '20px' }} />
-                    </div>
-                  )}
+                  <div style={{ position: 'relative', width: '40px', height: '40px', flexShrink: 0 }}>
+                    {activeHireRequest.serviceProviderLogo ? (
+                      <img src={activeHireRequest.serviceProviderLogo} alt="Service" style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #2563eb', display: 'block' }} />
+                    ) : (
+                      <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <Car style={{ width: '20px', height: '20px' }} />
+                      </div>
+                    )}
+                    {isOwnerVerifiedBadge(activeHireRequest.serviceProviderId, true) && renderGreenVerifiedBadge(14, -2)}
+                  </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -8554,7 +8652,7 @@ export default function App() {
                               {(() => {
                                 const isOwnSvc = Boolean(service.userId && service.userId === (currentUid || auth.currentUser?.uid));
                                 const effectiveSvcLogo = (isOwnSvc && userProfile.selfieUrl) ? userProfile.selfieUrl : service.providerLogo;
-                                const isSvcVerified = isOwnSvc ? isUserProfileVerifiedBadge : Boolean(service.providerVerified);
+                                const isSvcVerified = isOwnerVerifiedBadge(service.userId, service.providerVerified);
                                 return (
                                   <div style={{ position: 'relative', width: '40px', height: '40px', flexShrink: 0 }}>
                                     {effectiveSvcLogo ? (
@@ -8904,7 +9002,7 @@ export default function App() {
                           {(() => {
                             const isOwnSeeker = Boolean(service.userId && service.userId === (currentUid || auth.currentUser?.uid));
                             const effectiveSeekerLogo = (isOwnSeeker && userProfile.selfieUrl) ? userProfile.selfieUrl : service.providerLogo;
-                            const isSeekerVerified = isOwnSeeker ? isUserProfileVerifiedBadge : Boolean(service.providerVerified);
+                            const isSeekerVerified = isOwnerVerifiedBadge(service.userId, service.providerVerified);
                             return (
                               <>
                                 {effectiveSeekerLogo ? (
@@ -10132,20 +10230,23 @@ export default function App() {
                           {/* Row 1: Avatar, Name/Email, Status, Countdown */}
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-                              <img
-                                src={referral.selfieUrl}
-                                alt={referral.referredName || 'Referral Selfie'}
-                                onClick={() => {
-                                  playClickSound();
-                                  setSelectedReferralReview(referral);
-                                  setRejectReasonMode(false);
-                                  setFreezeReasonMode(false);
-                                  setReferralRejectReason(referral.rejectionReason || '');
-                                  setReferralFreezeReason(referral.frozenReason || '');
-                                  setFocusedAttachment(null);
-                                }}
-                                style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: `2px solid ${statusBadge.color}`, cursor: 'pointer', flexShrink: 0 }}
-                              />
+                              <div style={{ position: 'relative', width: '36px', height: '36px', flexShrink: 0 }}>
+                                <img
+                                  src={referral.selfieUrl}
+                                  alt={referral.referredName || 'Referral Selfie'}
+                                  onClick={() => {
+                                    playClickSound();
+                                    setSelectedReferralReview(referral);
+                                    setRejectReasonMode(false);
+                                    setFreezeReasonMode(false);
+                                    setReferralRejectReason(referral.rejectionReason || '');
+                                    setReferralFreezeReason(referral.frozenReason || '');
+                                    setFocusedAttachment(null);
+                                  }}
+                                  style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: `2px solid ${statusBadge.color}`, cursor: 'pointer', display: 'block' }}
+                                />
+                                {referral.status === 'approved' && renderGreenVerifiedBadge(14, -2)}
+                              </div>
                               <div style={{ minWidth: 0, flex: 1 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <h4 style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -10492,7 +10593,7 @@ export default function App() {
                                       {sellerInitials}
                                     </div>
                                   )}
-                                  {(isOwner ? isUserProfileVerifiedBadge : Boolean(item.providerVerified)) && renderGreenVerifiedBadge(11, -2)}
+                                  {isOwnerVerifiedBadge(item.userId, item.providerVerified) && renderGreenVerifiedBadge(12, -3)}
                                 </div>
                                 <div style={{ minWidth: 0, flex: 1 }}>
                                   <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -12286,7 +12387,7 @@ export default function App() {
               {(() => {
                 const isOwnBoardSvc = Boolean(boardService.userId && boardService.userId === (currentUid || auth.currentUser?.uid));
                 const effectiveBoardLogo = (isOwnBoardSvc && userProfile.selfieUrl) ? userProfile.selfieUrl : boardService.providerLogo;
-                const isBoardVerified = isOwnBoardSvc ? isUserProfileVerifiedBadge : Boolean(boardService.providerVerified);
+                const isBoardVerified = isOwnerVerifiedBadge(boardService.userId, boardService.providerVerified);
                 return (
                   <div style={{ position: 'relative', width: '80px', height: '80px', margin: '0 auto 14px auto' }}>
                     {effectiveBoardLogo ? (
@@ -14758,7 +14859,7 @@ export default function App() {
               {(() => {
                 const isOwnHiredSvc = Boolean(hiredService.userId && hiredService.userId === (currentUid || auth.currentUser?.uid));
                 const effectiveHiredLogo = (isOwnHiredSvc && userProfile.selfieUrl) ? userProfile.selfieUrl : hiredService.providerLogo;
-                const isHiredVerified = isOwnHiredSvc ? isUserProfileVerifiedBadge : Boolean(hiredService.providerVerified);
+                const isHiredVerified = isOwnerVerifiedBadge(hiredService.userId, hiredService.providerVerified);
                 return (
                   <div style={{ position: 'relative', width: '74px', height: '74px' }}>
                     {effectiveHiredLogo ? (
@@ -14799,13 +14900,16 @@ export default function App() {
       {incomingHireRequest && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(8px)', zIndex: 2950, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '400px', padding: '28px 24px', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)', animation: 'bounceIn 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275)', boxSizing: 'border-box' }}>
-            {incomingHireRequest.clientSelfieUrl ? (
-              <img src={incomingHireRequest.clientSelfieUrl} alt="Client" style={{ width: '76px', height: '76px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb', margin: '0 auto 14px auto', boxShadow: '0 8px 20px rgba(37, 99, 235, 0.3)' }} />
-            ) : (
-              <div style={{ width: '76px', height: '76px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto' }}>
-                <Briefcase style={{ width: '32px', height: '32px' }} />
-              </div>
-            )}
+            <div style={{ position: 'relative', width: '76px', height: '76px', margin: '0 auto 14px auto' }}>
+              {incomingHireRequest.clientSelfieUrl ? (
+                <img src={incomingHireRequest.clientSelfieUrl} alt="Client" style={{ width: '76px', height: '76px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb', display: 'block', boxShadow: '0 8px 20px rgba(37, 99, 235, 0.3)' }} />
+              ) : (
+                <div style={{ width: '76px', height: '76px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Briefcase style={{ width: '32px', height: '32px' }} />
+                </div>
+              )}
+              {isOwnerVerifiedBadge(incomingHireRequest.clientId) && renderGreenVerifiedBadge(22, -1)}
+            </div>
 
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fcd34d', fontSize: '11px', fontWeight: 700, padding: '4px 11px', borderRadius: '9999px', marginBottom: '8px' }}>
               <Bell style={{ width: '13px', height: '13px', animation: 'bellDance 0.9s ease-in-out infinite', transformOrigin: 'top center' }} />
@@ -15174,7 +15278,7 @@ export default function App() {
 
               {(() => {
                 const effectiveBoardSellerLogo = (isOwner && userProfile.selfieUrl) ? userProfile.selfieUrl : boardItem.providerLogo;
-                const isBoardSellerVerified = isOwner ? isUserProfileVerifiedBadge : Boolean(boardItem.providerVerified);
+                const isBoardSellerVerified = isOwnerVerifiedBadge(boardItem.userId, boardItem.providerVerified);
                 return (
                   <div style={{ position: 'relative', width: '72px', height: '72px', margin: '0 auto 12px auto' }}>
                     {effectiveBoardSellerLogo ? (
@@ -15545,6 +15649,31 @@ export default function App() {
               <div style={{ position: 'absolute', bottom: '-2px', right: '-2px', width: '28px', height: '28px', borderRadius: '50%', backgroundColor: activeOwnerMarketPopup.requestType === 'buy' ? '#059669' : '#2563eb', color: '#ffffff', border: '2px solid #ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 {activeOwnerMarketPopup.requestType === 'buy' ? <ShoppingBag style={{ width: '14px', height: '14px' }} /> : <Calendar style={{ width: '14px', height: '14px' }} />}
               </div>
+              {isOwnerVerifiedBadge(activeOwnerMarketPopup.buyerId, activeOwnerMarketPopup.buyerIsVerified) && (
+                <span
+                  title="Verified"
+                  aria-label="Verified"
+                  style={{
+                    position: 'absolute',
+                    top: '-2px',
+                    right: '-2px',
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '50%',
+                    backgroundColor: '#16a34a',
+                    border: '2px solid #ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 2px 6px rgba(22, 163, 74, 0.45)',
+                    zIndex: 5,
+                    boxSizing: 'border-box',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <Check style={{ width: '13px', height: '13px', color: '#ffffff', strokeWidth: 3.5 }} />
+                </span>
+              )}
             </div>
 
             <span style={{
@@ -15743,13 +15872,16 @@ export default function App() {
                     <div key={req.id} style={{ padding: '12px', borderRadius: '14px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                          {req.buyerSelfieUrl ? (
-                            <img src={req.buyerSelfieUrl} alt={req.buyerName} style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
-                          ) : (
-                            <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#dbeafe', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px', flexShrink: 0 }}>
-                              {(req.buyerName || 'U').slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
+                          <div style={{ position: 'relative', width: '36px', height: '36px', flexShrink: 0 }}>
+                            {req.buyerSelfieUrl ? (
+                              <img src={req.buyerSelfieUrl} alt={req.buyerName} style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', display: 'block' }} />
+                            ) : (
+                              <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#dbeafe', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '12px' }}>
+                                {(req.buyerName || 'U').slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            {isOwnerVerifiedBadge(req.buyerId, req.buyerIsVerified) && renderGreenVerifiedBadge(14, -2)}
+                          </div>
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{req.buyerName}</div>
                             <div style={{ fontSize: '11px', color: '#64748b' }}>{req.requestType === 'buy' ? 'Buy Request' : 'Viewing'} • {req.listingTitle}</div>
@@ -17176,7 +17308,7 @@ export default function App() {
                 >
                   {(() => {
                     const effectiveSearchSvcLogo = (isOwner && userProfile.selfieUrl) ? userProfile.selfieUrl : service.providerLogo;
-                    const isSearchSvcVerified = isOwner ? isUserProfileVerifiedBadge : Boolean(service.providerVerified);
+                    const isSearchSvcVerified = isOwnerVerifiedBadge(service.userId, service.providerVerified);
                     return (
                       <div style={{ position: 'relative', width: '40px', height: '40px', flexShrink: 0 }}>
                         {effectiveSearchSvcLogo ? (
@@ -17259,7 +17391,7 @@ export default function App() {
                             alt={item.providerName || 'Seller'}
                             style={{ width: '18px', height: '18px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #ffffff', backgroundColor: '#ffffff', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.3)', display: 'block' }}
                           />
-                          {(isMarketOwner ? isUserProfileVerifiedBadge : Boolean(item.providerVerified)) && renderGreenVerifiedBadge(10, -2)}
+                          {isOwnerVerifiedBadge(item.userId, item.providerVerified) && renderGreenVerifiedBadge(11, -3)}
                         </div>
                       )}
                     </div>
@@ -17730,14 +17862,50 @@ export default function App() {
           }
 
           if (id === 'referrals') {
+            const referralsCount = joinedReferrals.length;
+            const hasPendingReferral = joinedReferrals.some(r => String(r.status || '').trim().toLowerCase() === 'pending');
+            const badgeLabel = referralsCount > 99 ? '99+' : String(referralsCount);
             return (
-              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
-                <path d="M8.5 11.1L15.4 7.3M8.5 12.9l6.9 3.8" stroke={primary} strokeWidth="2.2" strokeLinecap="round" />
-                <circle cx="17.2" cy="6.2" r="3.1" fill={primary} />
-                <circle cx="17.2" cy="17.8" r="3.1" fill={primary} />
-                <circle cx="6.5" cy="12" r="3.4" fill={primary} />
-                <circle cx="6.5" cy="12" r="1.2" fill="#ffffff" />
-              </svg>
+              <div style={{ position: 'relative', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                  <path d="M8.5 11.1L15.4 7.3M8.5 12.9l6.9 3.8" stroke={primary} strokeWidth="2.2" strokeLinecap="round" />
+                  <circle cx="17.2" cy="6.2" r="3.1" fill={primary} />
+                  <circle cx="17.2" cy="17.8" r="3.1" fill={primary} />
+                  <circle cx="6.5" cy="12" r="3.4" fill={primary} />
+                  <circle cx="6.5" cy="12" r="1.2" fill="#ffffff" />
+                </svg>
+                {currentUid && (
+                  <span
+                    title={`${referralsCount} referral${referralsCount === 1 ? '' : 's'}`}
+                    aria-label={`${referralsCount} referral${referralsCount === 1 ? '' : 's'}`}
+                    style={{
+                      position: 'absolute',
+                      top: '-7px',
+                      right: '-11px',
+                      minWidth: '17px',
+                      height: '17px',
+                      padding: '0 4px',
+                      borderRadius: '9999px',
+                      backgroundColor: hasPendingReferral ? '#dc2626' : referralsCount > 0 ? '#16a34a' : '#475569',
+                      color: '#ffffff',
+                      fontSize: '10px',
+                      fontWeight: 800,
+                      lineHeight: '14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      border: '1.5px solid #ffffff',
+                      boxShadow: '0 2px 6px rgba(15, 23, 42, 0.3)',
+                      boxSizing: 'border-box',
+                      fontVariantNumeric: 'tabular-nums',
+                      pointerEvents: 'none',
+                      zIndex: 5
+                    }}
+                  >
+                    {badgeLabel}
+                  </span>
+                )}
+              </div>
             );
           }
 
@@ -17778,7 +17946,7 @@ export default function App() {
                     boxSizing: 'border-box'
                   }}
                 />
-                {isUserProfileVerifiedBadge && renderGreenVerifiedBadge(12, -2)}
+                {isUserProfileVerifiedBadge && renderGreenVerifiedBadge(13, -3)}
               </div>
             );
           }
