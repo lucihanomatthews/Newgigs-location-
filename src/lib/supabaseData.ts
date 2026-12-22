@@ -540,15 +540,60 @@ function notifyLocalTable(pathOrCollection: string) {
   if (s2) s2.forEach((fn) => fn());
 }
 
+function mergeRelationalRow(table: string, row: Record<string, any>) {
+  const basePayload = row?.payload && typeof row.payload === 'object' ? row.payload : {};
+  const merged: Record<string, any> = {
+    ...basePayload,
+    id: row.id,
+  };
+  if (table === 'referrals') {
+    if (typeof row.status === 'string' && row.status.trim()) {
+      merged.status = row.status.trim().toLowerCase();
+    } else if (typeof merged.status === 'string') {
+      merged.status = merged.status.trim().toLowerCase();
+    }
+    if (row.referred_user_id && !merged.referredUserId) {
+      merged.referredUserId = row.referred_user_id;
+    }
+    if (row.referrer_id && !merged.referrerId) {
+      merged.referrerId = row.referrer_id;
+    }
+  }
+  return merged;
+}
+
+function getSelectColumns(table: string): string {
+  return table === 'referrals' ? 'id, payload, status, referred_user_id, referrer_id' : 'id, payload';
+}
+
 export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { merge?: boolean }) {
   const table = resolveTableName(ref.collection);
   const id = ref.id || ref.path.split('/')[1];
   if (!id) throw new Error(`Missing document ID for ${ref.path}`);
 
+  const client = (await ensureSupabaseClient()) || supabase;
+  let remotePayload: Record<string, any> | null = null;
+  if (options?.merge && client && isSupabaseConfigured) {
+    try {
+      const { data: existingRow } = await client
+        .from(table)
+        .select(getSelectColumns(table))
+        .eq('id', id)
+        .maybeSingle();
+      if (existingRow) {
+        remotePayload = mergeRelationalRow(table, existingRow);
+      }
+    } catch {}
+  }
+
   let payload = { ...data };
   const existingLocal = getLocalDoc(ref.path);
-  if (options?.merge && existingLocal) {
-    payload = { ...existingLocal, ...data };
+  if (options?.merge) {
+    payload = {
+      ...(existingLocal || {}),
+      ...(remotePayload || {}),
+      ...data,
+    };
   }
 
   setLocalDoc(ref.path, payload);
@@ -557,10 +602,10 @@ export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { 
   notifyLocalTable(ref.collection);
   notifyLocalTable(table);
 
-  if (supabase && isSupabaseConfigured) {
+  if (client && isSupabaseConfigured) {
     try {
       const row = buildRelationalColumns(table, id, payload);
-      const { error } = await supabase.from(table).upsert(row, { onConflict: 'id' });
+      const { error } = await client.from(table).upsert(row, { onConflict: 'id' });
       if (error) {
         console.warn(`Supabase upsert into ${table} failed, stored locally:`, error.message);
       }
@@ -585,9 +630,10 @@ export async function deleteDoc(ref: DbRef) {
   notifyLocalTable(ref.collection);
   notifyLocalTable(table);
 
-  if (supabase && isSupabaseConfigured) {
+  const client = (await ensureSupabaseClient()) || supabase;
+  if (client && isSupabaseConfigured) {
     try {
-      await supabase.from(table).delete().eq('id', id);
+      await client.from(table).delete().eq('id', id);
     } catch (err) {
       console.warn(`Supabase delete ${table}/${id} failed:`, err);
     }
@@ -612,8 +658,9 @@ export async function getDoc(ref: DbRef): Promise<DbDocSnap> {
   }
 
   const localVal = getLocalDoc(ref.path) || getLocalDoc(`${table}/${id}`);
+  const client = (await ensureSupabaseClient()) || supabase;
 
-  if (!supabase || !isSupabaseConfigured) {
+  if (!client || !isSupabaseConfigured) {
     return {
       exists: () => localVal !== null && localVal !== undefined,
       data: () => (localVal ? { id, ...localVal } : null),
@@ -622,7 +669,11 @@ export async function getDoc(ref: DbRef): Promise<DbDocSnap> {
   }
 
   try {
-    const { data, error } = await supabase.from(table).select('id, payload').eq('id', id).maybeSingle();
+    const { data, error } = await client
+      .from(table)
+      .select(getSelectColumns(table))
+      .eq('id', id)
+      .maybeSingle();
     if (error || !data) {
       return {
         exists: () => localVal !== null && localVal !== undefined,
@@ -630,13 +681,13 @@ export async function getDoc(ref: DbRef): Promise<DbDocSnap> {
         id,
       };
     }
-    const merged = { id: data.id, ...(data.payload || {}) };
+    const merged = mergeRelationalRow(table, data);
     setLocalDoc(ref.path, merged);
     setLocalDoc(`${table}/${id}`, merged);
     return {
       exists: () => true,
       data: () => merged,
-      id: data.id,
+      id: merged.id,
     };
   } catch (err) {
     return {
@@ -649,10 +700,11 @@ export async function getDoc(ref: DbRef): Promise<DbDocSnap> {
 
 export async function getDocs(ref: DbRef): Promise<DbSnapshot> {
   const table = resolveTableName(ref.collection);
+  const client = (await ensureSupabaseClient()) || supabase;
 
-  if (supabase && isSupabaseConfigured) {
+  if (client && isSupabaseConfigured) {
     try {
-      let queryBuilder = supabase.from(table).select('id, payload');
+      let queryBuilder = client.from(table).select(getSelectColumns(table));
       let limitVal: number | undefined;
 
       if (ref.constraints) {
@@ -680,10 +732,10 @@ export async function getDocs(ref: DbRef): Promise<DbSnapshot> {
       const { data, error } = await queryBuilder;
       if (!error && Array.isArray(data)) {
         const docs = data.map((row) => {
-          const docData = { id: row.id, ...(row.payload || {}) };
-          setLocalDoc(`${table}/${row.id}`, docData);
+          const docData = mergeRelationalRow(table, row);
+          setLocalDoc(`${table}/${docData.id}`, docData);
           return {
-            id: row.id,
+            id: docData.id,
             data: () => docData,
             exists: () => true,
           };
@@ -822,9 +874,13 @@ export function onSnapshot(
   localRefListeners.get(uKey)!.add(localCb);
 
   let realtimeChannel: any = null;
-  if (supabase && isSupabaseConfigured) {
+  let activeClient: typeof supabase = null;
+
+  const subscribeRealtime = (client: NonNullable<typeof supabase>) => {
+    if (isUnsubscribed || realtimeChannel) return;
+    activeClient = client;
     const channelName = `realtime_${table}_${Math.random().toString(36).slice(2, 9)}`;
-    realtimeChannel = supabase
+    realtimeChannel = client
       .channel(channelName)
       .on(
         'postgres_changes',
@@ -839,6 +895,16 @@ export function onSnapshot(
         }
       )
       .subscribe();
+  };
+
+  if (supabase && isSupabaseConfigured) {
+    subscribeRealtime(supabase);
+  } else {
+    ensureSupabaseClient().then((client) => {
+      if (client) {
+        subscribeRealtime(client);
+      }
+    });
   }
 
   fetchAndDiff();
@@ -848,8 +914,8 @@ export function onSnapshot(
     if (debounceTimer) clearTimeout(debounceTimer);
     const setObj = localRefListeners.get(uKey);
     if (setObj) setObj.delete(localCb);
-    if (realtimeChannel && supabase) {
-      supabase.removeChannel(realtimeChannel).catch(() => {});
+    if (realtimeChannel && activeClient) {
+      activeClient.removeChannel(realtimeChannel).catch(() => {});
     }
   };
 }

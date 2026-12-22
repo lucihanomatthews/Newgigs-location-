@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Search, Crosshair, Plus, Minus, Globe, Loader2, Users, Map, User as UserIcon, Wrench, Hammer, Settings, Compass, MapPin, Scissors, Ruler, PlusCircle, CheckCircle2, Phone, Briefcase, Star, X, Sparkles, Mail, Edit3, ShieldCheck, Navigation, ExternalLink, Eye, EyeOff, Download, Camera, Upload, Lock, LogOut, Volume2, VolumeX, Car, Trophy, Clock, AlertCircle, ThumbsUp, Check, Award, Power, Trash2, Store, Tag, Share2, Copy, FileText, Maximize2, ZoomIn, ZoomOut, Link2, XCircle, Snowflake, Image as ImageIcon, ShoppingBag, Coins, Calendar, ChevronLeft, ChevronRight, Bell, Info, Wallet, Menu, Smartphone, MoreVertical, Landmark, CreditCard } from 'lucide-react';
@@ -726,6 +727,10 @@ interface ReferralJoin {
   paymentProofStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   paymentProofRejectionReason?: string;
   referrerBankDetails?: BankTransferDetails;
+  resubmittedAt?: string;
+  resubmissionCount?: number;
+  resubmittedItem?: 'selfie' | 'id_documents' | 'both';
+  previousRejectionReason?: string;
 }
 
 const DEFAULT_BANK_DETAILS: BankTransferDetails = {
@@ -955,6 +960,7 @@ export default function App() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
 
   const [activeTab, setActiveTab] = useState<'seekers' | 'referrals' | 'gigs' | 'market' | 'profile'>('profile');
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
@@ -1116,10 +1122,14 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [authSuccess, setAuthSuccess] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraError, setCameraError] = useState(false);
+  const [cameraErrorMessage, setCameraErrorMessage] = useState('');
   const [tempSelfie, setTempSelfie] = useState<string | null>(null);
   const [idFileName, setIdFileName] = useState('');
   const [uploadedIdDocs, setUploadedIdDocs] = useState<ReferralIdDocument[]>([]);
+  const [resubmitMode, setResubmitMode] = useState<'none' | 'selfie' | 'id' | 'both'>('none');
+  const [isResubmittingVerification, setIsResubmittingVerification] = useState(false);
   const [authMode, setAuthMode] = useState<'signin' | 'register'>('register');
 
   // Referral invite link & joined referral review state
@@ -2066,6 +2076,17 @@ export default function App() {
   const processingSlaReferralIdsRef = useRef<Set<string>>(new Set());
   const shownSlaWarningSessionRef = useRef<string>('');
   const isMainAdmin = isMainAdminEmail(auth.currentUser?.email || userProfile.email);
+  const isReferralRejectedGate = Boolean(
+    currentUid &&
+      String(myReferralRecord?.status || '').trim().toLowerCase() === 'rejected'
+  );
+
+  // Immediately close Welcome Back pop-up if rejection status arrives after sign-in
+  useEffect(() => {
+    if (isReferralRejectedGate && welcomeBackModalOpen) {
+      setWelcomeBackModalOpen(false);
+    }
+  }, [isReferralRejectedGate, welcomeBackModalOpen]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -2083,6 +2104,7 @@ export default function App() {
   useEffect(() => {
     if (showLaunchSplash || showTrustBoard) return;
     if (!authResolved || !currentUid || !userProfile.isVerified) return;
+    if (isReferralRejectedGate) return;
     if (welcomeBackShownForSessionRef.current) return;
 
     welcomeBackShownForSessionRef.current = true;
@@ -2092,7 +2114,7 @@ export default function App() {
       selfieUrl: userProfile.selfieUrl || auth.currentUser?.photoURL || null
     });
     setWelcomeBackModalOpen(true);
-  }, [showLaunchSplash, showTrustBoard, authResolved, currentUid, userProfile.isVerified, userProfile.name, userProfile.selfieUrl]);
+  }, [showLaunchSplash, showTrustBoard, authResolved, currentUid, userProfile.isVerified, userProfile.name, userProfile.selfieUrl, isReferralRejectedGate]);
 
   // Keep Welcome Back greeting details updated if profile finishes loading right after opening
   useEffect(() => {
@@ -2604,33 +2626,74 @@ export default function App() {
       handleRealtimeError(err, 'Referrals sync error');
     });
 
+    const applyMyReferralRecord = (record: ReferralJoin | null) => {
+      if (!record) {
+        setMyReferralRecord(null);
+        return;
+      }
+      const normalizedStatus = String(record.status || 'pending').trim().toLowerCase() as ReferralJoin['status'];
+      const normalizedRecord: ReferralJoin = { ...record, status: normalizedStatus };
+      setMyReferralRecord(normalizedRecord);
+
+      if (normalizedStatus === 'approved') {
+        const eventSig = normalizedRecord.reviewedAt || normalizedRecord.createdAt || 'approved';
+        let ackedSig: string | null = null;
+        try {
+          ackedSig = localStorage.getItem(`osm_referral_approved_ack_${currentUid}`);
+        } catch {}
+        if (ackedSig !== eventSig && shownApprovalSignatureRef.current !== eventSig) {
+          shownApprovalSignatureRef.current = eventSig;
+          setReferralApprovedCongratData(normalizedRecord);
+          setReferralApprovedCongratModalOpen(true);
+          playCelebrationChime();
+        }
+      } else {
+        setReferralApprovedCongratModalOpen(false);
+      }
+    };
+
     const myReferralDocRef = doc(db, 'referrals', currentUid);
-    const unsubMyReferral = onSnapshot(myReferralDocRef, (docSnap) => {
+    const unsubMyReferral = onSnapshot(myReferralDocRef, async (docSnap) => {
       if (docSnap.exists()) {
         const record: ReferralJoin = {
           id: docSnap.id,
           ...(docSnap.data() as Omit<ReferralJoin, 'id'>)
         };
-        setMyReferralRecord(record);
-
-        if (record.status === 'approved') {
-          const eventSig = record.reviewedAt || record.createdAt || 'approved';
-          let ackedSig: string | null = null;
-          try {
-            ackedSig = localStorage.getItem(`osm_referral_approved_ack_${currentUid}`);
-          } catch {}
-          if (ackedSig !== eventSig && shownApprovalSignatureRef.current !== eventSig) {
-            shownApprovalSignatureRef.current = eventSig;
-            setReferralApprovedCongratData(record);
-            setReferralApprovedCongratModalOpen(true);
-            playCelebrationChime();
-          }
-        } else {
-          setReferralApprovedCongratModalOpen(false);
-        }
-      } else {
-        setMyReferralRecord(null);
+        applyMyReferralRecord(record);
+        return;
       }
+
+      // Fallback 1: look up referral row by referredUserId in case document id differs from auth uid
+      try {
+        const byUidSnap = await getDocs(
+          query(collection(db, 'referrals'), where('referredUserId', '==', currentUid), limit(5))
+        );
+        if (!byUidSnap.empty) {
+          const sorted = byUidSnap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<ReferralJoin, 'id'>) }))
+            .sort((a, b) => (b.reviewedAt || b.createdAt || '').localeCompare(a.reviewedAt || a.createdAt || ''));
+          applyMyReferralRecord(sorted[0]);
+          return;
+        }
+      } catch {}
+
+      // Fallback 2: look up referral row by email (case-insensitive)
+      const myEmail = (auth.currentUser?.email || userProfile.email || '').trim().toLowerCase();
+      if (myEmail) {
+        try {
+          const byEmailSnap = await getDocs(query(collection(db, 'referrals'), limit(100)));
+          const emailMatches = byEmailSnap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<ReferralJoin, 'id'>) }))
+            .filter((r) => (r.referredEmail || '').trim().toLowerCase() === myEmail)
+            .sort((a, b) => (b.reviewedAt || b.createdAt || '').localeCompare(a.reviewedAt || a.createdAt || ''));
+          if (emailMatches.length > 0) {
+            applyMyReferralRecord(emailMatches[0]);
+            return;
+          }
+        } catch {}
+      }
+
+      applyMyReferralRecord(null);
     }, (err) => {
       handleRealtimeError(err, 'My referral status sync error');
     });
@@ -3119,15 +3182,15 @@ export default function App() {
     }
   }, [authResolved, currentUid, isMainAdmin, joinedReferrals, userProfile.warningCount, userProfile.warningsHistory, userProfile.isFrozen, mainAdminUid, nowTickMs]);
 
-  // Enforce registration, enabled-account & frozen-account gate across all tabs
+  // Enforce registration, enabled-account, rejected-referral & frozen-account gate across all tabs
   useEffect(() => {
     if (!authResolved) return;
-    if (!currentUid || !userProfile.isVerified || userProfile.accountDisabled || (userProfile.isFrozen && !isMainAdmin)) {
+    if (!currentUid || !userProfile.isVerified || userProfile.accountDisabled || isReferralRejectedGate || (userProfile.isFrozen && !isMainAdmin)) {
       if (activeTab !== 'profile') {
         setActiveTab('profile');
       }
     }
-  }, [authResolved, currentUid, userProfile.isVerified, userProfile.accountDisabled, userProfile.isFrozen, isMainAdmin, activeTab]);
+  }, [authResolved, currentUid, userProfile.isVerified, userProfile.accountDisabled, isReferralRejectedGate, userProfile.isFrozen, isMainAdmin, activeTab]);
 
   // Load referrer bank transfer details when viewing My Standing
   useEffect(() => {
@@ -3310,25 +3373,120 @@ export default function App() {
     }
   }, [activeTab, navigationActive, activeHireRequest]);
 
+  const stopCamera = () => {
+    const activeStream = cameraStreamRef.current || (videoRef.current?.srcObject as MediaStream | null);
+    if (activeStream) {
+      activeStream.getTracks().forEach((track) => track.stop());
+    }
+    cameraStreamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+    setCameraLoading(false);
+  };
+
+  const attachStreamToVideo = (stream: MediaStream) => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    if (videoEl.srcObject !== stream) {
+      videoEl.srcObject = stream;
+    }
+    videoEl.onloadedmetadata = () => {
+      videoEl.play().catch(() => {});
+      setCameraActive(true);
+      setCameraLoading(false);
+    };
+    const playPromise = videoEl.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          setCameraActive(true);
+          setCameraLoading(false);
+        })
+        .catch(() => {
+          if (videoEl.readyState >= 2) {
+            setCameraActive(true);
+            setCameraLoading(false);
+          }
+        });
+    }
+  };
+
   const startCamera = async () => {
-    try {
-      setCameraError(false);
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        setCameraActive(true);
-      }
-    } catch (err) {
-      console.warn('Camera error:', err);
+    stopCamera();
+    setCameraError(false);
+    setCameraErrorMessage('');
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraError(true);
+      setCameraErrorMessage('This browser does not support live camera access. Use the button below to take or upload a selfie.');
+      return;
+    }
+
+    setCameraLoading(true);
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'user' },
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+          },
+          audio: false,
+        });
+      } catch (primaryErr: any) {
+        if (primaryErr?.name === 'OverconstrainedError' || primaryErr?.name === 'TypeError') {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      cameraStreamRef.current = stream;
+      if (videoRef.current) {
+        attachStreamToVideo(stream);
+      }
+    } catch (err: any) {
+      console.warn('Camera error:', err);
+      stopCamera();
+      setCameraError(true);
+      const errName = String(err?.name || '');
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        setCameraErrorMessage('Camera permission was blocked. Allow camera access in your browser site settings and tap Retry Camera, or take a photo below.');
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setCameraErrorMessage('No camera was detected on this device. Use the button below to upload a clear selfie photo.');
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        setCameraErrorMessage('Your camera is currently in use by another app or tab. Close it and tap Retry Camera.');
+      } else {
+        setCameraErrorMessage('Camera access is unavailable. Tap Retry Camera or upload a clear selfie photo below.');
+      }
     }
   };
 
   useEffect(() => {
     if (authStep === 'verify_selfie' && !tempSelfie) {
-      startCamera();
+      if (cameraStreamRef.current && videoRef.current) {
+        attachStreamToVideo(cameraStreamRef.current);
+      } else {
+        startCamera();
+      }
+    } else {
+      stopCamera();
     }
-  }, [authStep]);
+    return () => {
+      if (authStep !== 'verify_selfie') {
+        stopCamera();
+      }
+    };
+  }, [authStep, tempSelfie]);
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
 
   const handleGoogleSignIn = async () => {
     if (authSubmitting) return;
@@ -3506,34 +3664,41 @@ export default function App() {
   };
 
   const captureSelfie = () => {
-    if (videoRef.current && canvasRef.current) {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const rawW = video.videoWidth || 480;
-      const rawH = video.videoHeight || 360;
-      const maxDim = 480;
-      let targetW = rawW;
-      let targetH = rawH;
-      if (targetW > maxDim || targetH > maxDim) {
-        if (targetW >= targetH) {
-          targetH = Math.round((targetH * maxDim) / targetW);
-          targetW = maxDim;
-        } else {
-          targetW = Math.round((targetW * maxDim) / targetH);
-          targetH = maxDim;
-        }
+    if (!videoRef.current || !canvasRef.current) return;
+    const video = videoRef.current;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      setCameraError(true);
+      setCameraErrorMessage('Camera preview is still warming up. Tap Retry Camera or wait a moment before capturing.');
+      return;
+    }
+
+    const canvas = canvasRef.current;
+    const rawW = video.videoWidth;
+    const rawH = video.videoHeight;
+    const maxDim = 480;
+    let targetW = rawW;
+    let targetH = rawH;
+    if (targetW > maxDim || targetH > maxDim) {
+      if (targetW >= targetH) {
+        targetH = Math.round((targetH * maxDim) / targetW);
+        targetW = maxDim;
+      } else {
+        targetW = Math.round((targetW * maxDim) / targetH);
+        targetH = maxDim;
       }
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, targetW, targetH);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
-        setTempSelfie(dataUrl);
-        const tracks = (video.srcObject as MediaStream)?.getTracks();
-        tracks?.forEach(t => t.stop());
-        setCameraActive(false);
-      }
+    }
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.save();
+      ctx.translate(targetW, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+      ctx.restore();
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      stopCamera();
+      setTempSelfie(dataUrl);
     }
   };
 
@@ -3543,18 +3708,132 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        const compressed = await compressImageDataUrl(reader.result, 480, 0.78);
+        const compressed = await compressImageDataUrl(reader.result, 480, 0.82);
+        stopCamera();
         setTempSelfie(compressed);
-        const tracks = (videoRef.current?.srcObject as MediaStream)?.getTracks();
-        tracks?.forEach(t => t.stop());
-        setCameraActive(false);
       }
     };
     reader.readAsDataURL(file);
   };
 
+  const startReferralResubmission = (mode: 'selfie' | 'id' | 'both') => {
+    setResubmitMode(mode);
+    setCameraError(false);
+    setCameraErrorMessage('');
+    if (mode === 'selfie' || mode === 'both') {
+      setTempSelfie(null);
+    }
+    if (mode === 'id' || mode === 'both') {
+      setUploadedIdDocs([]);
+      setIdFileName('');
+    }
+    setAuthStep(mode === 'id' ? 'verify_id' : 'verify_selfie');
+    setActiveTab('profile');
+  };
+
+  const cancelReferralResubmission = () => {
+    stopCamera();
+    setResubmitMode('none');
+    setTempSelfie(null);
+    setUploadedIdDocs([]);
+    setIdFileName('');
+    setAuthStep('verified_profile');
+  };
+
+  const submitReferralResubmission = async (opts: {
+    newSelfieDataOrUrl?: string;
+    newIdDocs?: ReferralIdDocument[];
+    item: 'selfie' | 'id_documents' | 'both';
+  }) => {
+    if (!auth.currentUser || !myReferralRecord || isResubmittingVerification) return;
+    setIsResubmittingVerification(true);
+    try {
+      const uid = auth.currentUser.uid;
+      let nextSelfieUrl = myReferralRecord.selfieUrl;
+      let nextIdDocs = myReferralRecord.idDocuments || [];
+      const userUpdates: Partial<UserProfile> = {};
+
+      if (opts.newSelfieDataOrUrl) {
+        let uploadedSelfie = opts.newSelfieDataOrUrl;
+        if (uploadedSelfie.startsWith('data:')) {
+          uploadedSelfie = await uploadProfilePictureToStorage(uid, uploadedSelfie, 'referral_selfie.jpg');
+        }
+        nextSelfieUrl = uploadedSelfie;
+        userUpdates.selfieUrl = uploadedSelfie;
+      }
+
+      if (opts.newIdDocs && opts.newIdDocs.length > 0) {
+        nextIdDocs = await Promise.all(
+          opts.newIdDocs.slice(0, 3).map(async (idDoc) => ({
+            ...idDoc,
+            dataUrl: idDoc.dataUrl.startsWith('data:')
+              ? await uploadDocumentToStorage(uid, 'id-documents', idDoc.dataUrl, idDoc.name, idDoc.fileType)
+              : idDoc.dataUrl,
+          }))
+        );
+        userUpdates.idDocumentUploaded = true;
+      }
+
+      if (Object.keys(userUpdates).length > 0) {
+        const mergedProfile: UserProfile = { ...userProfile, ...userUpdates };
+        setUserProfile(mergedProfile);
+        try {
+          localStorage.setItem(`osm_user_profile_cache_${uid}`, JSON.stringify(mergedProfile));
+        } catch {}
+        await setDoc(doc(db, 'users', uid), mergedProfile, { merge: true });
+      }
+
+      const resubmittedAt = new Date().toISOString();
+      const nextCount = (myReferralRecord.resubmissionCount || 0) + 1;
+      const updatePayload: Partial<ReferralJoin> = {
+        selfieUrl: nextSelfieUrl,
+        idDocuments: nextIdDocs,
+        referredName: `${userProfile.name} ${userProfile.surname}`.trim() || myReferralRecord.referredName || (userProfile.email ? userProfile.email.split('@')[0] : 'Referral'),
+        referredLocation: (userProfile.location || myReferralRecord.referredLocation || '').slice(0, 256),
+        referredContact: (userProfile.contact || myReferralRecord.referredContact || '').slice(0, 64),
+        status: 'pending',
+        rejectionReason: '',
+        previousRejectionReason: myReferralRecord.rejectionReason || '',
+        resubmittedAt,
+        resubmissionCount: nextCount,
+        resubmittedItem: opts.item,
+        reviewedAt: '',
+      };
+
+      await updateDoc(doc(db, 'referrals', myReferralRecord.id || uid), updatePayload);
+
+      setMyReferralRecord((prev) => (prev ? { ...prev, ...updatePayload } : prev));
+      stopCamera();
+      setResubmitMode('none');
+      setTempSelfie(null);
+      setUploadedIdDocs([]);
+      setIdFileName('');
+      setAuthStep('verified_profile');
+      const label =
+        opts.item === 'selfie'
+          ? 'Your new face selfie has been resubmitted'
+          : opts.item === 'id_documents'
+            ? 'Your updated ID documents have been resubmitted'
+            : 'Your new face selfie and ID documents have been resubmitted';
+      setSuccessMessage(`${label}. Your referral is now back under review.`);
+      setSuccessModalOpen(true);
+    } catch (err) {
+      handleDbError(err, DbOperationType.UPDATE, `referrals/${auth.currentUser.uid}`);
+    } finally {
+      setIsResubmittingVerification(false);
+    }
+  };
+
   const handleSelfieSubmit = async () => {
-    if (!tempSelfie) return;
+    if (!tempSelfie || isResubmittingVerification) return;
+    if (resubmitMode === 'selfie') {
+      await submitReferralResubmission({
+        newSelfieDataOrUrl: tempSelfie,
+        item: 'selfie',
+      });
+      return;
+    }
+
     let finalSelfieUrl = tempSelfie;
     if (auth.currentUser) {
       finalSelfieUrl = await uploadProfilePictureToStorage(auth.currentUser.uid, tempSelfie, 'selfie.jpg');
@@ -3630,6 +3909,17 @@ export default function App() {
   };
 
   const handleFinalVerificationSubmit = async () => {
+    if (isResubmittingVerification) return;
+    if (resubmitMode === 'id' || resubmitMode === 'both') {
+      if (uploadedIdDocs.length === 0) return;
+      await submitReferralResubmission({
+        newSelfieDataOrUrl: resubmitMode === 'both' ? (userProfile.selfieUrl || tempSelfie || undefined) : undefined,
+        newIdDocs: uploadedIdDocs,
+        item: resubmitMode === 'both' ? 'both' : 'id_documents',
+      });
+      return;
+    }
+
     const effectiveReferrerId = extractReferrerId(
       userProfile.referredBy || manualReferralInput || invitedByUid || localStorage.getItem('osm_pending_referrer_uid') || ''
     );
@@ -9603,6 +9893,11 @@ export default function App() {
                                   <span style={{ fontSize: '11px', fontWeight: 700, color: statusBadge.color }}>
                                     · {statusBadge.label}
                                   </span>
+                                  {referral.status === 'pending' && referral.resubmittedAt && (
+                                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#2563eb' }}>
+                                      · Resubmitted{referral.resubmittedItem === 'selfie' ? ' (Selfie)' : referral.resubmittedItem === 'id_documents' ? ' (ID)' : referral.resubmittedItem === 'both' ? ' (Selfie & ID)' : ''}
+                                    </span>
+                                  )}
                                   {referral.routedToMainAdmin && (
                                     <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#059669' }}>
                                       · Escalated to Admin
@@ -10772,31 +11067,66 @@ export default function App() {
                 {authStep === 'verify_selfie' && (
                   <div className="flex-1 flex items-center justify-center py-2">
                     <div className="w-full max-w-lg" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '20px', padding: '28px', boxSizing: 'border-box' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
-                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Step 1 of 2 · Portrait Check</span>
-                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>50%</span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', gap: '8px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
+                          {resubmitMode === 'selfie'
+                            ? 'Resubmit Face Selfie'
+                            : resubmitMode === 'both'
+                              ? 'Resubmission · Step 1 of 2'
+                              : 'Step 1 of 2 · Portrait Check'}
+                        </span>
+                        {resubmitMode !== 'none' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              cancelReferralResubmission();
+                            }}
+                            style={{ background: 'none', border: 'none', color: '#475569', fontSize: '12px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                          >
+                            Cancel
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>50%</span>
+                        )}
                       </div>
                       <div style={{ width: '100%', height: '4px', backgroundColor: '#f1f5f9', borderRadius: '9999px', overflow: 'hidden', marginBottom: '22px' }}>
-                        <div style={{ width: '50%', height: '100%', backgroundColor: '#0f172a' }} />
+                        <div style={{ width: resubmitMode === 'selfie' ? '100%' : '50%', height: '100%', backgroundColor: '#0f172a' }} />
                       </div>
 
+                      {resubmitMode !== 'none' && myReferralRecord?.rejectionReason && (
+                        <div style={{ marginBottom: '16px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', fontSize: '12.5px', color: '#b91c1c', lineHeight: 1.45 }}>
+                          <strong>Previous rejection reason:</strong> {myReferralRecord.rejectionReason}
+                        </div>
+                      )}
+
                       <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>
-                        Live Face Selfie
+                        {resubmitMode !== 'none' ? 'Resubmit Live Face Selfie' : 'Live Face Selfie'}
                       </h2>
                       <p style={{ fontSize: '13.5px', color: '#64748b', margin: '0 0 20px 0', lineHeight: 1.5 }}>
-                        Capture a clear front-facing photo in good lighting to attach to your verified provider profile.
+                        {resubmitMode === 'selfie'
+                          ? 'Capture or upload a clearer front-facing photo in good lighting to send your referral back for review.'
+                          : 'Capture a clear front-facing photo in good lighting to attach to your verified provider profile.'}
                       </p>
 
                       <div style={{ position: 'relative', width: '100%', height: '250px', margin: '0 auto 20px auto', borderRadius: '14px', overflow: 'hidden', backgroundColor: '#0f172a', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         {tempSelfie ? (
                           <img src={tempSelfie} alt="Selfie preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         ) : cameraError ? (
-                          <div style={{ padding: '20px', color: '#cbd5e1', fontSize: '13px', textAlign: 'center', maxWidth: '280px' }}>
+                          <div style={{ padding: '20px', color: '#cbd5e1', fontSize: '13px', textAlign: 'center', maxWidth: '300px', lineHeight: 1.5 }}>
                             <Camera style={{ width: '28px', height: '28px', margin: '0 auto 10px auto', color: '#94a3b8' }} />
-                            <div>Camera access is unavailable. Upload a clear selfie photo below to continue.</div>
+                            <div>{cameraErrorMessage || 'Camera access is unavailable. Allow camera access or upload a clear selfie photo below to continue.'}</div>
                           </div>
                         ) : (
-                          <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
+                          <>
+                            <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
+                            {cameraLoading && !cameraActive && (
+                              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15, 23, 42, 0.72)', color: '#e2e8f0', fontSize: '13px', gap: '8px' }}>
+                                <Camera style={{ width: '24px', height: '24px', color: '#94a3b8' }} />
+                                <span>Requesting camera access...</span>
+                              </div>
+                            )}
+                          </>
                         )}
                         <canvas ref={canvasRef} style={{ display: 'none' }} />
                       </div>
@@ -10804,16 +11134,28 @@ export default function App() {
                       <div style={{ display: 'flex', gap: '10px', flexDirection: 'column', width: '100%' }}>
                         {!tempSelfie ? (
                           <>
-                            {!cameraError && (
+                            {!cameraError ? (
                               <button
                                 type="button"
+                                disabled={!cameraActive}
                                 onClick={() => {
                                   playClickSound();
                                   captureSelfie();
                                 }}
+                                style={{ width: '100%', minHeight: '44px', padding: '11px 18px', backgroundColor: cameraActive ? '#0f172a' : '#64748b', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '14px', fontWeight: 600, cursor: cameraActive ? 'pointer' : 'not-allowed', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                              >
+                                <Camera style={{ width: '16px', height: '16px' }} /> {cameraActive ? 'Capture Selfie' : 'Starting Camera...'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  startCamera();
+                                }}
                                 style={{ width: '100%', minHeight: '44px', padding: '11px 18px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
                               >
-                                <Camera style={{ width: '16px', height: '16px' }} /> Capture Selfie
+                                <Camera style={{ width: '16px', height: '16px' }} /> Allow / Retry Camera
                               </button>
                             )}
                             <input
@@ -10839,7 +11181,6 @@ export default function App() {
                               onClick={() => {
                                 playClickSound();
                                 setTempSelfie(null);
-                                startCamera();
                               }}
                               style={{ flex: 1, minHeight: '44px', padding: '11px 16px', backgroundColor: '#ffffff', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer' }}
                             >
@@ -10847,13 +11188,20 @@ export default function App() {
                             </button>
                             <button
                               type="button"
+                              disabled={isResubmittingVerification}
                               onClick={() => {
                                 playClickSound();
                                 handleSelfieSubmit();
                               }}
-                              style={{ flex: 1, minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: 'pointer' }}
+                              style={{ flex: 1, minHeight: '44px', padding: '11px 16px', backgroundColor: isResubmittingVerification ? '#64748b' : '#0f172a', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '13.5px', fontWeight: 600, cursor: isResubmittingVerification ? 'not-allowed' : 'pointer' }}
                             >
-                              Confirm &amp; Continue
+                              {isResubmittingVerification
+                                ? 'Submitting...'
+                                : resubmitMode === 'selfie'
+                                  ? 'Submit New Selfie'
+                                  : resubmitMode === 'both'
+                                    ? 'Save & Continue to ID'
+                                    : 'Confirm & Continue'}
                             </button>
                           </div>
                         )}
@@ -10866,19 +11214,46 @@ export default function App() {
                 {authStep === 'verify_id' && (
                   <div className="flex-1 flex items-center justify-center py-2">
                     <div className="w-full max-w-lg" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '20px', padding: '28px', boxSizing: 'border-box' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
-                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>Step 2 of 2 · Government ID</span>
-                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>100%</span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', gap: '8px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
+                          {resubmitMode === 'id'
+                            ? 'Resubmit ID Documents'
+                            : resubmitMode === 'both'
+                              ? 'Resubmission · Step 2 of 2'
+                              : 'Step 2 of 2 · Government ID'}
+                        </span>
+                        {resubmitMode !== 'none' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              cancelReferralResubmission();
+                            }}
+                            style={{ background: 'none', border: 'none', color: '#475569', fontSize: '12px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                          >
+                            Cancel
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: '12px', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>100%</span>
+                        )}
                       </div>
                       <div style={{ width: '100%', height: '4px', backgroundColor: '#f1f5f9', borderRadius: '9999px', overflow: 'hidden', marginBottom: '22px' }}>
                         <div style={{ width: '100%', height: '100%', backgroundColor: '#0f172a' }} />
                       </div>
 
+                      {resubmitMode !== 'none' && myReferralRecord?.rejectionReason && (
+                        <div style={{ marginBottom: '16px', padding: '10px 12px', borderRadius: '10px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', fontSize: '12.5px', color: '#b91c1c', lineHeight: 1.45 }}>
+                          <strong>Previous rejection reason:</strong> {myReferralRecord.rejectionReason}
+                        </div>
+                      )}
+
                       <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>
-                        Attach ID Documents
+                        {resubmitMode !== 'none' ? 'Resubmit ID Documents' : 'Attach ID Documents'}
                       </h2>
                       <p style={{ fontSize: '13.5px', color: '#64748b', margin: '0 0 20px 0', lineHeight: 1.5 }}>
-                        Upload clear images or a PDF of your government-issued ID (up to 3 files, such as front and back).
+                        {resubmitMode === 'id'
+                          ? 'Upload clearer images or a PDF of your government-issued ID (up to 3 files) to send your referral back for review.'
+                          : 'Upload clear images or a PDF of your government-issued ID (up to 3 files, such as front and back).'}
                       </p>
 
                       <div style={{ width: '100%', border: '1.5px dashed #cbd5e1', borderRadius: '14px', padding: '28px 20px', backgroundColor: '#f8fafc', marginBottom: '16px', textAlign: 'center', boxSizing: 'border-box' }}>
@@ -10948,10 +11323,16 @@ export default function App() {
                           playClickSound();
                           handleFinalVerificationSubmit();
                         }}
-                        disabled={uploadedIdDocs.length === 0}
-                        style={{ width: '100%', minHeight: '44px', padding: '12px 18px', backgroundColor: uploadedIdDocs.length > 0 ? '#0f172a' : '#cbd5e1', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '14px', fontWeight: 600, cursor: uploadedIdDocs.length > 0 ? 'pointer' : 'not-allowed' }}
+                        disabled={uploadedIdDocs.length === 0 || isResubmittingVerification}
+                        style={{ width: '100%', minHeight: '44px', padding: '12px 18px', backgroundColor: uploadedIdDocs.length > 0 && !isResubmittingVerification ? '#0f172a' : '#cbd5e1', color: '#ffffff', border: 'none', borderRadius: '10px', fontSize: '14px', fontWeight: 600, cursor: uploadedIdDocs.length > 0 && !isResubmittingVerification ? 'pointer' : 'not-allowed' }}
                       >
-                        Submit Verification
+                        {isResubmittingVerification
+                          ? 'Submitting...'
+                          : resubmitMode === 'id'
+                            ? 'Submit Updated ID Documents'
+                            : resubmitMode === 'both'
+                              ? 'Submit Selfie & ID for Review'
+                              : 'Submit Verification'}
                       </button>
                     </div>
                   </div>
@@ -10995,8 +11376,54 @@ export default function App() {
                               {myReferralRecord.status}
                             </span>
                           </div>
-                          {myReferralRecord.status === 'rejected' && myReferralRecord.rejectionReason && (
-                            <div style={{ marginTop: '6px', fontSize: '12px', color: '#b91c1c' }}>Reason: {myReferralRecord.rejectionReason}</div>
+                          {myReferralRecord.status === 'pending' && myReferralRecord.resubmittedAt && (
+                            <div style={{ marginTop: '6px', fontSize: '12px', color: '#92400e', lineHeight: 1.45 }}>
+                              Resubmitted {myReferralRecord.resubmittedItem === 'selfie' ? 'new face selfie' : myReferralRecord.resubmittedItem === 'id_documents' ? 'updated ID documents' : 'new face selfie and ID documents'} — waiting for your referrer to review again.
+                            </div>
+                          )}
+                          {myReferralRecord.status === 'rejected' && (
+                            <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                              {myReferralRecord.rejectionReason && (
+                                <div style={{ fontSize: '12px', color: '#b91c1c', lineHeight: 1.45 }}>
+                                  <strong>Reason:</strong> {myReferralRecord.rejectionReason}
+                                </div>
+                              )}
+                              <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>
+                                You can resubmit a clearer face selfie, updated ID documents, or both for your referrer to review again.
+                              </div>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    startReferralResubmission('selfie');
+                                  }}
+                                  style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                >
+                                  <Camera style={{ width: '14px', height: '14px' }} /> Resubmit Selfie
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    startReferralResubmission('id');
+                                  }}
+                                  style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                >
+                                  <Upload style={{ width: '14px', height: '14px' }} /> Resubmit ID
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    startReferralResubmission('both');
+                                  }}
+                                  style={{ flex: '1 1 110px', minHeight: '38px', padding: '8px 12px', backgroundColor: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '9px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                                >
+                                  <ShieldCheck style={{ width: '14px', height: '14px' }} /> Resubmit Both
+                                </button>
+                              </div>
+                            </div>
                           )}
                           {myReferralRecord.status === 'frozen' && (
                             <div style={{ marginTop: '6px', fontSize: '12px', color: '#0369a1' }}>
@@ -12044,6 +12471,127 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* BLOCKING REFERRAL REJECTION POP-UP — MUST RESUBMIT BEFORE USING THE APP */}
+      {typeof document !== 'undefined' &&
+        isReferralRejectedGate &&
+        !showLaunchSplash &&
+        !showTrustBoard &&
+        authStep !== 'signin' &&
+        resubmitMode === 'none' &&
+        myReferralRecord &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Verification Rejected"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.78)',
+              backdropFilter: 'blur(8px)',
+              zIndex: 99999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              boxSizing: 'border-box'
+            }}
+          >
+            <div
+              style={{
+                backgroundColor: '#ffffff',
+                borderRadius: '22px',
+                width: '100%',
+                maxWidth: '420px',
+                padding: '28px 24px 22px 24px',
+                textAlign: 'center',
+                boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.45)',
+                border: '1px solid #fecaca',
+                boxSizing: 'border-box'
+              }}
+            >
+              <div style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#fee2e2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto' }}>
+                <XCircle style={{ width: '34px', height: '34px' }} />
+              </div>
+
+              <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '21px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px 0' }}>
+                Verification Rejected
+              </h3>
+              <p style={{ fontSize: '13.5px', color: '#475569', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                Your referral verification was rejected. Please resubmit your face selfie or ID documents before continuing to use the app.
+              </p>
+
+              {myReferralRecord.rejectionReason && (
+                <div
+                  style={{
+                    backgroundColor: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: '12px',
+                    padding: '12px 14px',
+                    marginBottom: '18px',
+                    textAlign: 'left',
+                    fontSize: '13px',
+                    color: '#b91c1c',
+                    lineHeight: 1.45
+                  }}
+                >
+                  <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#991b1b', marginBottom: '4px' }}>
+                    Rejection Reason
+                  </div>
+                  <div>{myReferralRecord.rejectionReason}</div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    startReferralResubmission('selfie');
+                  }}
+                  style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                >
+                  <Camera style={{ width: '16px', height: '16px' }} /> Resubmit Face Selfie
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    startReferralResubmission('id');
+                  }}
+                  style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                >
+                  <Upload style={{ width: '16px', height: '16px' }} /> Resubmit ID Documents
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    startReferralResubmission('both');
+                  }}
+                  style={{ width: '100%', minHeight: '44px', padding: '11px 16px', backgroundColor: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '11px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+                >
+                  <ShieldCheck style={{ width: '16px', height: '16px' }} /> Resubmit Both (Selfie &amp; ID)
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  playClickSound();
+                  stopCamera();
+                  setResubmitMode('none');
+                  await signOutUser(auth);
+                }}
+                style={{ marginTop: '14px', background: 'none', border: 'none', color: '#64748b', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer', padding: '6px 10px' }}
+              >
+                Sign out
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* WELCOME BACK ANIMATED POP-UP MESSAGE */}
       {welcomeBackModalOpen && welcomeBackUser && (
@@ -15332,6 +15880,11 @@ export default function App() {
                     <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', backgroundColor: statusColor, color: '#ffffff', textTransform: 'uppercase' }}>
                       {statusLabel}
                     </span>
+                    {liveReferral.status === 'pending' && liveReferral.resubmittedAt && (
+                      <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', backgroundColor: '#2563eb', color: '#ffffff', textTransform: 'uppercase' }}>
+                        Resubmitted{liveReferral.resubmittedItem === 'selfie' ? ' · Selfie' : liveReferral.resubmittedItem === 'id_documents' ? ' · ID' : liveReferral.resubmittedItem === 'both' ? ' · Both' : ''}
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: '12px', color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {liveReferral.referredEmail} {liveReferral.referredContact ? `• ${liveReferral.referredContact}` : ''} {liveReferral.referredLocation ? `• ${liveReferral.referredLocation}` : ''}
@@ -16565,14 +17118,16 @@ export default function App() {
 
       {/* FIXED 2D BOLT-STYLE WHITE BOTTOM NAVIGATION BAR (GiGs strictly in the middle) */}
       {(() => {
-        const isRegisteredMember = Boolean(currentUid && userProfile.isVerified && !userProfile.accountDisabled);
+        const isRegisteredMember = Boolean(currentUid && userProfile.isVerified && !userProfile.accountDisabled && !isReferralRejectedGate);
         const handleNavClick = (tab: 'seekers' | 'referrals' | 'gigs' | 'market' | 'profile') => {
           playClickSound();
           if (tab !== 'profile' && !isRegisteredMember) {
             setRegistrationGateNotice(
-              userProfile.accountDisabled
-                ? 'Your account is currently disabled. You can re-enable it anytime below or in Settings.'
-                : 'Registration required: Please register or sign in and complete verification before using the app.'
+              isReferralRejectedGate
+                ? 'Verification rejected: Please resubmit your face selfie or ID documents before using the app.'
+                : userProfile.accountDisabled
+                  ? 'Your account is currently disabled. You can re-enable it anytime below or in Settings.'
+                  : 'Registration required: Please register or sign in and complete verification before using the app.'
             );
             setActiveTab('profile');
             return;
