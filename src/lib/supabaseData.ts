@@ -210,7 +210,8 @@ export async function signInWithGoogleOAuth() {
     provider: 'google',
     options: {
       queryParams: {
-        prompt: 'select_account',
+        prompt: 'select_account consent',
+        access_type: 'offline',
       },
       skipBrowserRedirect: isInIframe,
     },
