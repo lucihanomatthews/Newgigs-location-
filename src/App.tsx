@@ -1142,6 +1142,32 @@ export default function App() {
   const [isRemovingPurchasedItem, setIsRemovingPurchasedItem] = useState(false);
   const dismissedPurchasedRemovalIdsRef = useRef<Set<string>>(new Set());
 
+  // Exact Item & Seeker Deep-Link + Social Share State
+  const [pendingDeepLinkTarget, setPendingDeepLinkTarget] = useState<{ kind: 'item' | 'seeker'; id: string } | null>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const itemParam = (params.get('item') || '').trim();
+      if (itemParam) return { kind: 'item', id: itemParam };
+      const seekerParam = (params.get('seeker') || params.get('service') || params.get('gig') || '').trim();
+      if (seekerParam) return { kind: 'seeker', id: seekerParam };
+    }
+    return null;
+  });
+  const [shareSocialModalData, setShareSocialModalData] = useState<{
+    kind: 'item' | 'seeker';
+    id: string;
+    title: string;
+    subtitle: string;
+    badgeText: string;
+    priceOrTrade?: string;
+    location: string;
+    imageUrl?: string;
+    url: string;
+    shareText: string;
+  } | null>(null);
+  const [copiedExactShareUrl, setCopiedExactShareUrl] = useState(false);
+  const [lastDirectedPlatform, setLastDirectedPlatform] = useState<string | null>(null);
+
   const [isAutoDetectingMarketLoc, setIsAutoDetectingMarketLoc] = useState(false);
   const [isSavingMarket, setIsSavingMarket] = useState(false);
   const [marketCongratModalOpen, setMarketCongratModalOpen] = useState(false);
@@ -3805,6 +3831,68 @@ export default function App() {
       }
     }
   }, [authResolved, currentUid, userProfile.isVerified, userProfile.accountDisabled, isReferralRejectedGate, userProfile.isFrozen, isMainAdmin, activeTab]);
+
+  // Resolve exact shared ?item=<id> or ?seeker=<id> deep links into the exact card modal
+  useEffect(() => {
+    if (!authResolved || !pendingDeepLinkTarget) return;
+    let cancelled = false;
+    const target = pendingDeepLinkTarget;
+    const canSwitchAppTab = Boolean(
+      currentUid &&
+      userProfile.isVerified &&
+      !userProfile.accountDisabled &&
+      !isReferralRejectedGate &&
+      !(userProfile.isFrozen && !isMainAdmin)
+    );
+
+    const resolveTarget = async () => {
+      if (target.kind === 'item') {
+        let foundItem = marketListings.find(m => m.id === target.id) || null;
+        if (!foundItem) {
+          try {
+            const snap = await getDoc(doc(db, 'marketListings', target.id));
+            if (snap.exists()) {
+              foundItem = { id: snap.id, ...(snap.data() as Omit<MarketListing, 'id'>) };
+            }
+          } catch {}
+        }
+        if (cancelled) return;
+        if (foundItem) {
+          if (canSwitchAppTab) {
+            setNearbyGigsDrawerOpen(false);
+            setActiveTab('market');
+          }
+          setSelectedMarketListing(foundItem);
+          setPendingDeepLinkTarget(null);
+        }
+      } else {
+        let foundService = services.find(s => s.id === target.id) || null;
+        if (!foundService) {
+          try {
+            const snap = await getDoc(doc(db, 'services', target.id));
+            if (snap.exists()) {
+              foundService = { id: snap.id, ...(snap.data() as Omit<ServiceItem, 'id'>) };
+            }
+          } catch {}
+        }
+        if (cancelled) return;
+        if (foundService) {
+          if (canSwitchAppTab) {
+            const isGig = isGigPostItem(foundService);
+            setActiveTab(isGig ? 'gigs' : 'seekers');
+            setNearbyGigsDrawerOpen(isGig);
+          }
+          setSelectedServiceProfile(foundService);
+          setPendingDeepLinkTarget(null);
+        }
+      }
+    };
+
+    resolveTarget();
+    return () => {
+      cancelled = true;
+    };
+  }, [authResolved, pendingDeepLinkTarget, marketListings, services, currentUid, userProfile.isVerified, userProfile.accountDisabled, isReferralRejectedGate, userProfile.isFrozen, isMainAdmin]);
 
   // Load referrer bank transfer details when viewing My Standing
   useEffect(() => {
@@ -7476,6 +7564,118 @@ export default function App() {
     handleCopyInviteLink();
   };
 
+  const getAppBaseUrl = () => {
+    if (typeof window === 'undefined') return '';
+    return `${window.location.origin}${window.location.pathname}`;
+  };
+
+  const buildExactItemUrl = (itemId: string) => {
+    const base = getAppBaseUrl();
+    return base ? `${base}?item=${encodeURIComponent(itemId)}` : `?item=${encodeURIComponent(itemId)}`;
+  };
+
+  const buildExactSeekerUrl = (serviceId: string) => {
+    const base = getAppBaseUrl();
+    return base ? `${base}?seeker=${encodeURIComponent(serviceId)}` : `?seeker=${encodeURIComponent(serviceId)}`;
+  };
+
+  const openShareItemModal = (item: MarketListing) => {
+    playClickSound();
+    const exactUrl = buildExactItemUrl(item.id);
+    const formattedPrice = item.priceOrReward
+      ? formatPriceWithCurrencySymbol(item.priceOrReward, activeCurrency, item.currencyCode)
+      : '';
+    const shareText = `Check out "${item.title}"${formattedPrice ? ` for ${formattedPrice}` : ''} (${item.category}) in ${item.location}:`;
+    setCopiedExactShareUrl(false);
+    setLastDirectedPlatform(null);
+    setShareSocialModalData({
+      kind: 'item',
+      id: item.id,
+      title: item.title,
+      subtitle: item.category,
+      badgeText: 'Exact Item Link',
+      priceOrTrade: formattedPrice || item.category,
+      location: item.location,
+      imageUrl: item.images?.[0],
+      url: exactUrl,
+      shareText
+    });
+  };
+
+  const openShareSeekerModal = (service: ServiceItem) => {
+    playClickSound();
+    const exactUrl = buildExactSeekerUrl(service.id);
+    const isGig = isGigPostItem(service);
+    const isOwn = Boolean(service.userId && service.userId === (currentUid || auth.currentUser?.uid));
+    const effectiveAvatar = (isOwn && userProfile.selfieUrl) ? userProfile.selfieUrl : service.providerLogo;
+    const formattedBudget = isGig && service.budget ? `${activeCurrency.symbol}${service.budget}` : '';
+    const shareText = isGig
+      ? `Check out this ${service.trade} GiG by ${service.name}${formattedBudget ? ` (${formattedBudget})` : ''} in ${service.location}:`
+      : `Connect with ${service.name} (${service.trade}${service.rating ? ` • ${service.rating}★` : ''}) in ${service.location}:`;
+    setCopiedExactShareUrl(false);
+    setLastDirectedPlatform(null);
+    setShareSocialModalData({
+      kind: 'seeker',
+      id: service.id,
+      title: service.name,
+      subtitle: isGig ? `${service.trade} GiG` : `${service.trade} Seeker`,
+      badgeText: isGig ? 'Exact GiG Link' : 'Exact Seeker Link',
+      priceOrTrade: formattedBudget || service.trade,
+      location: service.location,
+      imageUrl: effectiveAvatar || undefined,
+      url: exactUrl,
+      shareText
+    });
+  };
+
+  const copyTextToClipboardSafe = async (text: string) => {
+    if (!text) return false;
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const temp = document.createElement('input');
+        temp.value = text;
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        document.body.removeChild(temp);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  };
+
+  const handleCopyExactShareUrl = async () => {
+    if (!shareSocialModalData?.url) return;
+    playClickSound();
+    const ok = await copyTextToClipboardSafe(shareSocialModalData.url);
+    if (ok) {
+      setCopiedExactShareUrl(true);
+      setTimeout(() => setCopiedExactShareUrl(false), 2500);
+    }
+  };
+
+  const handleNativeShareExactTarget = async () => {
+    if (!shareSocialModalData?.url) return;
+    playClickSound();
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: shareSocialModalData.title,
+          text: shareSocialModalData.shareText,
+          url: shareSocialModalData.url
+        });
+        return;
+      } catch {
+        // Fallback to copying link if user cancelled or unsupported
+      }
+    }
+    await handleCopyExactShareUrl();
+  };
+
   const handleCopyLogoutShareLink = async () => {
     if (!logoutShareUrl) return;
     try {
@@ -9456,6 +9656,18 @@ export default function App() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  openShareSeekerModal(service);
+                                }}
+                                title="Share exact link to social media"
+                                aria-label="Share exact link"
+                                style={{ width: '28px', height: '28px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                              >
+                                <Share2 style={{ width: '13px', height: '13px' }} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   handleViewGigOnMap(service);
                                 }}
                                 style={{ padding: '6px 11px', backgroundColor: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
@@ -9804,6 +10016,17 @@ export default function App() {
                               Hire
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              openShareSeekerModal(service);
+                            }}
+                            style={{ width: '28px', height: '28px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
+                            title="Share Exact Seeker Link"
+                            aria-label="Share Exact Seeker Link"
+                          >
+                            <Share2 style={{ width: '13px', height: '13px' }} />
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -11873,6 +12096,18 @@ export default function App() {
                               >
                                 <MapPin style={{ width: '12px', height: '12px', flexShrink: 0 }} /> Map
                               </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openShareItemModal(item);
+                                }}
+                                title="Share Exact Item Link"
+                                aria-label="Share Exact Item Link"
+                                style={{ width: '28px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '7px', padding: '5px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                              >
+                                <Share2 style={{ width: '12px', height: '12px' }} />
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -13615,6 +13850,14 @@ export default function App() {
             <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '460px', padding: '28px 24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)', position: 'relative', textAlign: 'center', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}>
               <button
                 type="button"
+                onClick={() => openShareSeekerModal(boardService)}
+                style={{ position: 'absolute', top: '16px', left: '16px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '9999px', padding: '5px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                title="Share exact link to social media"
+              >
+                <Share2 style={{ width: '13px', height: '13px' }} /> Share
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   playClickSound();
                   setSelectedServiceProfile(null);
@@ -13809,7 +14052,8 @@ export default function App() {
                     fontSize: '14px',
                     fontWeight: 700,
                     cursor: (!isBoardOnline || isBoardOwner || hasAppliedToBoardGig) ? 'not-allowed' : 'pointer',
-                    boxShadow: (isBoardOnline && !isBoardOwner && !hasAppliedToBoardGig) ? '0 4px 12px rgba(15, 23, 42, 0.25)' : 'none'
+                    boxShadow: (isBoardOnline && !isBoardOwner && !hasAppliedToBoardGig) ? '0 4px 12px rgba(15, 23, 42, 0.25)' : 'none',
+                    marginBottom: '10px'
                   }}
                 >
                   {isBoardGig
@@ -13823,6 +14067,28 @@ export default function App() {
                       : `Hire ${boardService.name}`)}
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => openShareSeekerModal(boardService)}
+                style={{
+                  width: '100%',
+                  padding: '11px',
+                  backgroundColor: '#ede9fe',
+                  color: '#6d28d9',
+                  border: '1px solid #ddd6fe',
+                  borderRadius: '12px',
+                  fontSize: '13.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '7px'
+                }}
+              >
+                <Share2 style={{ width: '15px', height: '15px' }} /> Share Exact {isBoardGig ? 'GiG' : 'Seeker'} Link to Social Media
+              </button>
             </div>
           </div>
         );
@@ -16610,6 +16876,14 @@ export default function App() {
             <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '470px', padding: '28px 24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.28)', position: 'relative', textAlign: 'center', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}>
               <button
                 type="button"
+                onClick={() => openShareItemModal(boardItem)}
+                style={{ position: 'absolute', top: '16px', left: '16px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '9999px', padding: '5px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                title="Share exact item link to social media"
+              >
+                <Share2 style={{ width: '13px', height: '13px' }} /> Share
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   playClickSound();
                   setSelectedMarketListing(null);
@@ -16811,6 +17085,14 @@ export default function App() {
                 style={{ width: '100%', padding: '11px', backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', borderRadius: '12px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
               >
                 <MapPin style={{ width: '16px', height: '16px' }} /> View Listing Slideshow on Map
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openShareItemModal(boardItem)}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '12px', fontSize: '13.5px', fontWeight: 700, cursor: 'pointer', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+              >
+                <Share2 style={{ width: '15px', height: '15px' }} /> Share Exact Item Link to Social Media
               </button>
 
               {isOwner && (
@@ -19372,6 +19654,224 @@ export default function App() {
                 style={{ width: '100%', padding: '11px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
               >
                 Got It
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* SHARE EXACT ITEM / SEEKER TO SOCIAL MEDIA MODAL */}
+      {shareSocialModalData && (() => {
+        const encodedUrl = encodeURIComponent(shareSocialModalData.url);
+        const encodedText = encodeURIComponent(shareSocialModalData.shareText);
+        const encodedFullMessage = encodeURIComponent(`${shareSocialModalData.shareText} ${shareSocialModalData.url}`);
+        const encodedTitle = encodeURIComponent(shareSocialModalData.title);
+
+        const socialPlatforms = [
+          {
+            name: 'WhatsApp',
+            href: `https://wa.me/?text=${encodedFullMessage}`,
+            bg: '#25D366',
+            color: '#ffffff'
+          },
+          {
+            name: 'Facebook',
+            href: `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}&quote=${encodedText}`,
+            bg: '#1877F2',
+            color: '#ffffff'
+          },
+          {
+            name: 'X (Twitter)',
+            href: `https://twitter.com/intent/tweet?text=${encodedText}&url=${encodedUrl}`,
+            bg: '#0f172a',
+            color: '#ffffff'
+          },
+          {
+            name: 'LinkedIn',
+            href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodedUrl}`,
+            bg: '#0A66C2',
+            color: '#ffffff'
+          },
+          {
+            name: 'Telegram',
+            href: `https://t.me/share/url?url=${encodedUrl}&text=${encodedText}`,
+            bg: '#26A5E4',
+            color: '#ffffff'
+          },
+          {
+            name: 'Threads',
+            href: `https://www.threads.net/intent/post?text=${encodedFullMessage}`,
+            bg: '#18181b',
+            color: '#ffffff'
+          },
+          {
+            name: 'Reddit',
+            href: `https://www.reddit.com/submit?url=${encodedUrl}&title=${encodedTitle}`,
+            bg: '#FF4500',
+            color: '#ffffff'
+          },
+          {
+            name: 'Email',
+            href: `mailto:?subject=${encodedTitle}&body=${encodeURIComponent(`${shareSocialModalData.shareText}\n\n${shareSocialModalData.url}`)}`,
+            bg: '#475569',
+            color: '#ffffff'
+          }
+        ];
+
+        return (
+          <div
+            onClick={() => {
+              playClickSound();
+              setShareSocialModalData(null);
+            }}
+            style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.62)', backdropFilter: 'blur(6px)', zIndex: 2950, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ backgroundColor: '#ffffff', borderRadius: '24px', width: '100%', maxWidth: '430px', padding: '24px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.34)', position: 'relative', maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setShareSocialModalData(null);
+                }}
+                style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: '4px' }}
+                aria-label="Close Share Modal"
+              >
+                <X style={{ width: '20px', height: '20px' }} />
+              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
+                <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: '#ede9fe', color: '#6d28d9', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Share2 style={{ width: '20px', height: '20px' }} />
+                </div>
+                <div>
+                  <span style={{ fontSize: '10.5px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#6d28d9' }}>
+                    {shareSocialModalData.badgeText}
+                  </span>
+                  <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#0f172a', margin: '1px 0 0 0' }}>
+                    Post Exact {shareSocialModalData.kind === 'item' ? 'Item' : 'Seeker'} Link
+                  </h3>
+                </div>
+              </div>
+
+              {/* Exact Listing / Seeker Preview Card */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '10px 12px', marginBottom: '14px' }}>
+                {shareSocialModalData.imageUrl ? (
+                  <img
+                    src={shareSocialModalData.imageUrl}
+                    alt={shareSocialModalData.title}
+                    style={{ width: '48px', height: '48px', borderRadius: shareSocialModalData.kind === 'item' ? '10px' : '50%', objectFit: 'cover', border: '2px solid #e2e8f0', flexShrink: 0 }}
+                  />
+                ) : (
+                  <div style={{ width: '48px', height: '48px', borderRadius: shareSocialModalData.kind === 'item' ? '10px' : '50%', backgroundColor: shareSocialModalData.kind === 'item' ? '#059669' : '#2563eb', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '16px', flexShrink: 0 }}>
+                    {shareSocialModalData.title.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {shareSocialModalData.title}
+                  </div>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: shareSocialModalData.kind === 'item' ? '#059669' : '#2563eb', marginTop: '1px' }}>
+                    {shareSocialModalData.subtitle}
+                    {shareSocialModalData.priceOrTrade && shareSocialModalData.priceOrTrade !== shareSocialModalData.subtitle
+                      ? ` • ${shareSocialModalData.priceOrTrade}`
+                      : ''}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '2px' }}>
+                    📍 {shareSocialModalData.location}
+                  </div>
+                </div>
+              </div>
+
+              {/* Exact Deep Link Box + Copy */}
+              <div style={{ marginBottom: '14px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '5px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <Link2 style={{ width: '13px', height: '13px', color: '#6d28d9' }} /> Exact Direct Link
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '6px 6px 6px 10px' }}>
+                  <input
+                    type="text"
+                    readOnly
+                    value={shareSocialModalData.url}
+                    onFocus={(e) => e.currentTarget.select()}
+                    style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '11.5px', fontWeight: 600, color: '#0f172a', minWidth: 0 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyExactShareUrl}
+                    style={{ backgroundColor: copiedExactShareUrl ? '#059669' : '#6d28d9', color: '#ffffff', border: 'none', borderRadius: '8px', padding: '7px 11px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                  >
+                    {copiedExactShareUrl ? <><Check style={{ width: '13px', height: '13px' }} /> Copied</> : <><Copy style={{ width: '13px', height: '13px' }} /> Copy</>}
+                  </button>
+                </div>
+              </div>
+
+              {/* Direct Social Media Platform Launchers */}
+              <div style={{ marginBottom: '12px' }}>
+                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0f172a', marginBottom: '7px' }}>
+                  Select a social media platform to post this exact link:
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+                  {socialPlatforms.map((platform) => (
+                    <a
+                      key={platform.name}
+                      href={platform.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        playClickSound();
+                        copyTextToClipboardSafe(shareSocialModalData.url);
+                        setCopiedExactShareUrl(true);
+                        setLastDirectedPlatform(platform.name);
+                      }}
+                      style={{
+                        backgroundColor: platform.bg,
+                        color: platform.color,
+                        borderRadius: '10px',
+                        padding: '9px 10px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '6px',
+                        boxShadow: '0 2px 6px rgba(15, 23, 42, 0.1)'
+                      }}
+                    >
+                      <span>{platform.name}</span>
+                      <ExternalLink style={{ width: '13px', height: '13px', opacity: 0.9 }} />
+                    </a>
+                  ))}
+                </div>
+              </div>
+
+              {lastDirectedPlatform && (
+                <div style={{ backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', borderRadius: '10px', padding: '8px 10px', fontSize: '11.5px', fontWeight: 700, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <CheckCircle2 style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                  <span>Directed to {lastDirectedPlatform} with the exact link pre-filled and copied!</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleNativeShareExactTarget}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginBottom: '8px' }}
+              >
+                <Share2 style={{ width: '15px', height: '15px' }} /> Share via Device Apps
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setShareSocialModalData(null);
+                }}
+                style={{ width: '100%', padding: '11px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Done
               </button>
             </div>
           </div>
