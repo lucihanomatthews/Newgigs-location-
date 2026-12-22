@@ -17850,21 +17850,70 @@ export default function App() {
           const accent = active ? blackSecondary : '#52525b';
           const soft = active ? '#e4e4e7' : monochromeSoft;
 
-          if (id === 'seekers') {
+          const renderNavCountBadge = (
+            count: number,
+            bgColor: string,
+            label: string,
+            topOffset = '-7px',
+            rightOffset = '-11px'
+          ) => {
+            if (!currentUid || count <= 0) return null;
+            const badgeText = count > 99 ? '99+' : String(count);
             return (
-              <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
-                <circle cx="16.5" cy="8.5" r="3" fill={accent} />
-                <path d="M14.2 18.5c.3-2.5 2-4.2 4.3-4.2 1.8 0 3.2 1 3.5 3.1.1.6-.4 1.1-1 1.1h-6.8z" fill={accent} />
-                <circle cx="9.2" cy="8" r="3.4" fill={primary} />
-                <path d="M3 18.2c.2-3.1 2.7-5.1 6.2-5.1s6 2 6.2 5.1c0 .7-.5 1.3-1.2 1.3H4.2c-.7 0-1.2-.6-1.2-1.3z" fill={primary} />
-              </svg>
+              <span
+                title={label}
+                aria-label={label}
+                style={{
+                  position: 'absolute',
+                  top: topOffset,
+                  right: rightOffset,
+                  minWidth: '17px',
+                  height: '17px',
+                  padding: '0 4px',
+                  borderRadius: '9999px',
+                  backgroundColor: bgColor,
+                  color: '#ffffff',
+                  fontSize: '10px',
+                  fontWeight: 800,
+                  lineHeight: '14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '1.5px solid #ffffff',
+                  boxShadow: '0 2px 6px rgba(15, 23, 42, 0.3)',
+                  boxSizing: 'border-box',
+                  fontVariantNumeric: 'tabular-nums',
+                  pointerEvents: 'none',
+                  zIndex: 5
+                }}
+              >
+                {badgeText}
+              </span>
+            );
+          };
+
+          if (id === 'seekers') {
+            const seekersCount = filteredServicesWithDistance.length;
+            return (
+              <div style={{ position: 'relative', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
+                  <circle cx="16.5" cy="8.5" r="3" fill={accent} />
+                  <path d="M14.2 18.5c.3-2.5 2-4.2 4.3-4.2 1.8 0 3.2 1 3.5 3.1.1.6-.4 1.1-1 1.1h-6.8z" fill={accent} />
+                  <circle cx="9.2" cy="8" r="3.4" fill={primary} />
+                  <path d="M3 18.2c.2-3.1 2.7-5.1 6.2-5.1s6 2 6.2 5.1c0 .7-.5 1.3-1.2 1.3H4.2c-.7 0-1.2-.6-1.2-1.3z" fill={primary} />
+                </svg>
+                {renderNavCountBadge(
+                  seekersCount,
+                  '#2563eb',
+                  `${seekersCount} seeker${seekersCount === 1 ? '' : 's'}`
+                )}
+              </div>
             );
           }
 
           if (id === 'referrals') {
             const referralsCount = joinedReferrals.length;
             const hasPendingReferral = joinedReferrals.some(r => String(r.status || '').trim().toLowerCase() === 'pending');
-            const badgeLabel = referralsCount > 99 ? '99+' : String(referralsCount);
             return (
               <div style={{ position: 'relative', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
@@ -17874,49 +17923,33 @@ export default function App() {
                   <circle cx="6.5" cy="12" r="3.4" fill={primary} />
                   <circle cx="6.5" cy="12" r="1.2" fill="#ffffff" />
                 </svg>
-                {currentUid && (
-                  <span
-                    title={`${referralsCount} referral${referralsCount === 1 ? '' : 's'}`}
-                    aria-label={`${referralsCount} referral${referralsCount === 1 ? '' : 's'}`}
-                    style={{
-                      position: 'absolute',
-                      top: '-7px',
-                      right: '-11px',
-                      minWidth: '17px',
-                      height: '17px',
-                      padding: '0 4px',
-                      borderRadius: '9999px',
-                      backgroundColor: hasPendingReferral ? '#dc2626' : referralsCount > 0 ? '#16a34a' : '#475569',
-                      color: '#ffffff',
-                      fontSize: '10px',
-                      fontWeight: 800,
-                      lineHeight: '14px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      border: '1.5px solid #ffffff',
-                      boxShadow: '0 2px 6px rgba(15, 23, 42, 0.3)',
-                      boxSizing: 'border-box',
-                      fontVariantNumeric: 'tabular-nums',
-                      pointerEvents: 'none',
-                      zIndex: 5
-                    }}
-                  >
-                    {badgeLabel}
-                  </span>
+                {renderNavCountBadge(
+                  referralsCount,
+                  hasPendingReferral ? '#dc2626' : '#16a34a',
+                  `${referralsCount} referral${referralsCount === 1 ? '' : 's'}`
                 )}
               </div>
             );
           }
 
           if (id === 'gigs') {
+            const gigsCount = availableNearbyGigs.length;
             return (
-              <svg viewBox="0 0 24 24" style={{ width: '36px', height: '36px', display: 'block' }} aria-hidden="true">
-                <path d="M3.5 6.8l5.3-2.1 6.4 2.1 5.3-2.1v12.5l-5.3 2.1-6.4-2.1-5.3 2.1V6.8z" fill={soft} />
-                <path d="M8.8 4.7l6.4 2.1v12.5l-6.4-2.1V4.7z" fill={monochromeSoft} />
-                <path d="M12 4.2c-2.6 0-4.6 2-4.6 4.5 0 3.2 3.8 6.9 4.3 7.4.2.2.5.2.7 0 .5-.5 4.2-4.2 4.2-7.4 0-2.5-2-4.5-4.6-4.5z" fill={primary} />
-                <circle cx="12" cy="8.7" r="1.7" fill="#ffffff" />
-              </svg>
+              <div style={{ position: 'relative', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <svg viewBox="0 0 24 24" style={{ width: '36px', height: '36px', display: 'block' }} aria-hidden="true">
+                  <path d="M3.5 6.8l5.3-2.1 6.4 2.1 5.3-2.1v12.5l-5.3 2.1-6.4-2.1-5.3 2.1V6.8z" fill={soft} />
+                  <path d="M8.8 4.7l6.4 2.1v12.5l-6.4-2.1V4.7z" fill={monochromeSoft} />
+                  <path d="M12 4.2c-2.6 0-4.6 2-4.6 4.5 0 3.2 3.8 6.9 4.3 7.4.2.2.5.2.7 0 .5-.5 4.2-4.2 4.2-7.4 0-2.5-2-4.5-4.6-4.5z" fill={primary} />
+                  <circle cx="12" cy="8.7" r="1.7" fill="#ffffff" />
+                </svg>
+                {renderNavCountBadge(
+                  gigsCount,
+                  '#16a34a',
+                  `${gigsCount} gig${gigsCount === 1 ? '' : 's'}`,
+                  '-4px',
+                  '-8px'
+                )}
+              </div>
             );
           }
 
