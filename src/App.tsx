@@ -728,6 +728,11 @@ interface ReferralJoin {
   paymentProofDocuments?: ReferralIdDocument[];
   paymentProofStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   paymentProofRejectionReason?: string;
+  paymentProofSubmittedAt?: string;
+  paymentProofReviewedAt?: string;
+  paymentProofTransferredToAdmin?: boolean;
+  paymentProofTransferredAt?: string;
+  paymentProofScamFrozenReferrerId?: string;
   referrerBankDetails?: BankTransferDetails;
   resubmittedAt?: string;
   resubmissionCount?: number;
@@ -791,6 +796,7 @@ const MAIN_ADMIN_DISPLAY_EMAIL = MAIN_ADMIN_DISPLAY_NAME;
 const MAIN_ADMIN_FALLBACK_REFERRER_ID = 'MAIN_ADMIN_LUCIHANOMATTHEWS';
 const REFERRAL_RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours to respond
 const REFERRAL_WARNING_GRACE_MS = 5 * 60 * 60 * 1000; // 5 hours grace period after warning
+const SUBSCRIPTION_REVIEW_SLA_MS = 12 * 60 * 60 * 1000; // 12 hours SLA for referrer to review monthly subscription payment proof
 const MAX_REFERRAL_WARNINGS = 3;
 
 function isMainAdminEmail(email?: string | null): boolean {
@@ -2137,6 +2143,15 @@ export default function App() {
     warningCount: number;
     isNowFrozen: boolean;
   } | null>(null);
+  const [adminScamAlertModalData, setAdminScamAlertModalData] = useState<{
+    referrerId: string;
+    referrerName: string;
+    referrerEmail: string;
+    scammedReferrals: Array<{ id: string; name: string; email: string; submittedAt?: string }>;
+    frozenAt: string;
+  } | null>(null);
+  const shownAdminScamAlertSignaturesRef = useRef<Set<string>>(new Set());
+  const processingPaymentProofSlaRef = useRef<Set<string>>(new Set());
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const processingSlaReferralIdsRef = useRef<Set<string>>(new Set());
   const shownSlaWarningSessionRef = useRef<string>('');
@@ -3385,6 +3400,212 @@ export default function App() {
       })();
     }
   }, [authResolved, currentUid, isMainAdmin, joinedReferrals, userProfile.warningCount, userProfile.warningsHistory, userProfile.isFrozen, mainAdminUid, nowTickMs]);
+
+  // 12-Hour Subscription Payment Proof Review SLA & Scam Protection
+  // If referrer does not review payment proof within 12 hours:
+  // 1. Freeze referrer account immediately
+  // 2. Take referrer services offline
+  // 3. Automatically transfer all scammed referrals to Main Admin Office's Referrals feature
+  // 4. Pop up immediate scam alert message to Main Admin Office
+  useEffect(() => {
+    if (!authResolved || !currentUid) return;
+
+    // Scan joinedReferrals (which has all referrals for Main Admin, or current user's referrals)
+    // plus myReferralRecord if current user is a referred user whose payment proof is pending
+    const checkCandidates: ReferralJoin[] = [];
+    if (joinedReferrals.length > 0) {
+      checkCandidates.push(...joinedReferrals);
+    }
+    if (myReferralRecord && !checkCandidates.some(c => c.id === myReferralRecord.id)) {
+      checkCandidates.push(myReferralRecord);
+    }
+
+    // 1. Check if Main Admin is logged in and needs an immediate alert for transferred scam referrals
+    if (isMainAdmin) {
+      const transferredScamList = joinedReferrals.filter(
+        r => r.paymentProofTransferredToAdmin && (r.paymentProofScamFrozenReferrerId || r.forfeitedFromReferrerId)
+      );
+      for (const t of transferredScamList) {
+        const culpritId = t.paymentProofScamFrozenReferrerId || t.forfeitedFromReferrerId || '';
+        if (culpritId && !shownAdminScamAlertSignaturesRef.current.has(culpritId)) {
+          shownAdminScamAlertSignaturesRef.current.add(culpritId);
+          const relatedRefs = joinedReferrals.filter(
+            r => (r.paymentProofScamFrozenReferrerId === culpritId || r.forfeitedFromReferrerId === culpritId || r.originalReferrerId === culpritId)
+          );
+          setAdminScamAlertModalData({
+            referrerId: culpritId,
+            referrerName: t.originalReferrerName || t.referrerName || 'Referrer User',
+            referrerEmail: t.originalReferrerEmail || '',
+            scammedReferrals: relatedRefs.map(cr => ({
+              id: cr.id,
+              name: cr.referredName || cr.referredEmail || 'Referral',
+              email: cr.referredEmail,
+              submittedAt: cr.paymentProofSubmittedAt || cr.resubmittedAt || cr.createdAt
+            })),
+            frozenAt: t.paymentProofTransferredAt || new Date().toISOString()
+          });
+          break;
+        }
+      }
+    }
+
+    // 2. Detect referrals exceeding 12-hour review SLA
+    const breachedReferrals: ReferralJoin[] = [];
+    for (const r of checkCandidates) {
+      if (String(r.paymentProofStatus || '').trim().toLowerCase() !== 'pending') continue;
+      if (r.paymentProofTransferredToAdmin) continue;
+
+      const submittedAt = r.paymentProofSubmittedAt || r.resubmittedAt || r.createdAt;
+      if (!submittedAt) continue;
+      const submittedMs = new Date(submittedAt).getTime();
+      if (!isFinite(submittedMs) || submittedMs <= 0) continue;
+
+      const elapsedMs = nowTickMs - submittedMs;
+      if (elapsedMs >= SUBSCRIPTION_REVIEW_SLA_MS && !processingPaymentProofSlaRef.current.has(r.id)) {
+        breachedReferrals.push(r);
+      }
+    }
+
+    if (breachedReferrals.length === 0) return;
+
+    breachedReferrals.forEach(r => processingPaymentProofSlaRef.current.add(r.id));
+
+    (async () => {
+      const nowIso = new Date().toISOString();
+      const targetMainId = mainAdminUid && !isMainAdminEmail(mainAdminUid)
+        ? mainAdminUid
+        : (currentUid && isMainAdmin ? currentUid : MAIN_ADMIN_FALLBACK_REFERRER_ID);
+
+      // Group breached referrals by culprit referrerId
+      const groupedByReferrer: Record<string, ReferralJoin[]> = {};
+      for (const r of breachedReferrals) {
+        const refId = r.referrerId;
+        if (!refId || refId === targetMainId || isMainAdminEmail(r.referrerName)) continue;
+        if (!groupedByReferrer[refId]) groupedByReferrer[refId] = [];
+        groupedByReferrer[refId].push(r);
+      }
+
+      for (const [culpritReferrerId, refsForThisReferrer] of Object.entries(groupedByReferrer)) {
+        const scamFrozenReason = 'Account frozen: Referrer failed to review referral monthly subscription payment proof within 12 hours (unapproved scam protection).';
+
+        // 1. Freeze the culprit referrer in Firestore users collection
+        try {
+          await updateDoc(doc(db, 'users', culpritReferrerId), {
+            isFrozen: true,
+            isLocked: true,
+            frozenAt: nowIso,
+            frozenReason: scamFrozenReason
+          });
+        } catch {
+          try {
+            await setDoc(doc(db, 'users', culpritReferrerId), {
+              isFrozen: true,
+              isLocked: true,
+              frozenAt: nowIso,
+              frozenReason: scamFrozenReason
+            }, { merge: true });
+          } catch (e) {
+            console.warn('Failed to freeze scammer referrer:', e);
+          }
+        }
+
+        // Take referrer services offline
+        try {
+          const svcSnap = await getDocs(query(collection(db, 'services'), where('userId', '==', culpritReferrerId)));
+          const offOps: Promise<void>[] = [];
+          svcSnap.forEach(s => {
+            offOps.push(updateDoc(doc(db, 'services', s.id), { isOnline: false, manuallyOffline: true }));
+          });
+          if (offOps.length > 0) await Promise.allSettled(offOps);
+        } catch {}
+
+        // If the current user is this referrer, freeze local state
+        if (currentUid === culpritReferrerId) {
+          setUserProfile(prev => ({
+            ...prev,
+            isFrozen: true,
+            isLocked: true,
+            frozenAt: nowIso,
+            frozenReason: scamFrozenReason
+          }));
+        }
+
+        // 2. Reassign all scammed referrals from this referrer to Main Admin Office
+        const queriedCulpritReferrals: ReferralJoin[] = [];
+        try {
+          const allCulpritSnap = await getDocs(query(collection(db, 'referrals'), where('referrerId', '==', culpritReferrerId), limit(50)));
+          allCulpritSnap.forEach((docSnap) => {
+            queriedCulpritReferrals.push({ id: docSnap.id, ...(docSnap.data() as Omit<ReferralJoin, 'id'>) });
+          });
+        } catch {}
+
+        const combinedById: Record<string, ReferralJoin> = {};
+        for (const cr of [
+          ...refsForThisReferrer,
+          ...joinedReferrals.filter(item => item.referrerId === culpritReferrerId),
+          ...queriedCulpritReferrals
+        ]) {
+          if (cr && cr.id && !combinedById[cr.id]) {
+            combinedById[cr.id] = cr;
+          }
+        }
+        const combinedToTransfer: ReferralJoin[] = Object.values(combinedById);
+
+        let referrerDisplayName = refsForThisReferrer[0]?.referrerName || refsForThisReferrer[0]?.originalReferrerName || 'Referrer User';
+        let referrerDisplayEmail = refsForThisReferrer[0]?.originalReferrerEmail || '';
+
+        try {
+          const uSnap = await getDoc(doc(db, 'users', culpritReferrerId));
+          if (uSnap.exists()) {
+            const uData = uSnap.data() as UserProfile;
+            if (uData.name || uData.surname) {
+              referrerDisplayName = `${uData.name || ''} ${uData.surname || ''}`.trim();
+            }
+            if (uData.email) {
+              referrerDisplayEmail = uData.email;
+            }
+          }
+        } catch {}
+
+        for (const refItem of combinedToTransfer) {
+          try {
+            await updateDoc(doc(db, 'referrals', refItem.id), {
+              referrerId: targetMainId,
+              originalReferrerId: refItem.originalReferrerId || culpritReferrerId,
+              originalReferrerEmail: (referrerDisplayEmail || refItem.originalReferrerEmail || '').slice(0, 128),
+              originalReferrerName: (referrerDisplayName || refItem.originalReferrerName || 'Referrer').slice(0, 128),
+              routedToMainAdmin: true,
+              routedToMainAdminAt: nowIso,
+              forfeitedFromReferrerId: culpritReferrerId,
+              forfeitReason: 'Referrer failed to review monthly subscription payment proof within 12 hours (unapproved scam protection). Automatically transferred to Main Admin Office.',
+              paymentProofTransferredToAdmin: true,
+              paymentProofTransferredAt: nowIso,
+              paymentProofScamFrozenReferrerId: culpritReferrerId
+            });
+          } catch (err) {
+            console.warn('Failed to transfer scammed referral to admin:', refItem.id, err);
+          }
+        }
+
+        // 3. Trigger immediate pop-up modal for Main Admin Office
+        if (isMainAdmin) {
+          shownAdminScamAlertSignaturesRef.current.add(culpritReferrerId);
+          setAdminScamAlertModalData({
+            referrerId: culpritReferrerId,
+            referrerName: referrerDisplayName,
+            referrerEmail: referrerDisplayEmail,
+            scammedReferrals: combinedToTransfer.map(cr => ({
+              id: cr.id,
+              name: cr.referredName || cr.referredEmail || 'Referral',
+              email: cr.referredEmail,
+              submittedAt: cr.paymentProofSubmittedAt || cr.resubmittedAt || cr.createdAt
+            })),
+            frozenAt: nowIso
+          });
+        }
+      }
+    })();
+  }, [authResolved, currentUid, isMainAdmin, joinedReferrals, myReferralRecord, mainAdminUid, nowTickMs]);
 
   // Enforce registration, enabled-account, rejected-referral & frozen-account gate across all tabs
   useEffect(() => {
@@ -7105,12 +7326,21 @@ export default function App() {
     if (!auth.currentUser || (referral.referrerId !== auth.currentUser.uid && !isMainAdmin)) return;
     setIsSubmittingReferralDecision(true);
     try {
+      const reviewedAt = new Date().toISOString();
       await updateDoc(doc(db, 'referrals', referral.id), {
         paymentProofStatus: 'approved',
-        paymentProofRejectionReason: ''
+        paymentProofRejectionReason: '',
+        paymentProofReviewedAt: reviewedAt,
+        status: 'approved',
+        selfieStatus: 'approved',
+        idStatus: 'approved',
+        reviewedAt
       });
+      if (referral.referredUserId) {
+        void syncProviderVerifiedForUser(referral.referredUserId, true);
+      }
       setSelectedReferralReview(null);
-      setSuccessMessage(`Payment proof for ${referral.referredName || referral.referredEmail} approved successfully!`);
+      setSuccessMessage(`Payment proof & account for ${referral.referredName || referral.referredEmail} approved successfully!`);
       setSuccessModalOpen(true);
     } catch (err) {
       handleDbError(err, DbOperationType.UPDATE, `referrals/${referral.id}`);
@@ -7128,9 +7358,11 @@ export default function App() {
     }
     setIsSubmittingReferralDecision(true);
     try {
+      const reviewedAt = new Date().toISOString();
       await updateDoc(doc(db, 'referrals', referral.id), {
         paymentProofStatus: 'rejected',
-        paymentProofRejectionReason: trimmedReason.slice(0, 500)
+        paymentProofRejectionReason: trimmedReason.slice(0, 500),
+        paymentProofReviewedAt: reviewedAt
       });
       setSelectedReferralReview(null);
       setSuccessMessage('Payment proof rejected');
@@ -7185,17 +7417,20 @@ export default function App() {
           dataUrl: await uploadDocumentToStorage(currentUid, 'payment-proofs', docItem.dataUrl, docItem.name, docItem.fileType),
         }))
       );
+      const nowIso = new Date().toISOString();
       await updateDoc(doc(db, 'referrals', currentUid), {
         paymentProofDocuments: uploadedProofs,
         paymentProofStatus: 'pending',
         paymentProofRejectionReason: '',
-        resubmittedAt: new Date().toISOString()
+        paymentProofSubmittedAt: nowIso,
+        resubmittedAt: nowIso
       });
       setMyReferralRecord(prev => prev ? {
         ...prev,
         paymentProofDocuments: uploadedProofs,
         paymentProofStatus: 'pending',
-        paymentProofRejectionReason: ''
+        paymentProofRejectionReason: '',
+        paymentProofSubmittedAt: nowIso
       } : prev);
       setPaymentProofFiles([]);
       setPaymentProofCongratModalOpen(true);
@@ -7389,7 +7624,7 @@ export default function App() {
 
   const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : getSubscriptionProfitPerReferral(activeCurrency);
   const approvedReferralsCount = useMemo(
-    () => joinedReferrals.filter(r => String(r.status || '').trim().toLowerCase() === 'approved').length,
+    () => joinedReferrals.filter(r => String(r.paymentProofStatus || '').trim().toLowerCase() === 'approved').length,
     [joinedReferrals]
   );
   const totalSubscriptionProfitBalance = approvedReferralsCount * perReferralProfit;
@@ -8603,8 +8838,8 @@ export default function App() {
                       </div>
                       <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600, marginTop: '3px' }}>
                         {approvedReferralsCount > 0
-                          ? `${approvedReferralsCount} active approved referral${approvedReferralsCount === 1 ? '' : 's'}`
-                          : '0 approved referrals'}
+                          ? `${approvedReferralsCount} approved subscription fee${approvedReferralsCount === 1 ? '' : 's'}`
+                          : '0 approved subscription fees'}
                       </div>
                     </div>
 
@@ -9303,11 +9538,12 @@ export default function App() {
         {/* Referrals Tab - Only Shows Referrals Who Joined Through User's Link */}
         {/* Referrals Tab - Shows Only Referrals Under Search Bar, Other Features in 3-Bar Phone Menu */}
         {activeTab === 'referrals' && (() => {
-          const approvedReferrals = joinedReferrals.filter(r => r.status === 'approved');
-          const pendingReferrals = joinedReferrals.filter(r => r.status === 'pending');
+          const approvedPaidReferrals = joinedReferrals.filter(
+            r => String(r.paymentProofStatus || '').trim().toLowerCase() === 'approved'
+          );
           const defaultProfit = getSubscriptionProfitPerReferral(activeCurrency);
           const perReferralProfit = customSubMonthlyFee > 0 ? customSubMonthlyFee : defaultProfit;
-          const totalProfitBalance = approvedReferrals.length * perReferralProfit;
+          const totalProfitBalance = approvedPaidReferrals.length * perReferralProfit;
 
           return (
             <div style={{ width: '100%', height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', backgroundColor: '#f1f5f9', boxSizing: 'border-box', overflow: 'hidden' }}>
@@ -9755,7 +9991,7 @@ export default function App() {
 
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: '8px', fontSize: '10px', color: '#e2e8f0' }}>
                               <span>Rate: <strong style={{ color: '#a7f3d0' }}>+{formatCurrencyBalance(perReferralProfit, activeCurrency)}</strong>/sub</span>
-                              <span>Approved: <strong style={{ color: '#6ee7b7' }}>{approvedReferrals.length}</strong></span>
+                              <span>Approved Subs: <strong style={{ color: '#6ee7b7' }}>{approvedPaidReferrals.length}</strong></span>
                             </div>
                           </div>
 
@@ -10512,8 +10748,31 @@ export default function App() {
                                   backgroundColor: referral.paymentProofStatus === 'approved' ? '#dcfce7' : referral.paymentProofStatus === 'pending' ? '#fef3c7' : referral.paymentProofStatus === 'rejected' ? '#fee2e2' : '#f1f5f9',
                                   color: referral.paymentProofStatus === 'approved' ? '#15803d' : referral.paymentProofStatus === 'pending' ? '#b45309' : referral.paymentProofStatus === 'rejected' ? '#dc2626' : '#64748b'
                                 }}>
-                                  {referral.paymentProofStatus === 'approved' ? '✓ Paid & Approved' : referral.paymentProofStatus === 'pending' ? '⏳ Under Review (~12h)' : referral.paymentProofStatus === 'rejected' ? '✗ Rejected' : 'Not Uploaded'}
+                                  {referral.paymentProofStatus === 'approved'
+                                    ? '✓ Paid & Approved'
+                                    : referral.paymentProofStatus === 'pending'
+                                      ? (() => {
+                                          const subAt = referral.paymentProofSubmittedAt || referral.resubmittedAt || referral.createdAt;
+                                          const subMs = subAt ? new Date(subAt).getTime() : 0;
+                                          const remMs = subMs > 0 ? (subMs + SUBSCRIPTION_REVIEW_SLA_MS - nowTickMs) : SUBSCRIPTION_REVIEW_SLA_MS;
+                                          return remMs > 0 ? `⏳ Review in ${formatSlaRemaining(remMs)}` : '⚠ 12h SLA Expired';
+                                        })()
+                                      : referral.paymentProofStatus === 'rejected'
+                                        ? '✗ Rejected'
+                                        : 'Not Uploaded'}
                                 </span>
+                                {referral.paymentProofTransferredToAdmin && (
+                                  <span style={{
+                                    fontSize: '9.5px',
+                                    fontWeight: 800,
+                                    padding: '2px 6px',
+                                    borderRadius: '9999px',
+                                    backgroundColor: '#fee2e2',
+                                    color: '#b91c1c'
+                                  }}>
+                                    Admin Scam Escalation
+                                  </span>
+                                )}
                               </div>
                               {referral.paymentProofDocuments && referral.paymentProofDocuments.length > 0 && (
                                 <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
@@ -14185,6 +14444,109 @@ export default function App() {
             >
               Understood
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* MAIN ADMIN OFFICE IMMEDIATE ALERT: 12-HOUR SUBSCRIPTION SCAM PROTECTION */}
+      {isMainAdmin && adminScamAlertModalData && (
+        <div
+          onClick={() => {
+            playClickSound();
+            setAdminScamAlertModalData(null);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.82)',
+            backdropFilter: 'blur(9px)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '440px',
+              backgroundColor: '#ffffff',
+              borderRadius: '22px',
+              padding: '24px 20px',
+              border: '2px solid #ef4444',
+              boxShadow: '0 26px 60px rgba(15, 23, 42, 0.45)',
+              boxSizing: 'border-box'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+              <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Snowflake style={{ width: '24px', height: '24px', color: '#dc2626' }} />
+              </div>
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: '#dc2626', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Main Admin Office Alert
+                </div>
+                <h3 style={{ fontFamily: "'Outfit', sans-serif", fontSize: '18.5px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                  Referrer Frozen &amp; Referrals Transferred
+                </h3>
+              </div>
+            </div>
+
+            <p style={{ fontSize: '13px', color: '#334155', lineHeight: 1.5, margin: '0 0 12px 0' }}>
+              Referrer <strong>{adminScamAlertModalData.referrerName}</strong>
+              {adminScamAlertModalData.referrerEmail ? ` (${adminScamAlertModalData.referrerEmail})` : ''} failed to check on monthly subscription fee submissions within <strong>12 hours</strong>.
+            </p>
+
+            <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '12px', padding: '12px', fontSize: '12px', color: '#991b1b', marginBottom: '12px', lineHeight: 1.45 }}>
+              <strong>Action Taken Automatically:</strong>
+              <ul style={{ margin: '6px 0 0 16px', padding: 0 }}>
+                <li>Referrer account frozen and services taken offline.</li>
+                <li>All <strong>{adminScamAlertModalData.scammedReferrals.length}</strong> affected referral{adminScamAlertModalData.scammedReferrals.length === 1 ? '' : 's'} automatically transferred to your <strong>Referrals</strong> tab.</li>
+              </ul>
+            </div>
+
+            <div style={{ maxHeight: '150px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px' }}>
+              {adminScamAlertModalData.scammedReferrals.map((sr) => (
+                <div key={sr.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '8px 10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', fontSize: '12px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sr.name}</div>
+                    <div style={{ fontSize: '10.5px', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sr.email}</div>
+                  </div>
+                  <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#059669', backgroundColor: '#dcfce7', padding: '2px 7px', borderRadius: '9999px', flexShrink: 0 }}>
+                    Transferred
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setAdminScamAlertModalData(null);
+                }}
+                style={{ flex: 1, minHeight: '42px', padding: '10px 14px', backgroundColor: '#f1f5f9', color: '#334155', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Dismiss
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setAdminScamAlertModalData(null);
+                  setReferralsMenuOpen(false);
+                  setReferralStatusFilter('all');
+                  setActiveTab('referrals');
+                }}
+                style={{ flex: 1.5, minHeight: '42px', padding: '10px 14px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', borderRadius: '12px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Open in Referrals Now
+              </button>
+            </div>
           </div>
         </div>
       )}
