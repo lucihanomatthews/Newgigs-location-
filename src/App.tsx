@@ -3758,13 +3758,15 @@ export default function App() {
     if (!el) return;
     el.muted = isLocal;
     const vidTracks = stream ? stream.getVideoTracks().filter(t => t.readyState !== 'ended') : [];
-    const cur = el.srcObject instanceof MediaStream ? el.srcObject : null;
-    const curTracks = cur ? cur.getTracks() : [];
-    const same = curTracks.length === vidTracks.length && curTracks.every((t, i) => t.id === vidTracks[i]?.id);
-    if (!same || el.srcObject !== (vidTracks.length > 0 ? stream : null)) {
-      el.srcObject = vidTracks.length > 0 ? stream : null;
+    const hasVideo = vidTracks.length > 0;
+    const streamToSet = hasVideo ? stream : null;
+    if (el.srcObject !== streamToSet) {
+      el.srcObject = streamToSet;
     }
-    if (vidTracks.length > 0) {
+    if (hasVideo) {
+      el.onloadedmetadata = () => {
+        el.play().catch(() => {});
+      };
       const p = el.play();
       if (p && typeof p.catch === 'function') {
         p.catch(() => {});
