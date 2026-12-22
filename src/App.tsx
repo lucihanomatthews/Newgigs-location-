@@ -653,6 +653,25 @@ const MARKET_ITEM_CATEGORIES = [
   'Other Market Item'
 ];
 
+interface NavCallDbRecord {
+  callId: string;
+  mode: 'video' | 'audio';
+  status: 'ringing' | 'accepted' | 'rejected' | 'ended';
+  callerUid: string;
+  callerName: string;
+  callerAvatar?: string;
+  calleeUid: string;
+  offerSdp?: { type: RTCSdpType; sdp: string } | null;
+  answerSdp?: { type: RTCSdpType; sdp: string } | null;
+  callerIce?: RTCIceCandidateInit[];
+  calleeIce?: RTCIceCandidateInit[];
+  callerMuted?: boolean;
+  callerCameraOff?: boolean;
+  calleeMuted?: boolean;
+  calleeCameraOff?: boolean;
+  updatedAt: string;
+}
+
 interface HireRequest {
   id: string;
   requestKind?: 'hire' | 'gig_application' | 'market_buy';
@@ -675,6 +694,7 @@ interface HireRequest {
   driverHeading?: number | null;
   driverSpeedKmh?: number | null;
   driverUpdatedAt?: string;
+  activeCall?: NavCallDbRecord | null;
   status: 'pending' | 'accepted' | 'declined' | 'in_progress' | 'completed' | 'cancelled';
   cancelReason?: string;
   cancelledBy?: 'user' | 'service';
@@ -2208,6 +2228,16 @@ export default function App() {
   const navCallRemoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const navCallRemoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const handleNavWebRtcSignalRef = useRef<(payload: any) => void>(() => {});
+  const reconcileDbActiveCallRef = useRef<(call: NavCallDbRecord | null | undefined, req: HireRequest) => void>(() => {});
+  const navCallDbWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  const dismissedNavCallIdsRef = useRef<Set<string>>(new Set());
+  const acceptedNavCallIdsRef = useRef<Set<string>>(new Set());
+  const offerCreatedForCallIdsRef = useRef<Set<string>>(new Set());
+  const lastAppliedOfferSdpRef = useRef<string>('');
+  const lastAppliedAnswerSdpRef = useRef<string>('');
+  const processedRemoteIceRef = useRef<Set<string>>(new Set());
+  const pendingDbIceBatchRef = useRef<RTCIceCandidateInit[]>([]);
+  const pendingDbIceFlushTimerRef = useRef<any>(null);
 
   useEffect(() => { navCallIdRef.current = navCallId; }, [navCallId]);
   useEffect(() => { navCallStatusRef.current = navCallStatus; }, [navCallStatus]);
@@ -2243,6 +2273,28 @@ export default function App() {
     }, 3500);
   };
 
+  const queueActiveCallDbPatch = (
+    reqId: string,
+    patchFn: (prev: NavCallDbRecord | null | undefined) => NavCallDbRecord | null
+  ) => {
+    navCallDbWriteChainRef.current = navCallDbWriteChainRef.current.then(async () => {
+      try {
+        const snap = await getDoc(doc(db, 'hireRequests', reqId));
+        const existing = snap.exists()
+          ? ((snap.data() as HireRequest).activeCall ?? null)
+          : (activeHireRequestRef.current?.activeCall ?? null);
+        const next = patchFn(existing);
+        await updateDoc(doc(db, 'hireRequests', reqId), {
+          activeCall: next,
+          updatedAt: new Date().toISOString()
+        });
+      } catch (err) {
+        console.warn('Call DB sync error:', err);
+      }
+    });
+    return navCallDbWriteChainRef.current;
+  };
+
   const sendNavWebRtcSignal = async (payload: Record<string, any>) => {
     const req = activeHireRequestRef.current;
     if (!req?.id) return;
@@ -2259,25 +2311,142 @@ export default function App() {
     const ch = navRealtimeChannelRef.current;
     if (ch) {
       try {
-        await ch.send({
+        void ch.send({
           type: 'broadcast',
           event: 'webrtc_signal',
           payload: fullPayload
         });
-        return;
       } catch {}
     }
 
-    const client = (await ensureSupabaseClient()) || supabase;
-    if (client) {
-      try {
-        const tempCh = client.channel(`hire_nav_${req.id}`, { config: { broadcast: { self: false } } });
-        tempCh.subscribe((status: string) => {
-          if (status === 'SUBSCRIBED') {
-            tempCh.send({ type: 'broadcast', event: 'webrtc_signal', payload: fullPayload }).catch(() => {});
-          }
-        });
-      } catch {}
+    // Mirror call lifecycle, SDP, and ICE into hireRequests/{reqId}.activeCall so the other user ALWAYS receives incoming calls even if Realtime broadcast lags
+    const sigType = String(payload.type || '');
+    const callId = String(payload.callId || '');
+    if (!callId) return;
+    const nowIso = new Date().toISOString();
+
+    if (sigType === 'call_invite' && !payload.isRetryPing) {
+      void queueActiveCallDbPatch(req.id, (prev) => {
+        if (prev && prev.callId === callId && prev.status !== 'ringing') {
+          return prev;
+        }
+        return {
+          callId,
+          mode: payload.mode === 'audio' ? 'audio' : 'video',
+          status: 'ringing',
+          callerUid: myUid,
+          callerName: myName,
+          callerAvatar: userProfile.selfieUrl || undefined,
+          calleeUid: String(payload.toUid || ''),
+          offerSdp: prev?.callId === callId ? prev.offerSdp ?? null : null,
+          answerSdp: prev?.callId === callId ? prev.answerSdp ?? null : null,
+          callerIce: prev?.callId === callId ? prev.callerIce ?? [] : [],
+          calleeIce: prev?.callId === callId ? prev.calleeIce ?? [] : [],
+          callerMuted: false,
+          callerCameraOff: false,
+          calleeMuted: false,
+          calleeCameraOff: false,
+          updatedAt: nowIso
+        };
+      });
+    } else if (sigType === 'call_accept') {
+      void queueActiveCallDbPatch(req.id, (prev) => {
+        if (!prev || prev.callId !== callId) {
+          return {
+            callId,
+            mode: payload.mode === 'audio' ? 'audio' : 'video',
+            status: 'accepted',
+            callerUid: String(payload.toUid || ''),
+            callerName: navCallPeer?.name || 'Caller',
+            calleeUid: myUid,
+            updatedAt: nowIso
+          };
+        }
+        return {
+          ...prev,
+          status: 'accepted',
+          mode: payload.mode === 'audio' ? 'audio' : (payload.mode === 'video' ? 'video' : prev.mode),
+          updatedAt: nowIso
+        };
+      });
+    } else if (sigType === 'call_decline') {
+      void queueActiveCallDbPatch(req.id, (prev) =>
+        prev && prev.callId === callId ? { ...prev, status: 'rejected', updatedAt: nowIso } : prev ?? null
+      );
+    } else if (sigType === 'call_hangup') {
+      void queueActiveCallDbPatch(req.id, (prev) =>
+        prev && prev.callId === callId ? { ...prev, status: 'ended', updatedAt: nowIso } : prev ?? null
+      );
+    } else if (sigType === 'rtc_offer' && payload.sdp) {
+      const plainOffer = { type: payload.sdp.type as RTCSdpType, sdp: String(payload.sdp.sdp || '') };
+      void queueActiveCallDbPatch(req.id, (prev) => {
+        if (!prev || prev.callId !== callId) return prev ?? null;
+        return {
+          ...prev,
+          mode: payload.mode === 'video' ? 'video' : prev.mode,
+          offerSdp: plainOffer,
+          updatedAt: nowIso
+        };
+      });
+    } else if (sigType === 'rtc_answer' && payload.sdp) {
+      const plainAnswer = { type: payload.sdp.type as RTCSdpType, sdp: String(payload.sdp.sdp || '') };
+      void queueActiveCallDbPatch(req.id, (prev) => {
+        if (!prev || prev.callId !== callId) return prev ?? null;
+        return {
+          ...prev,
+          answerSdp: plainAnswer,
+          updatedAt: nowIso
+        };
+      });
+    } else if (sigType === 'rtc_ice' && payload.candidate) {
+      pendingDbIceBatchRef.current.push(payload.candidate);
+      if (!pendingDbIceFlushTimerRef.current) {
+        pendingDbIceFlushTimerRef.current = setTimeout(() => {
+          pendingDbIceFlushTimerRef.current = null;
+          const batch = [...pendingDbIceBatchRef.current];
+          pendingDbIceBatchRef.current = [];
+          const activeCallId = navCallIdRef.current;
+          const activeReqId = activeHireRequestRef.current?.id;
+          if (!batch.length || !activeCallId || !activeReqId) return;
+          void queueActiveCallDbPatch(activeReqId, (prev) => {
+            if (!prev || prev.callId !== activeCallId) return prev ?? null;
+            const iAmCaller = prev.callerUid === myUid;
+            const existingIce = iAmCaller ? (prev.callerIce || []) : (prev.calleeIce || []);
+            const seen = new Set(existingIce.map(c => c.candidate));
+            const merged = [...existingIce];
+            batch.forEach(c => {
+              if (c.candidate && !seen.has(c.candidate)) {
+                seen.add(c.candidate);
+                merged.push(c);
+              }
+            });
+            return {
+              ...prev,
+              ...(iAmCaller ? { callerIce: merged } : { calleeIce: merged }),
+              updatedAt: new Date().toISOString()
+            };
+          });
+        }, 320);
+      }
+    } else if (sigType === 'call_media_state') {
+      void queueActiveCallDbPatch(req.id, (prev) => {
+        if (!prev || prev.callId !== callId) return prev ?? null;
+        const iAmCaller = prev.callerUid === myUid;
+        return {
+          ...prev,
+          ...(payload.mode === 'video' ? { mode: 'video' } : {}),
+          ...(iAmCaller
+            ? {
+                ...(typeof payload.micMuted === 'boolean' ? { callerMuted: payload.micMuted } : {}),
+                ...(typeof payload.cameraOff === 'boolean' ? { callerCameraOff: payload.cameraOff } : {})
+              }
+            : {
+                ...(typeof payload.micMuted === 'boolean' ? { calleeMuted: payload.micMuted } : {}),
+                ...(typeof payload.cameraOff === 'boolean' ? { calleeCameraOff: payload.cameraOff } : {})
+              }),
+          updatedAt: nowIso
+        };
+      });
     }
   };
 
@@ -2285,6 +2454,9 @@ export default function App() {
     const callId = navCallIdRef.current;
     const req = activeHireRequestRef.current;
     const peer = getNavCallPeer(req);
+    if (callId) {
+      dismissedNavCallIdsRef.current.add(callId);
+    }
     if (notifyPeer && callId && peer?.uid) {
       void sendNavWebRtcSignal({
         type: 'call_hangup',
@@ -2292,6 +2464,14 @@ export default function App() {
         toUid: peer.uid
       });
     }
+
+    if (pendingDbIceFlushTimerRef.current) {
+      clearTimeout(pendingDbIceFlushTimerRef.current);
+      pendingDbIceFlushTimerRef.current = null;
+    }
+    pendingDbIceBatchRef.current = [];
+    lastAppliedOfferSdpRef.current = '';
+    lastAppliedAnswerSdpRef.current = '';
 
     if (navCallPcRef.current) {
       try {
@@ -2529,6 +2709,7 @@ export default function App() {
     const req = activeHireRequestRef.current;
     const peer = navCallPeer || getNavCallPeer(req);
     if (!callId || !peer?.uid) return;
+    acceptedNavCallIdsRef.current.add(callId);
 
     const chosenMode: NavCallMode = answerMode || navCallModeRef.current;
     navCallModeRef.current = chosenMode;
@@ -2561,6 +2742,9 @@ export default function App() {
   const declineIncomingNavigationCall = () => {
     const callId = navCallIdRef.current;
     const peer = navCallPeer || getNavCallPeer(activeHireRequestRef.current);
+    if (callId) {
+      dismissedNavCallIdsRef.current.add(callId);
+    }
     if (callId && peer?.uid) {
       void sendNavWebRtcSignal({
         type: 'call_decline',
@@ -2629,7 +2813,7 @@ export default function App() {
             callId,
             toUid: peer.uid,
             mode: 'video',
-            sdp: pc.localDescription
+            sdp: { type: offer.type, sdp: offer.sdp || '' }
           });
         }
         if (callId && peer?.uid) {
@@ -2696,7 +2880,7 @@ export default function App() {
     }
   };
 
-  // Keep signal handler ref fresh for the live navigation channel
+  // Keep signal handler ref fresh for the live navigation channel & DB fallback
   handleNavWebRtcSignalRef.current = async (payload: any) => {
     const activeUid = currentUid || auth.currentUser?.uid || '';
     if (!payload || !payload.type || !payload.callId) return;
@@ -2707,6 +2891,7 @@ export default function App() {
     const callId = String(payload.callId);
 
     if (sigType === 'call_invite') {
+      if (dismissedNavCallIdsRef.current.has(callId) || acceptedNavCallIdsRef.current.has(callId)) return;
       if (navCallStatusRef.current !== 'idle') {
         if (navCallIdRef.current !== callId && payload.fromUid) {
           void sendNavWebRtcSignal({
@@ -2740,7 +2925,7 @@ export default function App() {
     if (callId !== navCallIdRef.current) return;
 
     if (sigType === 'call_decline') {
-      teardownNavCall(false, `${navCallPeer?.name || 'User'} declined the call.`);
+      teardownNavCall(false, `${navCallPeer?.name || 'User'} rejected the call.`);
       return;
     }
     if (sigType === 'call_busy') {
@@ -2761,6 +2946,8 @@ export default function App() {
       return;
     }
     if (sigType === 'call_accept') {
+      if (offerCreatedForCallIdsRef.current.has(callId)) return;
+      offerCreatedForCallIdsRef.current.add(callId);
       const peerUid = payload.fromUid || navCallPeer?.uid || '';
       const mode: NavCallMode = payload.mode === 'audio' ? 'audio' : navCallModeRef.current;
       setNavCallStatus('connecting');
@@ -2777,7 +2964,7 @@ export default function App() {
           callId,
           toUid: peerUid,
           mode,
-          sdp: pc.localDescription
+          sdp: { type: offer.type, sdp: offer.sdp || '' }
         });
       } catch (err) {
         console.warn('WebRTC offer creation failed:', err);
@@ -2785,7 +2972,9 @@ export default function App() {
       }
       return;
     }
-    if (sigType === 'rtc_offer' && payload.sdp) {
+    if (sigType === 'rtc_offer' && payload.sdp?.sdp) {
+      if (lastAppliedOfferSdpRef.current === payload.sdp.sdp) return;
+      lastAppliedOfferSdpRef.current = payload.sdp.sdp;
       const peerUid = payload.fromUid || navCallPeer?.uid || '';
       const mode: NavCallMode = payload.mode === 'video' ? 'video' : navCallModeRef.current;
       if (mode === 'video') {
@@ -2803,14 +2992,16 @@ export default function App() {
           callId,
           toUid: peerUid,
           mode,
-          sdp: pc.localDescription
+          sdp: { type: answer.type, sdp: answer.sdp || '' }
         });
       } catch (err) {
         console.warn('WebRTC offer handling failed:', err);
       }
       return;
     }
-    if (sigType === 'rtc_answer' && payload.sdp) {
+    if (sigType === 'rtc_answer' && payload.sdp?.sdp) {
+      if (lastAppliedAnswerSdpRef.current === payload.sdp.sdp) return;
+      lastAppliedAnswerSdpRef.current = payload.sdp.sdp;
       const pc = navCallPcRef.current;
       if (!pc) return;
       try {
@@ -2821,7 +3012,10 @@ export default function App() {
       }
       return;
     }
-    if (sigType === 'rtc_ice' && payload.candidate) {
+    if (sigType === 'rtc_ice' && payload.candidate?.candidate) {
+      const iceKey = `${callId}:${payload.candidate.candidate}`;
+      if (processedRemoteIceRef.current.has(iceKey)) return;
+      processedRemoteIceRef.current.add(iceKey);
       const pc = navCallPcRef.current;
       if (pc && pc.remoteDescription) {
         try {
@@ -2830,6 +3024,109 @@ export default function App() {
       } else {
         navCallPendingIceRef.current.push(payload.candidate);
       }
+    }
+  };
+
+  // Reconcile persisted activeCall on hireRequests docs (guarantees incoming call popup + Accept/Reject across devices)
+  reconcileDbActiveCallRef.current = (call: NavCallDbRecord | null | undefined, req: HireRequest) => {
+    const activeUid = currentUid || auth.currentUser?.uid || '';
+    if (!call?.callId || !activeUid) return;
+    const isCaller = call.callerUid === activeUid;
+    const isCallee = call.calleeUid === activeUid;
+    if (!isCaller && !isCallee) return;
+
+    const ageMs = call.updatedAt ? Date.now() - new Date(call.updatedAt).getTime() : 0;
+
+    if (call.status === 'ringing' && isCallee) {
+      if (
+        ageMs < 45000 &&
+        !dismissedNavCallIdsRef.current.has(call.callId) &&
+        !acceptedNavCallIdsRef.current.has(call.callId) &&
+        navCallIdRef.current !== call.callId
+      ) {
+        if (!activeHireRequestRef.current || activeHireRequestRef.current.id !== req.id) {
+          setActiveHireRequest(req);
+        }
+        void handleNavWebRtcSignalRef.current({
+          type: 'call_invite',
+          callId: call.callId,
+          fromUid: call.callerUid,
+          fromName: call.callerName,
+          fromAvatar: call.callerAvatar,
+          toUid: call.calleeUid,
+          mode: call.mode
+        });
+      }
+      return;
+    }
+
+    if (navCallIdRef.current !== call.callId) return;
+
+    if (call.status === 'rejected') {
+      if ((navCallStatusRef.current as NavCallStatus) !== 'idle') {
+        teardownNavCall(false, `${navCallPeer?.name || 'User'} rejected the call.`);
+      }
+      return;
+    }
+
+    if (call.status === 'ended') {
+      if ((navCallStatusRef.current as NavCallStatus) !== 'idle') {
+        teardownNavCall(false, 'Call ended.');
+      }
+      return;
+    }
+
+    if (call.status === 'accepted') {
+      setNavCallRemoteMuted(Boolean(isCaller ? call.calleeMuted : call.callerMuted));
+      setNavCallRemoteCameraOff(Boolean(isCaller ? call.calleeCameraOff : call.callerCameraOff));
+      if (call.mode === 'video' && navCallModeRef.current !== 'video') {
+        setNavCallMode('video');
+      }
+
+      if (isCaller && navCallStatusRef.current === 'outgoing') {
+        void handleNavWebRtcSignalRef.current({
+          type: 'call_accept',
+          callId: call.callId,
+          fromUid: call.calleeUid,
+          toUid: call.callerUid,
+          mode: call.mode
+        });
+      }
+
+      if (isCallee && call.offerSdp?.sdp) {
+        void handleNavWebRtcSignalRef.current({
+          type: 'rtc_offer',
+          callId: call.callId,
+          fromUid: call.callerUid,
+          toUid: call.calleeUid,
+          mode: call.mode,
+          sdp: call.offerSdp
+        });
+      }
+
+      if (isCaller && call.answerSdp?.sdp) {
+        void handleNavWebRtcSignalRef.current({
+          type: 'rtc_answer',
+          callId: call.callId,
+          fromUid: call.calleeUid,
+          toUid: call.callerUid,
+          mode: call.mode,
+          sdp: call.answerSdp
+        });
+      }
+
+      const remoteIceList = isCaller ? (call.calleeIce || []) : (call.callerIce || []);
+      remoteIceList.forEach((cand) => {
+        if (cand?.candidate) {
+          void handleNavWebRtcSignalRef.current({
+            type: 'rtc_ice',
+            callId: call.callId,
+            fromUid: isCaller ? call.calleeUid : call.callerUid,
+            toUid: activeUid,
+            candidate: cand
+          });
+        }
+      });
     }
   };
 
@@ -2842,6 +3139,25 @@ export default function App() {
     }
   }, [navigationActive, activeHireRequest?.id]);
 
+  // Fast fallback DB poll during active navigation/call so Accept, Reject, and Video/Voice rings never stall even if Realtime WebSocket lags
+  useEffect(() => {
+    if (!navigationActive || !activeHireRequest?.id || !currentUid) return;
+    const reqId = activeHireRequest.id;
+    const pollMs = (navCallStatus === 'outgoing' || navCallStatus === 'connecting') ? 1000 : 2000;
+    const timer = setInterval(async () => {
+      try {
+        const snap = await getDoc(doc(db, 'hireRequests', reqId));
+        if (snap.exists()) {
+          const fresh = { id: snap.id, ...snap.data() } as HireRequest;
+          if (fresh.activeCall) {
+            reconcileDbActiveCallRef.current(fresh.activeCall, fresh);
+          }
+        }
+      } catch {}
+    }, pollMs);
+    return () => clearInterval(timer);
+  }, [navigationActive, activeHireRequest?.id, currentUid, navCallStatus]);
+
   // Repeat call_invite gently while outgoing ringing (in case peer finishes loading navigation) & auto-timeout at 35s
   useEffect(() => {
     if (navCallStatus !== 'outgoing' || !navCallId || !navCallPeer?.uid) return;
@@ -2850,7 +3166,8 @@ export default function App() {
         type: 'call_invite',
         callId: navCallId,
         toUid: navCallPeer.uid,
-        mode: navCallModeRef.current
+        mode: navCallModeRef.current,
+        isRetryPing: true
       });
     }, 2500);
     const timeoutTimer = setTimeout(() => {
@@ -5041,6 +5358,13 @@ export default function App() {
           normalizedRowStatus === 'pending'
         ) {
           nextPendingSeekerRequests.push(row);
+        }
+        if (
+          row.activeCall &&
+          (normalizedRowStatus === 'accepted' || normalizedRowStatus === 'in_progress') &&
+          (row.clientId === currentUid || row.serviceProviderId === currentUid)
+        ) {
+          reconcileDbActiveCallRef.current(row.activeCall, row);
         }
       });
       setAppliedGigIds(nextAppliedGigIds);
@@ -9963,11 +10287,12 @@ export default function App() {
                           playClickSound();
                           void startNavigationCall('audio');
                         }}
-                        style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                        style={{ height: '34px', padding: '0 10px', borderRadius: '9999px', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', cursor: 'pointer', flexShrink: 0, fontSize: '11.5px', fontWeight: 700 }}
                         title="Voice Call"
                         aria-label="Voice Call"
                       >
-                        <Phone style={{ width: '15px', height: '15px' }} />
+                        <Phone style={{ width: '14px', height: '14px' }} />
+                        <span>Call</span>
                       </button>
                       <button
                         type="button"
@@ -9975,11 +10300,12 @@ export default function App() {
                           playClickSound();
                           void startNavigationCall('video');
                         }}
-                        style={{ width: '34px', height: '34px', borderRadius: '50%', backgroundColor: '#059669', color: '#ffffff', border: '1px solid #047857', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0, boxShadow: '0 2px 8px rgba(5, 150, 105, 0.3)' }}
+                        style={{ height: '34px', padding: '0 10px', borderRadius: '9999px', backgroundColor: '#059669', color: '#ffffff', border: '1px solid #047857', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', cursor: 'pointer', flexShrink: 0, boxShadow: '0 2px 8px rgba(5, 150, 105, 0.3)', fontSize: '11.5px', fontWeight: 700 }}
                         title="Video Call"
                         aria-label="Video Call"
                       >
-                        <Video style={{ width: '15px', height: '15px' }} />
+                        <Video style={{ width: '14px', height: '14px' }} />
+                        <span>Video</span>
                       </button>
                     </>
                   ) : (
@@ -21294,25 +21620,26 @@ export default function App() {
       })()}
 
       {/* CALL STATUS TOAST NOTICE */}
-      {navCallNotice && (
-        <div style={{ position: 'fixed', bottom: '88px', left: '50%', transform: 'translateX(-50%)', zIndex: 2990, backgroundColor: '#0f172a', color: '#ffffff', padding: '9px 16px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700, boxShadow: '0 10px 25px rgba(0,0,0,0.28)', display: 'flex', alignItems: 'center', gap: '7px' }}>
+      {navCallNotice && typeof document !== 'undefined' && createPortal(
+        <div style={{ position: 'fixed', bottom: '88px', left: '50%', transform: 'translateX(-50%)', zIndex: 9999, backgroundColor: '#0f172a', color: '#ffffff', padding: '9px 16px', borderRadius: '9999px', fontSize: '12px', fontWeight: 700, boxShadow: '0 10px 25px rgba(0,0,0,0.28)', display: 'flex', alignItems: 'center', gap: '7px' }}>
           <Phone style={{ width: '13px', height: '13px', color: '#38bdf8' }} />
           <span>{navCallNotice}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* INCOMING VOICE / VIDEO CALL POP-UP WHILE NAVIGATING */}
-      {navigationActive && navCallStatus === 'incoming' && navCallPeer && (
+      {/* INCOMING VOICE / VIDEO CALL POP-UP (ACCEPT OR REJECT FROM ANY SCREEN) */}
+      {navCallStatus === 'incoming' && navCallPeer && typeof document !== 'undefined' && createPortal(
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Incoming Call"
-          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(8px)', zIndex: 2985, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.78)', backdropFilter: 'blur(8px)', zIndex: 9998, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', boxSizing: 'border-box' }}
         >
-          <div style={{ width: '100%', maxWidth: '360px', backgroundColor: '#0f172a', color: '#ffffff', borderRadius: '26px', padding: '24px 20px', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 25px 60px rgba(0,0,0,0.5)', textAlign: 'center' }}>
+          <div style={{ width: '100%', maxWidth: '360px', backgroundColor: '#0f172a', color: '#ffffff', borderRadius: '26px', padding: '24px 20px', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 25px 60px rgba(0,0,0,0.55)', textAlign: 'center' }}>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', backgroundColor: 'rgba(16, 185, 129, 0.18)', color: '#6ee7b7', padding: '4px 12px', borderRadius: '9999px', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '16px' }}>
               {navCallMode === 'video' ? <Video style={{ width: '13px', height: '13px' }} /> : <PhoneIncoming style={{ width: '13px', height: '13px' }} />}
-              <span>{navCallMode === 'video' ? 'Incoming Live Video Call' : 'Incoming Voice Call'}</span>
+              <span>{navCallMode === 'video' ? 'Incoming Video Call' : 'Incoming Voice Call'}</span>
             </div>
 
             <div style={{ position: 'relative', width: '88px', height: '88px', margin: '0 auto 14px' }}>
@@ -21330,7 +21657,7 @@ export default function App() {
               {navCallPeer.name}
             </h3>
             <p style={{ fontSize: '12.5px', color: '#94a3b8', margin: '0 0 22px 0' }}>
-              Calling you while navigation is active...
+              {navCallMode === 'video' ? 'Wants to video call with you while navigating' : 'Wants to voice call with you while navigating'}
             </p>
 
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
@@ -21342,7 +21669,7 @@ export default function App() {
                 }}
                 style={{ flex: 1, padding: '12px 14px', borderRadius: '14px', backgroundColor: '#dc2626', color: '#ffffff', border: 'none', fontSize: '13px', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
               >
-                <PhoneOff style={{ width: '16px', height: '16px' }} /> Decline
+                <PhoneOff style={{ width: '16px', height: '16px' }} /> Reject
               </button>
 
               <button
@@ -21354,7 +21681,7 @@ export default function App() {
                 style={{ flex: 1.25, padding: '12px 14px', borderRadius: '14px', backgroundColor: '#059669', color: '#ffffff', border: 'none', fontSize: '13px', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxShadow: '0 8px 20px rgba(5, 150, 105, 0.4)' }}
               >
                 {navCallMode === 'video' ? <Video style={{ width: '16px', height: '16px' }} /> : <Phone style={{ width: '16px', height: '16px' }} />}
-                {navCallMode === 'video' ? 'Answer Video' : 'Answer Call'}
+                {navCallMode === 'video' ? 'Accept Video' : 'Accept Call'}
               </button>
             </div>
 
@@ -21367,15 +21694,16 @@ export default function App() {
                 }}
                 style={{ marginTop: '10px', width: '100%', padding: '9px', borderRadius: '12px', backgroundColor: 'rgba(255,255,255,0.08)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.14)', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
               >
-                Answer Voice Only
+                Accept Voice Only
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ACTIVE ON-SCREEN VOICE / VIDEO CALL OVERLAY WHILE NAVIGATING */}
-      {navigationActive && (navCallStatus === 'outgoing' || navCallStatus === 'connecting' || navCallStatus === 'connected') && navCallPeer && (
+      {(navCallStatus === 'outgoing' || navCallStatus === 'connecting' || navCallStatus === 'connected') && navCallPeer && (
         <>
           {/* Audio output element only when in audio-only mode or remote video is absent */}
           {(navCallMode === 'audio' || !navCallRemoteHasVideo) && (
