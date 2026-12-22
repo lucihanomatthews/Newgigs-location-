@@ -2020,6 +2020,7 @@ export default function App() {
   const [gigScheduledPublishAt, setGigScheduledPublishAt] = useState('');
   const [appliedGigIds, setAppliedGigIds] = useState<string[]>([]);
   const [incomingGigApplications, setIncomingGigApplications] = useState<HireRequest[]>([]);
+  const [pendingSeekerHireRequests, setPendingSeekerHireRequests] = useState<HireRequest[]>([]);
   const [applyingGigId, setApplyingGigId] = useState<string | null>(null);
 
   // Success Congratulatory Pop-up State
@@ -3414,19 +3415,29 @@ export default function App() {
     const unsub = onSnapshot(collection(db, 'hireRequests'), (snapshot) => {
       const nextAppliedGigIds: string[] = [];
       const nextIncomingApps: HireRequest[] = [];
+      const nextPendingSeekerRequests: HireRequest[] = [];
       snapshot.docs.forEach((d) => {
         const row = { id: d.id, ...d.data() } as HireRequest;
-        if (row.requestKind === 'gig_application' && row.status !== 'cancelled' && row.status !== 'declined') {
+        const normalizedRowStatus = String(row.status || '').trim().toLowerCase();
+        if (row.requestKind === 'gig_application' && normalizedRowStatus !== 'cancelled' && normalizedRowStatus !== 'declined') {
           if (row.clientId === currentUid && row.serviceId && !nextAppliedGigIds.includes(row.serviceId)) {
             nextAppliedGigIds.push(row.serviceId);
           }
           if (row.serviceProviderId === currentUid) {
             nextIncomingApps.push(row);
           }
+        } else if (
+          row.requestKind !== 'gig_application' &&
+          row.requestKind !== 'market_buy' &&
+          row.serviceProviderId === currentUid &&
+          normalizedRowStatus === 'pending'
+        ) {
+          nextPendingSeekerRequests.push(row);
         }
       });
       setAppliedGigIds(nextAppliedGigIds);
       setIncomingGigApplications(nextIncomingApps);
+      setPendingSeekerHireRequests(nextPendingSeekerRequests);
 
       snapshot.docChanges().forEach((change) => {
         const data = { id: change.doc.id, ...change.doc.data() } as HireRequest;
@@ -5952,6 +5963,8 @@ export default function App() {
     setWaitingForAccept(false);
     setActiveHireRequest(updated);
     setIncomingHireRequest(null);
+    setPendingSeekerHireRequests(prev => prev.filter(r => r.id !== target.id));
+    setIncomingGigApplications(prev => prev.map(a => (a.id === target.id ? { ...a, status: 'accepted' } : a)));
     setNavigationActive(true);
     setActiveTab('gigs');
   };
@@ -5966,6 +5979,8 @@ export default function App() {
       console.warn('Error declining request:', err);
     }
     setIncomingHireRequest(null);
+    setPendingSeekerHireRequests(prev => prev.filter(r => r.id !== requestToDecline.id));
+    setIncomingGigApplications(prev => prev.filter(a => a.id !== requestToDecline.id));
   };
 
   const handleOpenCancelModal = () => {
@@ -17893,7 +17908,7 @@ export default function App() {
           };
 
           if (id === 'seekers') {
-            const seekersCount = filteredServicesWithDistance.length;
+            const pendingSeekersCount = pendingSeekerHireRequests.length;
             return (
               <div style={{ position: 'relative', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
@@ -17903,17 +17918,18 @@ export default function App() {
                   <path d="M3 18.2c.2-3.1 2.7-5.1 6.2-5.1s6 2 6.2 5.1c0 .7-.5 1.3-1.2 1.3H4.2c-.7 0-1.2-.6-1.2-1.3z" fill={primary} />
                 </svg>
                 {renderNavCountBadge(
-                  seekersCount,
-                  '#2563eb',
-                  `${seekersCount} seeker${seekersCount === 1 ? '' : 's'}`
+                  pendingSeekersCount,
+                  '#dc2626',
+                  `${pendingSeekersCount} pending seeker request${pendingSeekersCount === 1 ? '' : 's'}`
                 )}
               </div>
             );
           }
 
           if (id === 'referrals') {
-            const referralsCount = joinedReferrals.length;
-            const hasPendingReferral = joinedReferrals.some(r => String(r.status || '').trim().toLowerCase() === 'pending');
+            const pendingReferralsCount = joinedReferrals.filter(
+              r => String(r.status || '').trim().toLowerCase() === 'pending'
+            ).length;
             return (
               <div style={{ position: 'relative', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <svg viewBox="0 0 24 24" style={{ width: '24px', height: '24px', display: 'block' }} aria-hidden="true">
@@ -17924,16 +17940,18 @@ export default function App() {
                   <circle cx="6.5" cy="12" r="1.2" fill="#ffffff" />
                 </svg>
                 {renderNavCountBadge(
-                  referralsCount,
-                  hasPendingReferral ? '#dc2626' : '#16a34a',
-                  `${referralsCount} referral${referralsCount === 1 ? '' : 's'}`
+                  pendingReferralsCount,
+                  '#dc2626',
+                  `${pendingReferralsCount} pending referral${pendingReferralsCount === 1 ? '' : 's'}`
                 )}
               </div>
             );
           }
 
           if (id === 'gigs') {
-            const gigsCount = availableNearbyGigs.length;
+            const pendingGigsCount = incomingGigApplications.filter(
+              a => String(a.status || '').trim().toLowerCase() === 'pending'
+            ).length;
             return (
               <div style={{ position: 'relative', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <svg viewBox="0 0 24 24" style={{ width: '36px', height: '36px', display: 'block' }} aria-hidden="true">
@@ -17943,9 +17961,9 @@ export default function App() {
                   <circle cx="12" cy="8.7" r="1.7" fill="#ffffff" />
                 </svg>
                 {renderNavCountBadge(
-                  gigsCount,
-                  '#16a34a',
-                  `${gigsCount} gig${gigsCount === 1 ? '' : 's'}`,
+                  pendingGigsCount,
+                  '#dc2626',
+                  `${pendingGigsCount} pending GiG application${pendingGigsCount === 1 ? '' : 's'}`,
                   '-4px',
                   '-8px'
                 )}
