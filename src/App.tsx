@@ -23158,7 +23158,7 @@ export default function App() {
                         onPlaying={() => setNavCallRemoteHasVideo(true)}
                         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
                       />
-                      {!(navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff) && (
+                      {!(navCallRemoteStream && !navCallRemoteCameraOff) && (
                         <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '16px', textAlign: 'center' }}>
                           {navCallPeer.avatar ? (
                             <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '72px', height: '72px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb' }} />
@@ -23263,7 +23263,7 @@ export default function App() {
                       onPlaying={() => setNavCallRemoteHasVideo(true)}
                       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
                     />
-                    {!(navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff) && (
+                    {!(navCallRemoteStream && !navCallRemoteCameraOff) && (
                       <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', padding: '20px', textAlign: 'center' }}>
                         {navCallPeer.avatar ? (
                           <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '96px', height: '96px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #2563eb' }} />
@@ -23438,7 +23438,7 @@ export default function App() {
                     onPlaying={() => setNavCallRemoteHasVideo(true)}
                     style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: navCallRemoteStream && !navCallRemoteCameraOff ? 1 : 0, transition: 'opacity 0.2s ease' }}
                   />
-                  {!(navCallRemoteStream && navCallRemoteHasVideo && !navCallRemoteCameraOff) && (
+                  {!(navCallRemoteStream && !navCallRemoteCameraOff) && (
                     <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px', padding: '10px', textAlign: 'center' }}>
                       {navCallPeer.avatar ? (
                         <img src={navCallPeer.avatar} alt={navCallPeer.name} style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #10b981' }} />
