@@ -5,7 +5,7 @@ import {
   ImagePlus,
   Loader2,
   Mail,
-  MapPin,
+  Pencil,
   Phone,
   Plus,
   RefreshCw,
@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { LocationAutocomplete } from './LocationAutocomplete';
 import {
   WORK_TRADES,
   getWorkTradeGradient,
@@ -408,6 +409,7 @@ export function ServiceDetailModal({
   currency,
   onClose,
   onToggleSave,
+  onEdit,
   onToggleAvailability,
   onDelete,
   onSendHireRequest,
@@ -419,6 +421,7 @@ export function ServiceDetailModal({
   currency: CurrencyInfo;
   onClose: () => void;
   onToggleSave: () => void;
+  onEdit: () => void;
   onToggleAvailability: () => void;
   onDelete: () => void;
   onSendHireRequest: (message: string) => Promise<void>;
@@ -560,21 +563,31 @@ export function ServiceDetailModal({
 
           <div className="mt-auto space-y-3 pt-2">
             {isOwner ? (
-              <div className="flex flex-wrap gap-2.5">
+              <div className="space-y-2">
+                <div className="flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onEdit}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1877f2] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#166fe5]"
+                  >
+                    <Pencil className="h-4 w-4" />
+                    Edit service
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDelete}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-100"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Delete
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={onToggleAvailability}
-                  className="flex-1 rounded-lg bg-[#e7f3ff] px-4 py-2.5 text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
+                  className="w-full rounded-lg bg-[#e7f3ff] px-4 py-2 text-xs font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
                 >
                   {service.available ? 'Mark unavailable' : 'Mark available'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-100"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete
                 </button>
               </div>
             ) : (
@@ -623,6 +636,8 @@ export interface AddServicePayload {
 export function AddServiceModal({
   defaultEmail,
   defaultTrade,
+  editingService,
+  knownLocations = [],
   currency,
   publishing,
   onClose,
@@ -631,28 +646,43 @@ export function AddServiceModal({
 }: {
   defaultEmail: string;
   defaultTrade?: string;
+  editingService?: CompanyService | null;
+  knownLocations?: string[];
   currency: CurrencyInfo;
   publishing: boolean;
   onClose: () => void;
   onSubmit: (payload: AddServicePayload) => Promise<void>;
   onError: (msg: string) => void;
 }) {
-  const initialStandard = WORK_TRADES.some((t) => t.id === defaultTrade)
-    ? (defaultTrade as string)
-    : WORK_TRADES[0].id;
+  const initialTrade = editingService?.trade || defaultTrade || WORK_TRADES[0].id;
+  const isStandardTrade = WORK_TRADES.some((t) => t.id === initialTrade);
 
-  const [companyName, setCompanyName] = useState('');
-  const [title, setTitle] = useState('');
-  const [tradeSelection, setTradeSelection] = useState(initialStandard);
-  const [customTrade, setCustomTrade] = useState('');
-  const [rateAmount, setRateAmount] = useState('');
-  const [rateUnit, setRateUnit] = useState('/hr');
-  const [location, setLocation] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState(defaultEmail);
-  const [description, setDescription] = useState('');
+  const [companyName, setCompanyName] = useState(editingService?.companyName || '');
+  const [title, setTitle] = useState(editingService?.title || '');
+  const [tradeSelection, setTradeSelection] = useState(
+    isStandardTrade ? initialTrade : '__custom__'
+  );
+  const [customTrade, setCustomTrade] = useState(isStandardTrade ? '' : initialTrade);
+  const [rateAmount, setRateAmount] = useState(
+    editingService && editingService.rateAmount > 0 ? String(editingService.rateAmount) : ''
+  );
+  const [rateUnit, setRateUnit] = useState(
+    editingService
+      ? editingService.rateAmount <= 0 && /^quote$/i.test(editingService.rateDisplay)
+        ? 'quote'
+        : editingService.rateUnit || '/hr'
+      : '/hr'
+  );
+  const [location, setLocation] = useState(
+    editingService?.location && !/^local service area$/i.test(editingService.location)
+      ? editingService.location
+      : ''
+  );
+  const [phone, setPhone] = useState(editingService?.phone || '');
+  const [email, setEmail] = useState(editingService?.email || defaultEmail);
+  const [description, setDescription] = useState(editingService?.description || '');
   const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState('');
+  const [imagePreview, setImagePreview] = useState(editingService?.images[0] || '');
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const handleSelectImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -714,7 +744,7 @@ export function AddServiceModal({
       >
         <div className="mb-5 flex items-center justify-between border-b border-[#e4e6eb] pb-3.5">
           <h2 className="font-display text-xl font-bold text-[#1c1e21]">
-            Add company service
+            {editingService ? 'Edit company service' : 'Add company service'}
           </h2>
           <button
             type="button"
@@ -860,16 +890,14 @@ export function AddServiceModal({
               <label className="mb-1 block text-xs font-semibold text-[#65676b]">
                 Location / service area
               </label>
-              <label className="relative block">
-                <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
-                <input
-                  type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="City or metro area"
-                  className="w-full rounded-lg border border-[#ced0d4] py-2.5 pr-3 pl-9 text-sm outline-none focus:border-[#1877f2]"
-                />
-              </label>
+              <LocationAutocomplete
+                value={location}
+                onChange={setLocation}
+                knownLocations={knownLocations}
+                placeholder="City or metro area"
+                ariaLabel="Service location"
+                inputClassName="py-2.5"
+              />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#65676b]">
@@ -925,7 +953,7 @@ export function AddServiceModal({
               className="inline-flex items-center gap-2 rounded-lg bg-[#1877f2] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#166fe5] disabled:opacity-50"
             >
               {publishing && <Loader2 className="h-4 w-4 animate-spin" />}
-              Publish service
+              {editingService ? 'Save changes' : 'Publish service'}
             </button>
           </div>
         </div>

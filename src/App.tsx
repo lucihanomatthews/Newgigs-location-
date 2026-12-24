@@ -12,7 +12,7 @@ import {
   Laptop,
   Loader2,
   LogOut,
-  MapPin,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -28,6 +28,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import marketplaceBanner from './assets/images/newgigs_marketplace_banner_1798102210728.jpg';
+import { LocationAutocomplete } from './components/LocationAutocomplete';
+import { SuccessPopup } from './components/SuccessPopup';
+import { DeleteConfirmModal } from './components/DeleteConfirmModal';
+import {
+  CompanyPageDetailModal,
+  CompanyPageFormModal,
+  CompanyPagesView,
+  normalizeCompanyPageRecord,
+  type CompanyPage,
+  type CompanyPageFormPayload,
+} from './components/CompanyPagesView';
 import {
   AddServiceModal,
   ServiceDetailModal,
@@ -112,7 +123,7 @@ interface MarketplaceRequest {
   updatedAt?: string;
 }
 
-type NavTab = 'browse' | 'services' | 'selling' | 'saved' | 'requests';
+type NavTab = 'browse' | 'services' | 'companies' | 'selling' | 'saved' | 'requests';
 type SortOption = 'newest' | 'price_asc' | 'price_desc';
 type ServiceSortOption = 'newest' | 'rate_asc' | 'rate_desc' | 'company_asc';
 type RequestFilter = 'all' | 'items' | 'services';
@@ -256,6 +267,8 @@ export default function App() {
   const [loadingListings, setLoadingListings] = useState(true);
   const [listingsError, setListingsError] = useState('');
   const [serviceDocs, setServiceDocs] = useState<CompanyService[]>([]);
+  const [companyPages, setCompanyPages] = useState<CompanyPage[]>([]);
+  const [companySearchQuery, setCompanySearchQuery] = useState('');
   const [loadingServices, setLoadingServices] = useState(true);
   const [servicesError, setServicesError] = useState('');
   const [requests, setRequests] = useState<MarketplaceRequest[]>([]);
@@ -285,11 +298,32 @@ export default function App() {
   // Modals
   const [selectedListing, setSelectedListing] = useState<MarketplaceListing | null>(null);
   const [selectedService, setSelectedService] = useState<CompanyService | null>(null);
+  const [selectedCompanyPage, setSelectedCompanyPage] = useState<CompanyPage | null>(null);
+  const [editingListing, setEditingListing] = useState<MarketplaceListing | null>(null);
+  const [editingService, setEditingService] = useState<CompanyService | null>(null);
+  const [editingCompanyPage, setEditingCompanyPage] = useState<CompanyPage | null>(null);
+  const [companyFormOpen, setCompanyFormOpen] = useState(false);
+  const [savingCompanyPage, setSavingCompanyPage] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{
+    type: 'listing' | 'service' | 'company page';
+    title: string;
+    listing?: MarketplaceListing;
+    service?: CompanyService;
+    page?: CompanyPage;
+  } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [addServiceOpen, setAddServiceOpen] = useState(false);
   const [publishingService, setPublishingService] = useState(false);
   const [sendingServiceRequest, setSendingServiceRequest] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [successPopup, setSuccessPopup] = useState<{
+    heading: string;
+    subtitle: string;
+    title: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Auth form state
@@ -399,33 +433,50 @@ export default function App() {
     return () => unsub();
   }, [loadListings]);
 
+  const applyServicesSnapshot = useCallback(
+    (docs: Array<{ id: string; data: () => Record<string, any> | undefined }>) => {
+      const nextServices: CompanyService[] = [];
+      const nextPages: CompanyPage[] = [];
+      docs.forEach((d) => {
+        const raw = d.data() || {};
+        if (raw.recordType === 'company_page') {
+          const page = normalizeCompanyPageRecord(d.id, raw);
+          if (page) nextPages.push(page);
+        } else {
+          const svc = normalizeServiceRecord(d.id, raw, 'services');
+          if (svc) nextServices.push(svc);
+        }
+      });
+      nextPages.sort((a, b) =>
+        (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')
+      );
+      setServiceDocs(nextServices);
+      setCompanyPages(nextPages);
+    },
+    []
+  );
+
   const loadServices = useCallback(async () => {
     setLoadingServices(true);
     setServicesError('');
     try {
       const snap = await getDocs(collection(db, 'services'));
-      const mapped = snap.docs
-        .map((d) => normalizeServiceRecord(d.id, d.data() || {}, 'services'))
-        .filter((item): item is CompanyService => Boolean(item));
-      setServiceDocs(mapped);
+      applyServicesSnapshot(snap.docs);
     } catch (err: any) {
       setServicesError(err?.message || 'Could not load company services from Supabase.');
     } finally {
       setLoadingServices(false);
     }
-  }, []);
+  }, [applyServicesSnapshot]);
 
   useEffect(() => {
     void loadServices();
     const unsub = onSnapshot(collection(db, 'services'), (snap) => {
-      const mapped = snap.docs
-        .map((d) => normalizeServiceRecord(d.id, d.data() || {}, 'services'))
-        .filter((item): item is CompanyService => Boolean(item));
-      setServiceDocs(mapped);
+      applyServicesSnapshot(snap.docs);
       setLoadingServices(false);
     });
     return () => unsub();
-  }, [loadServices]);
+  }, [loadServices, applyServicesSnapshot]);
 
   const loadRequests = useCallback(async () => {
     if (!user) {
@@ -635,6 +686,21 @@ export default function App() {
     return allCompanyServices.filter((svc) => savedServiceIds.includes(`${svc.source}:${svc.id}`));
   }, [allCompanyServices, savedServiceIds]);
 
+  const knownLocations = useMemo(() => {
+    const out: string[] = [];
+    listings.forEach((l) => {
+      if (l.location) out.push(l.location);
+    });
+    allCompanyServices.forEach((s) => {
+      if (s.location) out.push(s.location);
+      if (s.serviceArea) out.push(s.serviceArea);
+    });
+    companyPages.forEach((p) => {
+      if (p.location) out.push(p.location);
+    });
+    return out;
+  }, [listings, allCompanyServices, companyPages]);
+
   const handleSelectImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -652,6 +718,7 @@ export default function App() {
   };
 
   const resetCreateForm = () => {
+    setEditingListing(null);
     setNewTitle('');
     setNewPrice('');
     setNewCategory('Electronics');
@@ -669,6 +736,29 @@ export default function App() {
       setAccountOpen(true);
       return;
     }
+    resetCreateForm();
+    setCreateOpen(true);
+  };
+
+  const handleOpenEditListing = (listing: MarketplaceListing) => {
+    if (!user) {
+      setAccountOpen(true);
+      return;
+    }
+    setSelectedListing(null);
+    setEditingListing(listing);
+    setNewTitle(listing.title || '');
+    const numeric = parseNumericPrice(listing);
+    setNewPrice(listing.category === 'Free Stuff' || numeric === 0 ? '' : String(numeric));
+    setNewCategory(listing.category || 'Electronics');
+    setNewCondition(listing.condition || 'Like New');
+    setNewLocation(
+      listing.location && !/^local pickup$/i.test(listing.location) ? listing.location : ''
+    );
+    setNewDescription(listing.description || '');
+    setNewImageFile(null);
+    setNewImagePreview(listing.images?.[0] || '');
+    if (fileInputRef.current) fileInputRef.current.value = '';
     setCreateOpen(true);
   };
 
@@ -685,7 +775,7 @@ export default function App() {
 
     setPublishing(true);
     try {
-      let imageUrls: string[] = [];
+      let imageUrls: string[] = editingListing?.images ? [...editingListing.images] : [];
       if (newImageFile && newImagePreview) {
         const uploadedUrl = await uploadDocumentToStorage(
           user.uid,
@@ -699,9 +789,7 @@ export default function App() {
 
       const parsedPrice = newCategory === 'Free Stuff' ? 0 : Math.max(0, Number(newPrice) || 0);
       const nowIso = new Date().toISOString();
-
-      await addDoc(collection(db, 'marketListings'), {
-        userId: user.uid,
+      const listingFields = {
         title: newTitle.trim(),
         price: parsedPrice,
         priceOrReward: parsedPrice === 0 ? 'Free' : formatMoney(parsedPrice, currency),
@@ -711,35 +799,68 @@ export default function App() {
         location: newLocation.trim() || 'Local pickup',
         description: newDescription.trim(),
         images: imageUrls,
-        providerName: user.displayName || user.email?.split('@')[0] || 'Seller',
-        contact: user.email || '',
-        status: 'available',
-        createdAt: nowIso,
         updatedAt: nowIso,
-      });
+      };
 
-      resetCreateForm();
-      setCreateOpen(false);
-      setActiveTab('browse');
-      setSelectedCategory('all');
-      showToast('ok', 'Your listing is now live on NewGiGs.');
-      await loadListings();
+      if (editingListing) {
+        await updateDoc(doc(db, 'marketListings', editingListing.id), listingFields);
+        const updatedRecord: MarketplaceListing = { ...editingListing, ...listingFields };
+        setListings((prev) =>
+          prev.map((item) => (item.id === editingListing.id ? updatedRecord : item))
+        );
+        resetCreateForm();
+        setCreateOpen(false);
+        showToast('ok', 'Listing updated.');
+        await loadListings();
+      } else {
+        const newPayload = {
+          ...listingFields,
+          userId: user.uid,
+          providerName: user.displayName || user.email?.split('@')[0] || 'Seller',
+          contact: user.email || '',
+          status: 'available' as const,
+          createdAt: nowIso,
+        };
+        const createdRef = await addDoc(collection(db, 'marketListings'), newPayload);
+        const createdRecord: MarketplaceListing = { id: createdRef.id, ...newPayload };
+
+        resetCreateForm();
+        setCreateOpen(false);
+        setActiveTab('browse');
+        setSelectedCategory('all');
+        setSuccessPopup({
+          heading: 'Congratulations!',
+          subtitle: 'Your listing is now live on NewGiGs:',
+          title: createdRecord.title,
+          actionLabel: 'View listing',
+          onAction: () => {
+            setSuccessPopup(null);
+            setSelectedListing(createdRecord);
+            setInquiryMessage('');
+          },
+        });
+        await loadListings();
+      }
     } catch (err: any) {
-      showToast('err', err?.message || 'Could not publish listing.');
+      showToast('err', err?.message || 'Could not save listing.');
     } finally {
       setPublishing(false);
     }
   };
 
+  const requestDeleteListing = (listing: MarketplaceListing) => {
+    setPendingDelete({
+      type: 'listing',
+      title: listing.title || 'Untitled listing',
+      listing,
+    });
+  };
+
   const handleDeleteListing = async (listing: MarketplaceListing) => {
-    try {
-      await deleteDoc(doc(db, 'marketListings', listing.id));
-      setSelectedListing((curr) => (curr?.id === listing.id ? null : curr));
-      setListings((prev) => prev.filter((item) => item.id !== listing.id));
-      showToast('ok', 'Listing deleted.');
-    } catch (err: any) {
-      showToast('err', err?.message || 'Could not delete listing.');
-    }
+    await deleteDoc(doc(db, 'marketListings', listing.id));
+    setSelectedListing((curr) => (curr?.id === listing.id ? null : curr));
+    setListings((prev) => prev.filter((item) => item.id !== listing.id));
+    showToast('ok', 'Listing deleted.');
   };
 
   const handleToggleListingStatus = async (listing: MarketplaceListing) => {
@@ -820,6 +941,17 @@ export default function App() {
       setAccountOpen(true);
       return;
     }
+    setEditingService(null);
+    setAddServiceOpen(true);
+  };
+
+  const handleOpenEditService = (svc: CompanyService) => {
+    if (!user) {
+      setAccountOpen(true);
+      return;
+    }
+    setSelectedService(null);
+    setEditingService(svc);
     setAddServiceOpen(true);
   };
 
@@ -831,7 +963,7 @@ export default function App() {
     }
     setPublishingService(true);
     try {
-      let imageUrls: string[] = [];
+      let imageUrls: string[] = editingService?.images ? [...editingService.images] : [];
       if (payload.imageFile && payload.imagePreview) {
         const uploadedUrl = await uploadDocumentToStorage(
           user.uid,
@@ -850,8 +982,7 @@ export default function App() {
           ? 'Quote'
           : `${formatMoney(payload.rateAmount, currency)}${rateUnitClean}`;
 
-      await addDoc(collection(db, 'services'), {
-        userId: user.uid,
+      const serviceFields = {
         companyName: payload.companyName,
         title: payload.title,
         trade: payload.trade,
@@ -868,37 +999,239 @@ export default function App() {
         contact: payload.email || payload.phone || user.email || '',
         description: payload.description,
         images: imageUrls,
-        available: true,
-        status: 'available',
-        createdAt: nowIso,
         updatedAt: nowIso,
-      });
+      };
 
-      setAddServiceOpen(false);
-      setActiveTab('services');
-      setSelectedTrade('all');
-      showToast('ok', `${payload.companyName} is now listed under ${payload.trade}.`);
-      await loadServices();
+      if (editingService) {
+        const colName = editingService.source === 'services' ? 'services' : 'marketListings';
+        await updateDoc(doc(db, colName, editingService.id), {
+          ...serviceFields,
+          ...(editingService.source === 'marketListings'
+            ? { category: 'Services', subCategory: payload.trade, price: payload.rateAmount }
+            : {}),
+        });
+        setEditingService(null);
+        setAddServiceOpen(false);
+        showToast('ok', `${payload.companyName} updated.`);
+        await Promise.all([loadServices(), loadListings()]);
+      } else {
+        const createdRef = await addDoc(collection(db, 'services'), {
+          ...serviceFields,
+          userId: user.uid,
+          available: true,
+          status: 'available',
+          createdAt: nowIso,
+        });
+        const createdRecord = normalizeServiceRecord(
+          createdRef.id,
+          { ...serviceFields, userId: user.uid, available: true, status: 'available', createdAt: nowIso },
+          'services'
+        );
+
+        setAddServiceOpen(false);
+        setActiveTab('services');
+        setSelectedTrade('all');
+        setSuccessPopup({
+          heading: 'Congratulations!',
+          subtitle: `${payload.companyName} is now live under ${payload.trade}:`,
+          title: payload.title,
+          actionLabel: 'View service',
+          onAction: createdRecord
+            ? () => {
+                setSuccessPopup(null);
+                setSelectedService(createdRecord);
+              }
+            : undefined,
+        });
+        await loadServices();
+      }
     } catch (err: any) {
-      showToast('err', err?.message || 'Could not publish company service.');
+      showToast('err', err?.message || 'Could not save company service.');
     } finally {
       setPublishingService(false);
     }
   };
 
+  const requestDeleteService = (svc: CompanyService) => {
+    setPendingDelete({
+      type: 'service',
+      title: svc.title || svc.companyName,
+      service: svc,
+    });
+  };
+
   const handleDeleteService = async (svc: CompanyService) => {
+    const colName = svc.source === 'services' ? 'services' : 'marketListings';
+    await deleteDoc(doc(db, colName, svc.id));
+    setSelectedService((curr) => (curr?.id === svc.id && curr?.source === svc.source ? null : curr));
+    if (svc.source === 'services') {
+      setServiceDocs((prev) => prev.filter((item) => item.id !== svc.id));
+    } else {
+      setListings((prev) => prev.filter((item) => item.id !== svc.id));
+    }
+    showToast('ok', 'Service removed.');
+  };
+
+  const handleOpenCreateCompanyPage = () => {
+    if (!user) {
+      setAuthMessage({ type: 'err', text: 'Sign in to create your company page on NewGiGs.' });
+      setAccountOpen(true);
+      return;
+    }
+    setEditingCompanyPage(null);
+    setCompanyFormOpen(true);
+  };
+
+  const handleOpenEditCompanyPage = (page: CompanyPage) => {
+    if (!user) {
+      setAccountOpen(true);
+      return;
+    }
+    setSelectedCompanyPage(null);
+    setEditingCompanyPage(page);
+    setCompanyFormOpen(true);
+  };
+
+  const requestDeleteCompanyPage = (page: CompanyPage) => {
+    setPendingDelete({
+      type: 'company page',
+      title: page.companyName,
+      page,
+    });
+  };
+
+  const handleDeleteCompanyPage = async (page: CompanyPage) => {
+    await deleteDoc(doc(db, 'services', page.id));
+    setSelectedCompanyPage((curr) => (curr?.id === page.id ? null : curr));
+    setCompanyPages((prev) => prev.filter((item) => item.id !== page.id));
+    showToast('ok', 'Company page deleted.');
+  };
+
+  const handleSaveCompanyPage = async (payload: CompanyPageFormPayload) => {
+    if (!user) {
+      setCompanyFormOpen(false);
+      setAccountOpen(true);
+      return;
+    }
+    setSavingCompanyPage(true);
     try {
-      const colName = svc.source === 'services' ? 'services' : 'marketListings';
-      await deleteDoc(doc(db, colName, svc.id));
-      setSelectedService((curr) => (curr?.id === svc.id && curr?.source === svc.source ? null : curr));
-      if (svc.source === 'services') {
-        setServiceDocs((prev) => prev.filter((item) => item.id !== svc.id));
-      } else {
-        setListings((prev) => prev.filter((item) => item.id !== svc.id));
+      let coverImage = payload.coverPreview || '';
+      if (payload.coverFile && payload.coverPreview) {
+        coverImage = await uploadDocumentToStorage(
+          user.uid,
+          'market-images',
+          payload.coverPreview,
+          payload.coverFile.name,
+          payload.coverFile.type
+        );
       }
-      showToast('ok', 'Service removed.');
+
+      let logoImage = payload.logoPreview || '';
+      if (payload.logoFile && payload.logoPreview) {
+        logoImage = await uploadDocumentToStorage(
+          user.uid,
+          'market-images',
+          payload.logoPreview,
+          payload.logoFile.name,
+          payload.logoFile.type
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const pageFields = {
+        recordType: 'company_page',
+        companyName: payload.companyName,
+        title: payload.companyName,
+        trade: payload.trade,
+        tagline: payload.tagline,
+        about: payload.about,
+        description: payload.about,
+        location: payload.location,
+        hours: payload.hours,
+        phone: payload.phone,
+        email: payload.email,
+        website: payload.website,
+        coverImage: coverImage || undefined,
+        logoImage: logoImage || undefined,
+        updatedAt: nowIso,
+      };
+
+      if (editingCompanyPage) {
+        await updateDoc(doc(db, 'services', editingCompanyPage.id), pageFields);
+        const updatedPage: CompanyPage = {
+          ...editingCompanyPage,
+          ...pageFields,
+        };
+        setCompanyPages((prev) =>
+          prev.map((item) => (item.id === editingCompanyPage.id ? updatedPage : item))
+        );
+        setSelectedCompanyPage((curr) =>
+          curr?.id === editingCompanyPage.id ? updatedPage : curr
+        );
+        setEditingCompanyPage(null);
+        setCompanyFormOpen(false);
+        showToast('ok', 'Company page updated.');
+      } else {
+        const ref = await addDoc(collection(db, 'services'), {
+          ...pageFields,
+          userId: user.uid,
+          createdAt: nowIso,
+        });
+        const createdPage: CompanyPage = {
+          id: ref.id,
+          userId: user.uid,
+          companyName: payload.companyName,
+          trade: payload.trade,
+          tagline: payload.tagline,
+          about: payload.about,
+          location: payload.location,
+          hours: payload.hours,
+          phone: payload.phone,
+          email: payload.email,
+          website: payload.website,
+          coverImage: coverImage || undefined,
+          logoImage: logoImage || undefined,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setCompanyPages((prev) => [createdPage, ...prev.filter((p) => p.id !== ref.id)]);
+        setCompanyFormOpen(false);
+        setActiveTab('companies');
+        setSuccessPopup({
+          heading: 'Company page live!',
+          subtitle: 'Customers can now view your backcover, company info, and contact details.',
+          title: payload.companyName,
+          actionLabel: 'View company page',
+          onAction: () => {
+            setSuccessPopup(null);
+            setSelectedCompanyPage(createdPage);
+          },
+        });
+        void loadServices();
+      }
     } catch (err: any) {
-      showToast('err', err?.message || 'Could not delete service.');
+      showToast('err', err?.message || 'Could not save company page.');
+    } finally {
+      setSavingCompanyPage(false);
+    }
+  };
+
+  const handleExecuteDelete = async () => {
+    if (!pendingDelete) return;
+    setDeletingItem(true);
+    try {
+      if (pendingDelete.type === 'listing' && pendingDelete.listing) {
+        await handleDeleteListing(pendingDelete.listing);
+      } else if (pendingDelete.type === 'service' && pendingDelete.service) {
+        await handleDeleteService(pendingDelete.service);
+      } else if (pendingDelete.type === 'company page' && pendingDelete.page) {
+        await handleDeleteCompanyPage(pendingDelete.page);
+      }
+      setPendingDelete(null);
+    } catch (err: any) {
+      showToast('err', err?.message || `Could not delete ${pendingDelete.type}.`);
+    } finally {
+      setDeletingItem(false);
     }
   };
 
@@ -1120,16 +1453,13 @@ export default function App() {
         <div className="border-t border-[#e4e6eb] pt-3">
           <p className="mb-2 text-xs font-semibold text-[#65676b]">Filters</p>
           <div className="space-y-2">
-            <label className="relative block">
-              <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
-              <input
-                type="text"
-                value={locationFilter}
-                onChange={(e) => setLocationFilter(e.target.value)}
-                placeholder="Location or area"
-                className="w-full rounded-lg border border-[#ced0d4] bg-white py-2 pr-3 pl-9 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
-              />
-            </label>
+            <LocationAutocomplete
+              value={locationFilter}
+              onChange={setLocationFilter}
+              knownLocations={knownLocations}
+              placeholder="Location or area"
+              ariaLabel="Filter services by location"
+            />
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="number"
@@ -1270,16 +1600,13 @@ export default function App() {
         <div className="border-t border-[#e4e6eb] pt-3">
           <p className="mb-2 text-xs font-semibold text-[#65676b]">Filters</p>
           <div className="space-y-2">
-            <label className="relative block">
-              <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
-              <input
-                type="text"
-                value={locationFilter}
-                onChange={(e) => setLocationFilter(e.target.value)}
-                placeholder="Location"
-                className="w-full rounded-lg border border-[#ced0d4] bg-white py-2 pr-3 pl-9 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
-              />
-            </label>
+            <LocationAutocomplete
+              value={locationFilter}
+              onChange={setLocationFilter}
+              knownLocations={knownLocations}
+              placeholder="Location"
+              ariaLabel="Filter listings by location"
+            />
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="number"
@@ -1396,6 +1723,7 @@ export default function App() {
           {[
             { id: 'browse' as const, label: 'Browse' },
             { id: 'services' as const, label: 'Services' },
+            { id: 'companies' as const, label: 'Companies' },
             { id: 'selling' as const, label: 'Selling' },
             { id: 'saved' as const, label: 'Saved' },
             { id: 'requests' as const, label: 'Requests' },
@@ -1430,9 +1758,11 @@ export default function App() {
 
       <div className="mx-auto flex w-full max-w-[1520px]">
         {/* Persistent Desktop Sidebar (pinned search & filters, scrollable list) */}
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[310px] shrink-0 flex-col overflow-hidden border-r border-[#e4e6eb] bg-white lg:flex">
-          {sidebarContent}
-        </aside>
+        {activeTab !== 'companies' && (
+          <aside className="sticky top-14 z-20 hidden h-[calc(100vh-3.5rem)] w-[310px] shrink-0 flex-col overflow-visible border-r border-[#e4e6eb] bg-white lg:flex">
+            {sidebarContent}
+          </aside>
+        )}
 
         {/* Main Content Area */}
         <main className="min-w-0 flex-1 px-4 pb-6 pt-0 sm:px-6 lg:px-8 lg:py-5">
@@ -1443,28 +1773,56 @@ export default function App() {
                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
                 <input
                   type="search"
-                  value={activeTab === 'services' ? tradeQuery : searchQuery}
+                  value={
+                    activeTab === 'services'
+                      ? tradeQuery
+                      : activeTab === 'companies'
+                        ? companySearchQuery
+                        : searchQuery
+                  }
                   onChange={(e) =>
                     activeTab === 'services'
                       ? setTradeQuery(e.target.value)
-                      : setSearchQuery(e.target.value)
+                      : activeTab === 'companies'
+                        ? setCompanySearchQuery(e.target.value)
+                        : setSearchQuery(e.target.value)
                   }
-                  placeholder={activeTab === 'services' ? 'Search work trade' : 'Search Marketplace'}
+                  placeholder={
+                    activeTab === 'services'
+                      ? 'Search work trade'
+                      : activeTab === 'companies'
+                        ? 'Search company pages'
+                        : 'Search Marketplace'
+                  }
                   className="w-full rounded-full border border-[#e4e6eb] bg-white py-2.5 pr-4 pl-10 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
                 />
               </label>
+              {activeTab !== 'companies' && (
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen(true)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#e4e6eb] bg-white px-4 text-sm font-semibold text-[#1c1e21] whitespace-nowrap shrink-0"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                  Filters
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setMobileFiltersOpen(true)}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#e4e6eb] bg-white px-4 text-sm font-semibold text-[#1c1e21] whitespace-nowrap shrink-0"
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-                Filters
-              </button>
-              <button
-                type="button"
-                onClick={activeTab === 'services' ? handleOpenAddService : handleOpenCreate}
-                aria-label={activeTab === 'services' ? 'Add company service' : 'Create new listing'}
+                onClick={
+                  activeTab === 'services'
+                    ? handleOpenAddService
+                    : activeTab === 'companies'
+                      ? handleOpenCreateCompanyPage
+                      : handleOpenCreate
+                }
+                aria-label={
+                  activeTab === 'services'
+                    ? 'Add company service'
+                    : activeTab === 'companies'
+                      ? 'Create company page'
+                      : 'Create new listing'
+                }
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1877f2] text-white"
               >
                 <Plus className="h-5 w-5" />
@@ -1474,6 +1832,7 @@ export default function App() {
               {[
                 { id: 'browse' as const, label: 'Browse' },
                 { id: 'services' as const, label: 'Services' },
+                { id: 'companies' as const, label: 'Companies' },
                 { id: 'selling' as const, label: 'Selling' },
                 { id: 'saved' as const, label: 'Saved' },
                 { id: 'requests' as const, label: 'Requests' },
@@ -1511,8 +1870,22 @@ export default function App() {
             </div>
           )}
 
-          {/* SERVICES BY WORK TRADE VIEW */}
-          {activeTab === 'services' ? (
+          {/* COMPANY PAGES VIEW */}
+          {activeTab === 'companies' ? (
+            <CompanyPagesView
+              pages={companyPages}
+              loading={loadingServices}
+              error={servicesError}
+              searchQuery={companySearchQuery}
+              onSearchQueryChange={setCompanySearchQuery}
+              onSelectPage={setSelectedCompanyPage}
+              onOpenCreate={handleOpenCreateCompanyPage}
+              onRefresh={() => void loadServices()}
+              currentUserId={user?.uid}
+              onEditPage={handleOpenEditCompanyPage}
+              onDeletePage={requestDeleteCompanyPage}
+            />
+          ) : activeTab === 'services' ? (
             <ServicesView
               services={filteredServices}
               allServices={allCompanyServices}
@@ -1952,6 +2325,27 @@ export default function App() {
                         >
                           <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
                         </button>
+
+                        {user && item.userId === user.uid && activeTab === 'selling' && (
+                          <div className="flex items-center gap-1.5 border-t border-[#e4e6eb] px-3 py-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditListing(item)}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-[#e7f3ff] py-1.5 text-xs font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestDeleteListing(item)}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-red-50 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Delete
+                            </button>
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -2025,7 +2419,7 @@ export default function App() {
             className="fixed inset-0 bg-black/40"
             onClick={() => setMobileFiltersOpen(false)}
           />
-          <div className="relative z-10 flex h-full w-[300px] max-w-[88vw] flex-col overflow-hidden bg-white shadow-xl">
+          <div className="relative z-10 flex h-full w-[300px] max-w-[88vw] flex-col overflow-visible bg-white shadow-xl">
             <div className="flex shrink-0 justify-end px-4 pt-3">
               <button
                 type="button"
@@ -2132,21 +2526,31 @@ export default function App() {
 
               <div className="mt-auto space-y-3 pt-2">
                 {user && selectedListing.userId === user.uid ? (
-                  <div className="flex flex-wrap gap-2.5">
+                  <div className="space-y-2">
+                    <div className="flex gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditListing(selectedListing)}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1877f2] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#166fe5]"
+                      >
+                        <Pencil className="h-4 w-4" />
+                        Edit listing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => requestDeleteListing(selectedListing)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-100"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Delete
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => void handleToggleListingStatus(selectedListing)}
-                      className="flex-1 rounded-lg bg-[#e7f3ff] px-4 py-2.5 text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
+                      className="w-full rounded-lg bg-[#e7f3ff] px-4 py-2 text-xs font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
                     >
                       {selectedListing.status === 'sold' ? 'Mark as available' : 'Mark as sold'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteListing(selectedListing)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-100"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      Delete
                     </button>
                   </div>
                 ) : (
@@ -2186,31 +2590,77 @@ export default function App() {
           currency={currency}
           onClose={() => setSelectedService(null)}
           onToggleSave={() => toggleSaveService(selectedService)}
+          onEdit={() => handleOpenEditService(selectedService)}
           onToggleAvailability={() => void handleToggleServiceAvailability(selectedService)}
-          onDelete={() => void handleDeleteService(selectedService)}
+          onDelete={() => requestDeleteService(selectedService)}
           onSendHireRequest={(msg) => handleSendHireRequest(selectedService, msg)}
           sendingRequest={sendingServiceRequest}
         />
       )}
 
-      {/* ADD COMPANY SERVICE MODAL */}
+      {/* COMPANY PAGE DETAIL MODAL */}
+      {selectedCompanyPage && (
+        <CompanyPageDetailModal
+          page={selectedCompanyPage}
+          isOwner={Boolean(user && selectedCompanyPage.userId && selectedCompanyPage.userId === user.uid)}
+          services={allCompanyServices.filter(
+            (svc) =>
+              (selectedCompanyPage.userId && svc.userId === selectedCompanyPage.userId) ||
+              svc.companyName.toLowerCase() === selectedCompanyPage.companyName.toLowerCase()
+          )}
+          currency={currency}
+          onClose={() => setSelectedCompanyPage(null)}
+          onEdit={() => handleOpenEditCompanyPage(selectedCompanyPage)}
+          onDelete={() => requestDeleteCompanyPage(selectedCompanyPage)}
+          onSelectService={(svc) => {
+            setSelectedCompanyPage(null);
+            setSelectedService(svc);
+          }}
+        />
+      )}
+
+      {/* CREATE / EDIT COMPANY PAGE MODAL */}
+      {companyFormOpen && (
+        <CompanyPageFormModal
+          defaultEmail={user?.email || ''}
+          editingPage={editingCompanyPage}
+          knownLocations={knownLocations}
+          saving={savingCompanyPage}
+          onClose={() => {
+            setEditingCompanyPage(null);
+            setCompanyFormOpen(false);
+          }}
+          onSubmit={handleSaveCompanyPage}
+          onError={(msg) => showToast('err', msg)}
+        />
+      )}
+
+      {/* ADD / EDIT COMPANY SERVICE MODAL */}
       {addServiceOpen && (
         <AddServiceModal
           defaultEmail={user?.email || ''}
           defaultTrade={selectedTrade !== 'all' ? selectedTrade : undefined}
+          editingService={editingService}
+          knownLocations={knownLocations}
           currency={currency}
           publishing={publishingService}
-          onClose={() => setAddServiceOpen(false)}
+          onClose={() => {
+            setEditingService(null);
+            setAddServiceOpen(false);
+          }}
           onSubmit={handlePublishService}
           onError={(msg) => showToast('err', msg)}
         />
       )}
 
-      {/* CREATE NEW LISTING MODAL */}
+      {/* CREATE / EDIT LISTING MODAL */}
       {createOpen && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setCreateOpen(false)}
+          onClick={() => {
+            resetCreateForm();
+            setCreateOpen(false);
+          }}
         >
           <form
             onSubmit={handlePublishListing}
@@ -2219,11 +2669,14 @@ export default function App() {
           >
             <div className="mb-5 flex items-center justify-between border-b border-[#e4e6eb] pb-3.5">
               <h2 className="font-display text-xl font-bold text-[#1c1e21]">
-                Create new listing
+                {editingListing ? 'Edit listing' : 'Create new listing'}
               </h2>
               <button
                 type="button"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => {
+                  resetCreateForm();
+                  setCreateOpen(false);
+                }}
                 aria-label="Close modal"
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e4e6eb] text-[#1c1e21]"
               >
@@ -2324,12 +2777,13 @@ export default function App() {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#65676b]">Location</label>
-                  <input
-                    type="text"
+                  <LocationAutocomplete
                     value={newLocation}
-                    onChange={(e) => setNewLocation(e.target.value)}
+                    onChange={setNewLocation}
+                    knownLocations={knownLocations}
                     placeholder="City or neighborhood"
-                    className="w-full rounded-lg border border-[#ced0d4] px-3 py-2.5 text-sm outline-none focus:border-[#1877f2]"
+                    ariaLabel="Listing location"
+                    inputClassName="py-2.5"
                   />
                 </div>
               </div>
@@ -2348,7 +2802,10 @@ export default function App() {
               <div className="flex justify-end gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => setCreateOpen(false)}
+                  onClick={() => {
+                    resetCreateForm();
+                    setCreateOpen(false);
+                  }}
                   className="rounded-lg bg-[#e4e6eb] px-4 py-2.5 text-sm font-semibold text-[#1c1e21] transition hover:bg-[#d8dadf]"
                 >
                   Cancel
@@ -2359,7 +2816,7 @@ export default function App() {
                   className="inline-flex items-center gap-2 rounded-lg bg-[#1877f2] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#166fe5] disabled:opacity-50"
                 >
                   {publishing && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Publish listing
+                  {editingListing ? 'Save changes' : 'Publish listing'}
                 </button>
               </div>
             </div>
@@ -2530,6 +2987,31 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* SERIOUS DELETE CONFIRMATION POP-UP */}
+      {pendingDelete && (
+        <DeleteConfirmModal
+          itemType={pendingDelete.type}
+          itemTitle={pendingDelete.title}
+          deleting={deletingItem}
+          onConfirm={() => void handleExecuteDelete()}
+          onCancel={() => {
+            if (!deletingItem) setPendingDelete(null);
+          }}
+        />
+      )}
+
+      {/* CONGRATULATION POP-UP */}
+      {successPopup && (
+        <SuccessPopup
+          heading={successPopup.heading}
+          subtitle={successPopup.subtitle}
+          title={successPopup.title}
+          actionLabel={successPopup.actionLabel}
+          onAction={successPopup.onAction}
+          onClose={() => setSuccessPopup(null)}
+        />
       )}
 
       {/* TOAST FEEDBACK */}
