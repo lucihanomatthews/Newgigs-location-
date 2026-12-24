@@ -29,6 +29,30 @@ import {
 } from 'lucide-react';
 import marketplaceBanner from './assets/images/newgigs_marketplace_banner_1798102210728.jpg';
 import {
+  AddServiceModal,
+  ServiceDetailModal,
+  ServicesView,
+  ServiceThumbnail,
+  type AddServicePayload,
+} from './components/ServicesView';
+import {
+  WORK_TRADES,
+  getWorkTradeIcon,
+  matchesWorkTradeQuery,
+  normalizeServiceRecord,
+  type CompanyService,
+  type HireRequestItem,
+} from './lib/workTrades';
+import {
+  SUPPORTED_CURRENCIES,
+  buildCurrencyInfo,
+  detectUserCurrency,
+  formatMoney,
+  formatServiceRate,
+  saveCurrencyOverride,
+  type CurrencyInfo,
+} from './lib/currency';
+import {
   checkSupabaseConnection,
   ensureSupabaseClient,
   supabaseHost,
@@ -88,8 +112,10 @@ interface MarketplaceRequest {
   updatedAt?: string;
 }
 
-type NavTab = 'browse' | 'selling' | 'saved' | 'requests';
+type NavTab = 'browse' | 'services' | 'selling' | 'saved' | 'requests';
 type SortOption = 'newest' | 'price_asc' | 'price_desc';
+type ServiceSortOption = 'newest' | 'rate_asc' | 'rate_desc' | 'company_asc';
+type RequestFilter = 'all' | 'items' | 'services';
 
 const CATEGORIES = [
   { id: 'all', label: 'Browse all', icon: Store },
@@ -106,6 +132,7 @@ const CATEGORIES = [
 const CONDITIONS = ['New', 'Like New', 'Good', 'Fair'] as const;
 
 const SAVED_STORAGE_KEY = 'newgigs_saved_listing_ids';
+const SAVED_SERVICES_KEY = 'newgigs_saved_service_ids';
 
 function parseNumericPrice(listing: MarketplaceListing): number {
   if (typeof listing.price === 'number' && Number.isFinite(listing.price)) return listing.price;
@@ -114,7 +141,7 @@ function parseNumericPrice(listing: MarketplaceListing): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function formatListingPrice(listing: MarketplaceListing): string {
+function formatListingPrice(listing: MarketplaceListing, currency: CurrencyInfo): string {
   const num = parseNumericPrice(listing);
   if (listing.category === 'Free Stuff' || (num === 0 && !listing.priceOrReward && !listing.price)) {
     return 'Free';
@@ -122,9 +149,8 @@ function formatListingPrice(listing: MarketplaceListing): string {
   if (typeof listing.priceOrReward === 'string' && listing.priceOrReward.trim()) {
     const trimmed = listing.priceOrReward.trim();
     if (/^free$/i.test(trimmed)) return 'Free';
-    return /[^0-9.,\s]/.test(trimmed) ? trimmed : `$${num.toLocaleString()}`;
   }
-  return num === 0 ? 'Free' : `$${num.toLocaleString()}`;
+  return num === 0 ? 'Free' : formatMoney(num, currency);
 }
 
 function formatRelativeDate(iso?: string): string {
@@ -207,6 +233,7 @@ export default function App() {
   const [connError, setConnError] = useState('');
   const [activeHost, setActiveHost] = useState(supabaseHost || '');
   const [user, setUser] = useState<AppAuthUser | null>(auth.currentUser);
+  const [currency, setCurrency] = useState<CurrencyInfo>(() => detectUserCurrency());
 
   // Navigation & filter states
   const [activeTab, setActiveTab] = useState<NavTab>('browse');
@@ -218,11 +245,21 @@ export default function App() {
   const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
+  // Services by work trade filter states
+  const [selectedTrade, setSelectedTrade] = useState<string>('all');
+  const [tradeQuery, setTradeQuery] = useState('');
+  const [serviceSortBy, setServiceSortBy] = useState<ServiceSortOption>('newest');
+  const [requestsFilter, setRequestsFilter] = useState<RequestFilter>('all');
+
   // Live Supabase data
   const [listings, setListings] = useState<MarketplaceListing[]>([]);
   const [loadingListings, setLoadingListings] = useState(true);
   const [listingsError, setListingsError] = useState('');
+  const [serviceDocs, setServiceDocs] = useState<CompanyService[]>([]);
+  const [loadingServices, setLoadingServices] = useState(true);
+  const [servicesError, setServicesError] = useState('');
   const [requests, setRequests] = useState<MarketplaceRequest[]>([]);
+  const [hireRequests, setHireRequests] = useState<HireRequestItem[]>([]);
   const [loadingRequests, setLoadingRequests] = useState(false);
 
   // Saved IDs (local UI preference)
@@ -235,10 +272,23 @@ export default function App() {
       return [];
     }
   });
+  const [savedServiceIds, setSavedServiceIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_SERVICES_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Modals
   const [selectedListing, setSelectedListing] = useState<MarketplaceListing | null>(null);
+  const [selectedService, setSelectedService] = useState<CompanyService | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [addServiceOpen, setAddServiceOpen] = useState(false);
+  const [publishingService, setPublishingService] = useState(false);
+  const [sendingServiceRequest, setSendingServiceRequest] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -308,12 +358,18 @@ export default function App() {
     return () => unsub();
   }, [verifyConnection]);
 
-  // Persist saved listing IDs
+  // Persist saved listing & service IDs
   useEffect(() => {
     try {
       localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedIds));
     } catch {}
   }, [savedIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_SERVICES_KEY, JSON.stringify(savedServiceIds));
+    } catch {}
+  }, [savedServiceIds]);
 
   const loadListings = useCallback(async () => {
     setLoadingListings(true);
@@ -343,19 +399,56 @@ export default function App() {
     return () => unsub();
   }, [loadListings]);
 
+  const loadServices = useCallback(async () => {
+    setLoadingServices(true);
+    setServicesError('');
+    try {
+      const snap = await getDocs(collection(db, 'services'));
+      const mapped = snap.docs
+        .map((d) => normalizeServiceRecord(d.id, d.data() || {}, 'services'))
+        .filter((item): item is CompanyService => Boolean(item));
+      setServiceDocs(mapped);
+    } catch (err: any) {
+      setServicesError(err?.message || 'Could not load company services from Supabase.');
+    } finally {
+      setLoadingServices(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadServices();
+    const unsub = onSnapshot(collection(db, 'services'), (snap) => {
+      const mapped = snap.docs
+        .map((d) => normalizeServiceRecord(d.id, d.data() || {}, 'services'))
+        .filter((item): item is CompanyService => Boolean(item));
+      setServiceDocs(mapped);
+      setLoadingServices(false);
+    });
+    return () => unsub();
+  }, [loadServices]);
+
   const loadRequests = useCallback(async () => {
     if (!user) {
       setRequests([]);
+      setHireRequests([]);
       return;
     }
     setLoadingRequests(true);
     try {
-      const snap = await getDocs(collection(db, 'marketRequests'));
-      const mapped = snap.docs
+      const [marketSnap, hireSnap] = await Promise.all([
+        getDocs(collection(db, 'marketRequests')),
+        getDocs(collection(db, 'hireRequests')),
+      ]);
+      const mappedMarket = marketSnap.docs
         .map((d) => ({ id: d.id, ...(d.data() || {}) }) as MarketplaceRequest)
         .filter((r) => r.ownerId === user.uid || r.buyerId === user.uid)
         .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-      setRequests(mapped);
+      const mappedHire = hireSnap.docs
+        .map((d) => ({ id: d.id, ...(d.data() || {}) }) as HireRequestItem)
+        .filter((r) => r.serviceProviderId === user.uid || r.clientId === user.uid)
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      setRequests(mappedMarket);
+      setHireRequests(mappedHire);
     } catch {} finally {
       setLoadingRequests(false);
     }
@@ -364,17 +457,28 @@ export default function App() {
   useEffect(() => {
     if (!user) {
       setRequests([]);
+      setHireRequests([]);
       return;
     }
     void loadRequests();
-    const unsub = onSnapshot(collection(db, 'marketRequests'), (snap) => {
+    const unsubMarket = onSnapshot(collection(db, 'marketRequests'), (snap) => {
       const mapped = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() || {}) }) as MarketplaceRequest)
         .filter((r) => r.ownerId === user.uid || r.buyerId === user.uid)
         .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
       setRequests(mapped);
     });
-    return () => unsub();
+    const unsubHire = onSnapshot(collection(db, 'hireRequests'), (snap) => {
+      const mapped = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() || {}) }) as HireRequestItem)
+        .filter((r) => r.serviceProviderId === user.uid || r.clientId === user.uid)
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      setHireRequests(mapped);
+    });
+    return () => {
+      unsubMarket();
+      unsubHire();
+    };
   }, [user, loadRequests]);
 
   const toggleSave = (id: string) => {
@@ -382,6 +486,16 @@ export default function App() {
       const exists = prev.includes(id);
       const next = exists ? prev.filter((x) => x !== id) : [id, ...prev];
       showToast('ok', exists ? 'Removed from saved items.' : 'Saved to your list.');
+      return next;
+    });
+  };
+
+  const toggleSaveService = (svc: CompanyService) => {
+    const key = `${svc.source}:${svc.id}`;
+    setSavedServiceIds((prev) => {
+      const exists = prev.includes(key);
+      const next = exists ? prev.filter((x) => x !== key) : [key, ...prev];
+      showToast('ok', exists ? 'Removed from saved services.' : 'Service saved.');
       return next;
     });
   };
@@ -434,6 +548,92 @@ export default function App() {
 
     return list;
   }, [listings, activeTab, user, savedIds, selectedCategory, searchQuery, locationFilter, minPrice, maxPrice, sortBy]);
+
+  // Combine Supabase `services` rows and `marketListings` tagged as Services
+  const allCompanyServices = useMemo(() => {
+    const marketServices = listings
+      .filter((item) => item.category === 'Services')
+      .map((item) => normalizeServiceRecord(item.id, item as Record<string, any>, 'marketListings'))
+      .filter((item): item is CompanyService => Boolean(item));
+    return [...serviceDocs, ...marketServices];
+  }, [serviceDocs, listings]);
+
+  const availableTrades = useMemo(() => {
+    const counts = new Map<string, number>();
+    WORK_TRADES.forEach((t) => counts.set(t.id, 0));
+
+    allCompanyServices.forEach((svc) => {
+      const standard = WORK_TRADES.find(
+        (t) => t.id.toLowerCase() === svc.trade.toLowerCase() || t.label.toLowerCase() === svc.trade.toLowerCase()
+      );
+      const key = standard ? standard.id : svc.trade;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+
+    const list: Array<{ id: string; label: string; count: number }> = [];
+    counts.forEach((count, key) => {
+      const standard = WORK_TRADES.find((t) => t.id === key);
+      list.push({ id: key, label: standard ? standard.label : key, count });
+    });
+
+    // Show trades with live services first, keeping standard trade order within each group
+    return list.sort((a, b) => {
+      if (a.count > 0 && b.count === 0) return -1;
+      if (a.count === 0 && b.count > 0) return 1;
+      return b.count - a.count;
+    });
+  }, [allCompanyServices]);
+
+  const filteredServices = useMemo(() => {
+    const loc = locationFilter.trim().toLowerCase();
+    const min = minPrice.trim() === '' ? null : Number(minPrice);
+    const max = maxPrice.trim() === '' ? null : Number(maxPrice);
+
+    let list = [...allCompanyServices];
+
+    if (selectedTrade !== 'all') {
+      list = list.filter((svc) => svc.trade.toLowerCase() === selectedTrade.toLowerCase());
+    }
+
+    if (tradeQuery.trim()) {
+      list = list.filter((svc) => matchesWorkTradeQuery(svc, tradeQuery));
+    }
+
+    if (loc) {
+      list = list.filter(
+        (svc) =>
+          svc.location.toLowerCase().includes(loc) ||
+          (svc.serviceArea || '').toLowerCase().includes(loc)
+      );
+    }
+
+    if (min !== null && Number.isFinite(min)) {
+      list = list.filter((svc) => svc.rateAmount >= min);
+    }
+
+    if (max !== null && Number.isFinite(max)) {
+      list = list.filter((svc) => svc.rateAmount <= max);
+    }
+
+    list.sort((a, b) => {
+      if (serviceSortBy === 'rate_asc') return a.rateAmount - b.rateAmount;
+      if (serviceSortBy === 'rate_desc') return b.rateAmount - a.rateAmount;
+      if (serviceSortBy === 'company_asc') return a.companyName.localeCompare(b.companyName);
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    });
+
+    return list;
+  }, [allCompanyServices, selectedTrade, tradeQuery, locationFilter, minPrice, maxPrice, serviceSortBy]);
+
+  const browseTradeMatchCount = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q || activeTab !== 'browse') return 0;
+    return allCompanyServices.filter((svc) => matchesWorkTradeQuery(svc, q)).length;
+  }, [allCompanyServices, searchQuery, activeTab]);
+
+  const savedCompanyServices = useMemo(() => {
+    return allCompanyServices.filter((svc) => savedServiceIds.includes(`${svc.source}:${svc.id}`));
+  }, [allCompanyServices, savedServiceIds]);
 
   const handleSelectImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -504,8 +704,8 @@ export default function App() {
         userId: user.uid,
         title: newTitle.trim(),
         price: parsedPrice,
-        priceOrReward: parsedPrice === 0 ? 'Free' : `$${parsedPrice.toLocaleString()}`,
-        currencyCode: 'USD',
+        priceOrReward: parsedPrice === 0 ? 'Free' : formatMoney(parsedPrice, currency),
+        currencyCode: currency.code,
         category: newCategory,
         condition: newCondition,
         location: newLocation.trim() || 'Local pickup',
@@ -577,7 +777,7 @@ export default function App() {
       await addDoc(collection(db, 'marketRequests'), {
         listingId: selectedListing.id,
         listingTitle: selectedListing.title,
-        listingPrice: formatListingPrice(selectedListing),
+        listingPrice: formatListingPrice(selectedListing, currency),
         listingImage: selectedListing.images?.[0] || '',
         ownerId: selectedListing.userId || '',
         ownerName: selectedListing.providerName || 'Seller',
@@ -611,6 +811,176 @@ export default function App() {
       showToast('ok', decision === 'accepted' ? 'Request accepted.' : 'Request declined.');
     } catch (err: any) {
       showToast('err', err?.message || 'Could not update request.');
+    }
+  };
+
+  const handleOpenAddService = () => {
+    if (!user) {
+      setAuthMessage({ type: 'err', text: 'Sign in to add your company service on NewGiGs.' });
+      setAccountOpen(true);
+      return;
+    }
+    setAddServiceOpen(true);
+  };
+
+  const handlePublishService = async (payload: AddServicePayload) => {
+    if (!user) {
+      setAddServiceOpen(false);
+      setAccountOpen(true);
+      return;
+    }
+    setPublishingService(true);
+    try {
+      let imageUrls: string[] = [];
+      if (payload.imageFile && payload.imagePreview) {
+        const uploadedUrl = await uploadDocumentToStorage(
+          user.uid,
+          'market-images',
+          payload.imagePreview,
+          payload.imageFile.name,
+          payload.imageFile.type
+        );
+        imageUrls = [uploadedUrl];
+      }
+
+      const nowIso = new Date().toISOString();
+      const rateUnitClean = payload.rateUnit === 'quote' ? '' : payload.rateUnit;
+      const rateDisplay =
+        payload.rateUnit === 'quote' || payload.rateAmount <= 0
+          ? 'Quote'
+          : `${formatMoney(payload.rateAmount, currency)}${rateUnitClean}`;
+
+      await addDoc(collection(db, 'services'), {
+        userId: user.uid,
+        companyName: payload.companyName,
+        title: payload.title,
+        trade: payload.trade,
+        workTrade: payload.trade,
+        category: payload.trade,
+        rate: payload.rateAmount,
+        rateUnit: rateUnitClean,
+        rateDisplay,
+        currencyCode: currency.code,
+        location: payload.location,
+        serviceArea: payload.location,
+        phone: payload.phone,
+        email: payload.email || user.email || '',
+        contact: payload.email || payload.phone || user.email || '',
+        description: payload.description,
+        images: imageUrls,
+        available: true,
+        status: 'available',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      setAddServiceOpen(false);
+      setActiveTab('services');
+      setSelectedTrade('all');
+      showToast('ok', `${payload.companyName} is now listed under ${payload.trade}.`);
+      await loadServices();
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not publish company service.');
+    } finally {
+      setPublishingService(false);
+    }
+  };
+
+  const handleDeleteService = async (svc: CompanyService) => {
+    try {
+      const colName = svc.source === 'services' ? 'services' : 'marketListings';
+      await deleteDoc(doc(db, colName, svc.id));
+      setSelectedService((curr) => (curr?.id === svc.id && curr?.source === svc.source ? null : curr));
+      if (svc.source === 'services') {
+        setServiceDocs((prev) => prev.filter((item) => item.id !== svc.id));
+      } else {
+        setListings((prev) => prev.filter((item) => item.id !== svc.id));
+      }
+      showToast('ok', 'Service removed.');
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not delete service.');
+    }
+  };
+
+  const handleToggleServiceAvailability = async (svc: CompanyService) => {
+    const nextAvailable = !svc.available;
+    const colName = svc.source === 'services' ? 'services' : 'marketListings';
+    try {
+      await updateDoc(doc(db, colName, svc.id), {
+        available: nextAvailable,
+        status: nextAvailable ? 'available' : svc.source === 'services' ? 'unavailable' : 'sold',
+        updatedAt: new Date().toISOString(),
+      });
+      setSelectedService((curr) =>
+        curr?.id === svc.id && curr?.source === svc.source ? { ...curr, available: nextAvailable } : curr
+      );
+      if (svc.source === 'services') {
+        setServiceDocs((prev) =>
+          prev.map((item) => (item.id === svc.id ? { ...item, available: nextAvailable } : item))
+        );
+      } else {
+        setListings((prev) =>
+          prev.map((item) =>
+            item.id === svc.id ? { ...item, status: nextAvailable ? 'available' : 'sold' } : item
+          )
+        );
+      }
+      showToast('ok', nextAvailable ? 'Service marked available.' : 'Service marked unavailable.');
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not update availability.');
+    }
+  };
+
+  const handleSendHireRequest = async (svc: CompanyService, message: string) => {
+    if (!user) {
+      setSelectedService(null);
+      setAuthMessage({ type: 'err', text: 'Sign in to request a quote from a service company.' });
+      setAccountOpen(true);
+      return;
+    }
+    if (!message.trim()) {
+      showToast('err', 'Please describe the job you need done.');
+      return;
+    }
+    setSendingServiceRequest(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await addDoc(collection(db, 'hireRequests'), {
+        serviceId: svc.id,
+        serviceTitle: svc.title,
+        companyName: svc.companyName,
+        trade: svc.trade,
+        serviceImage: svc.images[0] || '',
+        serviceProviderId: svc.userId || '',
+        clientId: user.uid,
+        clientName: user.displayName || user.email?.split('@')[0] || 'Client',
+        clientEmail: user.email || '',
+        message: message.trim(),
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      showToast('ok', `Service request sent to ${svc.companyName}.`);
+      await loadRequests();
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not send service request.');
+    } finally {
+      setSendingServiceRequest(false);
+    }
+  };
+
+  const handleRespondHireRequest = async (reqItem: HireRequestItem, decision: 'accepted' | 'rejected') => {
+    try {
+      await updateDoc(doc(db, 'hireRequests', reqItem.id), {
+        status: decision,
+        updatedAt: new Date().toISOString(),
+      });
+      setHireRequests((prev) =>
+        prev.map((r) => (r.id === reqItem.id ? { ...r, status: decision } : r))
+      );
+      showToast('ok', decision === 'accepted' ? 'Service request accepted.' : 'Service request declined.');
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not update service request.');
     }
   };
 
@@ -694,92 +1064,256 @@ export default function App() {
     setSortBy('newest');
   };
 
-  const sidebarContent = (
-    <div className="flex h-full flex-col gap-5">
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-2xl font-bold tracking-tight text-[#1c1e21]">
-            Marketplace
-          </h2>
+  const clearServiceFilters = () => {
+    setTradeQuery('');
+    setSelectedTrade('all');
+    setLocationFilter('');
+    setMinPrice('');
+    setMaxPrice('');
+    setServiceSortBy('newest');
+  };
+
+  const hasServiceFilters = Boolean(
+    tradeQuery.trim() || selectedTrade !== 'all' || locationFilter.trim() || minPrice.trim() || maxPrice.trim()
+  );
+
+  const sidebarContent = activeTab === 'services' ? (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Permanently pinned search bar & filters */}
+      <div className="shrink-0 space-y-4 border-b border-[#e4e6eb] bg-white p-4 pb-3.5">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-2xl font-bold tracking-tight text-[#1c1e21]">
+              Services
+            </h2>
+            <button
+              type="button"
+              onClick={() => void loadServices()}
+              title="Refresh services"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e4e6eb] text-[#1c1e21] transition hover:bg-[#d8dadf]"
+            >
+              <RefreshCw className={`h-4 w-4 ${loadingServices ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <label className="relative block">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
+            <input
+              type="search"
+              value={tradeQuery}
+              onChange={(e) => setTradeQuery(e.target.value)}
+              placeholder="Search by work trade"
+              className="w-full rounded-full bg-[#f0f2f5] py-2.5 pr-4 pl-10 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none transition focus:ring-2 focus:ring-[#1877f2]"
+            />
+          </label>
+
           <button
             type="button"
-            onClick={() => void loadListings()}
-            title="Refresh listings"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e4e6eb] text-[#1c1e21] transition hover:bg-[#d8dadf]"
+            onClick={handleOpenAddService}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#e7f3ff] px-4 py-2.5 text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe] whitespace-nowrap shrink-0"
           >
-            <RefreshCw className={`h-4 w-4 ${loadingListings ? 'animate-spin' : ''}`} />
+            <Plus className="h-4 w-4" />
+            Add company service
           </button>
         </div>
 
-        <label className="relative block">
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (activeTab === 'requests') setActiveTab('browse');
-            }}
-            placeholder="Search Marketplace"
-            className="w-full rounded-full bg-[#f0f2f5] py-2.5 pr-4 pl-10 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none transition focus:ring-2 focus:ring-[#1877f2]"
-          />
-        </label>
-
-        <button
-          type="button"
-          onClick={handleOpenCreate}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#e7f3ff] px-4 py-2.5 text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe] whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          Create new listing
-        </button>
-      </div>
-
-      <div className="border-t border-[#e4e6eb] pt-4">
-        <p className="mb-2 text-xs font-semibold text-[#65676b]">Filters</p>
-        <div className="space-y-2.5">
-          <label className="relative block">
-            <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
-            <input
-              type="text"
-              value={locationFilter}
-              onChange={(e) => setLocationFilter(e.target.value)}
-              placeholder="Location"
-              className="w-full rounded-lg border border-[#ced0d4] bg-white py-2 pr-3 pl-9 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="number"
-              min="0"
-              value={minPrice}
-              onChange={(e) => setMinPrice(e.target.value)}
-              placeholder="Min $"
-              className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm tabular-nums text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
-            />
-            <input
-              type="number"
-              min="0"
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
-              placeholder="Max $"
-              className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm tabular-nums text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
-            />
+        <div className="border-t border-[#e4e6eb] pt-3">
+          <p className="mb-2 text-xs font-semibold text-[#65676b]">Filters</p>
+          <div className="space-y-2">
+            <label className="relative block">
+              <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
+              <input
+                type="text"
+                value={locationFilter}
+                onChange={(e) => setLocationFilter(e.target.value)}
+                placeholder="Location or area"
+                className="w-full rounded-lg border border-[#ced0d4] bg-white py-2 pr-3 pl-9 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                min="0"
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                placeholder={`Min ${currency.symbol}`}
+                className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm tabular-nums text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
+              />
+              <input
+                type="number"
+                min="0"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                placeholder={`Max ${currency.symbol}`}
+                className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm tabular-nums text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
+              />
+            </div>
+            <select
+              value={serviceSortBy}
+              onChange={(e) => setServiceSortBy(e.target.value as ServiceSortOption)}
+              aria-label="Sort services"
+              className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm text-[#1c1e21] outline-none focus:border-[#1877f2]"
+            >
+              <option value="newest">Sort: Newest first</option>
+              <option value="rate_asc">Sort: Rate low to high</option>
+              <option value="rate_desc">Sort: Rate high to low</option>
+              <option value="company_asc">Sort: Company A–Z</option>
+            </select>
           </div>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
-            aria-label="Sort listings"
-            className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm text-[#1c1e21] outline-none focus:border-[#1877f2]"
-          >
-            <option value="newest">Sort: Newest first</option>
-            <option value="price_asc">Sort: Price low to high</option>
-            <option value="price_desc">Sort: Price high to low</option>
-          </select>
         </div>
       </div>
 
-      <div className="border-t border-[#e4e6eb] pt-4">
+      {/* Scrollable Work Trades List */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 pt-3">
+        <p className="mb-2 text-xs font-semibold text-[#65676b]">Work trades</p>
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedTrade('all');
+              setMobileFiltersOpen(false);
+            }}
+            className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition ${
+              selectedTrade === 'all'
+                ? 'bg-[#e7f3ff] text-[#1877f2]'
+                : 'text-[#1c1e21] hover:bg-[#f0f2f5]'
+            }`}
+          >
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                selectedTrade === 'all' ? 'bg-[#1877f2] text-white' : 'bg-[#e4e6eb] text-[#1c1e21]'
+              }`}
+            >
+              <Briefcase className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1 truncate">All trades</span>
+            <span className="text-xs text-[#65676b] tabular-nums">{allCompanyServices.length}</span>
+          </button>
+
+          {availableTrades.map((trade) => {
+            const Icon = getWorkTradeIcon(trade.id);
+            const isActive = selectedTrade === trade.id;
+            return (
+              <button
+                key={trade.id}
+                type="button"
+                onClick={() => {
+                  setSelectedTrade(trade.id);
+                  setMobileFiltersOpen(false);
+                }}
+                className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition ${
+                  isActive
+                    ? 'bg-[#e7f3ff] text-[#1877f2]'
+                    : 'text-[#1c1e21] hover:bg-[#f0f2f5]'
+                }`}
+              >
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                    isActive ? 'bg-[#1877f2] text-white' : 'bg-[#e4e6eb] text-[#1c1e21]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{trade.label}</span>
+                {trade.count > 0 && (
+                  <span className="text-xs text-[#65676b] tabular-nums">{trade.count}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  ) : (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Permanently pinned search bar & filters */}
+      <div className="shrink-0 space-y-4 border-b border-[#e4e6eb] bg-white p-4 pb-3.5">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-2xl font-bold tracking-tight text-[#1c1e21]">
+              Marketplace
+            </h2>
+            <button
+              type="button"
+              onClick={() => void loadListings()}
+              title="Refresh listings"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e4e6eb] text-[#1c1e21] transition hover:bg-[#d8dadf]"
+            >
+              <RefreshCw className={`h-4 w-4 ${loadingListings ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <label className="relative block">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (activeTab === 'requests') setActiveTab('browse');
+              }}
+              placeholder="Search Marketplace"
+              className="w-full rounded-full bg-[#f0f2f5] py-2.5 pr-4 pl-10 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none transition focus:ring-2 focus:ring-[#1877f2]"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={handleOpenCreate}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#e7f3ff] px-4 py-2.5 text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe] whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            Create new listing
+          </button>
+        </div>
+
+        <div className="border-t border-[#e4e6eb] pt-3">
+          <p className="mb-2 text-xs font-semibold text-[#65676b]">Filters</p>
+          <div className="space-y-2">
+            <label className="relative block">
+              <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
+              <input
+                type="text"
+                value={locationFilter}
+                onChange={(e) => setLocationFilter(e.target.value)}
+                placeholder="Location"
+                className="w-full rounded-lg border border-[#ced0d4] bg-white py-2 pr-3 pl-9 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                min="0"
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                placeholder={`Min ${currency.symbol}`}
+                className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm tabular-nums text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
+              />
+              <input
+                type="number"
+                min="0"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                placeholder={`Max ${currency.symbol}`}
+                className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm tabular-nums text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
+              />
+            </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              aria-label="Sort listings"
+              className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm text-[#1c1e21] outline-none focus:border-[#1877f2]"
+            >
+              <option value="newest">Sort: Newest first</option>
+              <option value="price_asc">Sort: Price low to high</option>
+              <option value="price_desc">Sort: Price high to low</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Scrollable Categories List */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 pt-3">
         <p className="mb-2 text-xs font-semibold text-[#65676b]">Categories</p>
         <div className="space-y-1">
           {CATEGORIES.map((cat) => {
@@ -790,8 +1324,13 @@ export default function App() {
                 key={cat.id}
                 type="button"
                 onClick={() => {
-                  setActiveTab('browse');
-                  setSelectedCategory(cat.id);
+                  if (cat.id === 'Services') {
+                    setActiveTab('services');
+                    setSelectedTrade('all');
+                  } else {
+                    setActiveTab('browse');
+                    setSelectedCategory(cat.id);
+                  }
                   setMobileFiltersOpen(false);
                 }}
                 className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition ${
@@ -816,25 +1355,22 @@ export default function App() {
     </div>
   );
 
-  // Render exact 5-second NewGiGs splash screen
+  // Render exact 5-second NewGiGs splash screen (white background, wordmark only, no logo)
   if (showSplash) {
     return (
       <div
-        className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#1877f2] px-6 text-white ${
+        className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6 text-[#1877f2] ${
           splashFading ? 'splash-exit' : ''
         }`}
         role="status"
         aria-label="Loading NewGiGs"
       >
-        <div className="splash-wordmark flex flex-col items-center gap-4 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-[#1877f2] shadow-lg">
-            <Store className="h-8 w-8 stroke-[2.2]" />
-          </div>
-          <h1 className="font-display text-5xl font-extrabold tracking-tight sm:text-6xl">
+        <div className="splash-wordmark flex flex-col items-center gap-5 text-center">
+          <h1 className="font-display text-5xl font-extrabold tracking-tight text-[#1877f2] sm:text-6xl">
             NewGiGs
           </h1>
-          <div className="mt-2 h-1 w-44 overflow-hidden rounded-full bg-white/30">
-            <div className="splash-bar h-full w-full bg-white" />
+          <div className="h-1 w-44 overflow-hidden rounded-full bg-[#e4e6eb]">
+            <div className="splash-bar h-full w-full bg-[#1877f2]" />
           </div>
         </div>
       </div>
@@ -859,6 +1395,7 @@ export default function App() {
         <nav className="hidden items-center gap-6 md:flex">
           {[
             { id: 'browse' as const, label: 'Browse' },
+            { id: 'services' as const, label: 'Services' },
             { id: 'selling' as const, label: 'Selling' },
             { id: 'saved' as const, label: 'Saved' },
             { id: 'requests' as const, label: 'Requests' },
@@ -892,23 +1429,27 @@ export default function App() {
       </header>
 
       <div className="mx-auto flex w-full max-w-[1520px]">
-        {/* Persistent Desktop Sidebar */}
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[310px] shrink-0 overflow-y-auto border-r border-[#e4e6eb] bg-white p-4 lg:block">
+        {/* Persistent Desktop Sidebar (pinned search & filters, scrollable list) */}
+        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[310px] shrink-0 flex-col overflow-hidden border-r border-[#e4e6eb] bg-white lg:flex">
           {sidebarContent}
         </aside>
 
         {/* Main Content Area */}
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8">
-          {/* Mobile Tab + Filter Strip */}
-          <div className="mb-4 flex flex-col gap-3 lg:hidden">
+        <main className="min-w-0 flex-1 px-4 pb-6 pt-0 sm:px-6 lg:px-8 lg:py-5">
+          {/* Pinned Mobile Search, Filter & Tab Strip */}
+          <div className="sticky top-14 z-20 -mx-4 mb-3 flex flex-col gap-2 border-b border-[#e4e6eb] bg-white px-4 py-2.5 sm:-mx-6 sm:px-6 lg:hidden">
             <div className="flex items-center gap-2">
               <label className="relative flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
                 <input
                   type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search Marketplace"
+                  value={activeTab === 'services' ? tradeQuery : searchQuery}
+                  onChange={(e) =>
+                    activeTab === 'services'
+                      ? setTradeQuery(e.target.value)
+                      : setSearchQuery(e.target.value)
+                  }
+                  placeholder={activeTab === 'services' ? 'Search work trade' : 'Search Marketplace'}
                   className="w-full rounded-full border border-[#e4e6eb] bg-white py-2.5 pr-4 pl-10 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
                 />
               </label>
@@ -922,8 +1463,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={handleOpenCreate}
-                aria-label="Create new listing"
+                onClick={activeTab === 'services' ? handleOpenAddService : handleOpenCreate}
+                aria-label={activeTab === 'services' ? 'Add company service' : 'Create new listing'}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1877f2] text-white"
               >
                 <Plus className="h-5 w-5" />
@@ -932,6 +1473,7 @@ export default function App() {
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {[
                 { id: 'browse' as const, label: 'Browse' },
+                { id: 'services' as const, label: 'Services' },
                 { id: 'selling' as const, label: 'Selling' },
                 { id: 'saved' as const, label: 'Saved' },
                 { id: 'requests' as const, label: 'Requests' },
@@ -969,16 +1511,75 @@ export default function App() {
             </div>
           )}
 
-          {/* REQUESTS VIEW */}
-          {activeTab === 'requests' ? (
+          {/* SERVICES BY WORK TRADE VIEW */}
+          {activeTab === 'services' ? (
+            <ServicesView
+              services={filteredServices}
+              allServices={allCompanyServices}
+              loading={loadingServices}
+              error={servicesError}
+              tradeQuery={tradeQuery}
+              onTradeQueryChange={setTradeQuery}
+              selectedTrade={selectedTrade}
+              onSelectTrade={setSelectedTrade}
+              availableTrades={availableTrades}
+              savedIds={savedServiceIds}
+              onToggleSave={toggleSaveService}
+              onSelectService={setSelectedService}
+              onOpenAddService={handleOpenAddService}
+              onRefresh={() => {
+                void loadServices();
+                void loadListings();
+              }}
+              onClearFilters={clearServiceFilters}
+              hasActiveFilters={hasServiceFilters}
+              currency={currency}
+            />
+          ) : activeTab === 'requests' ? (
             <section className="mx-auto max-w-4xl">
-              <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
-                <h1 className="font-display text-2xl font-bold text-[#1c1e21]">
-                  Requests
-                </h1>
-                <span className="text-sm text-[#65676b] tabular-nums">
-                  {requests.length} {requests.length === 1 ? 'request' : 'requests'}
-                </span>
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-baseline gap-2.5">
+                  <h1 className="font-display text-2xl font-bold text-[#1c1e21]">
+                    Requests
+                  </h1>
+                  <span className="text-sm text-[#65676b] tabular-nums">
+                    {(requestsFilter === 'items'
+                      ? requests.length
+                      : requestsFilter === 'services'
+                        ? hireRequests.length
+                        : requests.length + hireRequests.length)}{' '}
+                    {(requestsFilter === 'items'
+                      ? requests.length
+                      : requestsFilter === 'services'
+                        ? hireRequests.length
+                        : requests.length + hireRequests.length) === 1
+                      ? 'request'
+                      : 'requests'}
+                  </span>
+                </div>
+
+                {user && (
+                  <div className="inline-flex items-center gap-1 rounded-lg bg-[#e4e6eb] p-1 text-xs font-semibold">
+                    {[
+                      { id: 'all' as const, label: 'All' },
+                      { id: 'items' as const, label: 'Items' },
+                      { id: 'services' as const, label: 'Services' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRequestsFilter(opt.id)}
+                        className={`rounded-md px-3 py-1.5 transition ${
+                          requestsFilter === opt.id
+                            ? 'bg-white text-[#1c1e21] shadow-xs'
+                            : 'text-[#65676b] hover:text-[#1c1e21]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {!user ? (
@@ -988,7 +1589,7 @@ export default function App() {
                     Sign in to view your requests
                   </h2>
                   <p className="mx-auto mt-1 max-w-sm text-sm text-[#65676b]">
-                    Send buy inquiries to sellers and respond to incoming messages on your listings.
+                    Send buy inquiries to sellers, request quotes from service companies, and respond to incoming messages.
                   </p>
                   <button
                     type="button"
@@ -1002,65 +1603,125 @@ export default function App() {
                 <div className="flex items-center justify-center rounded-xl bg-white py-16 text-sm text-[#65676b]">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading requests...
                 </div>
-              ) : requests.length === 0 ? (
+              ) : (requestsFilter === 'items'
+                  ? requests.length
+                  : requestsFilter === 'services'
+                    ? hireRequests.length
+                    : requests.length + hireRequests.length) === 0 ? (
                 <div className="rounded-xl bg-white p-10 text-center shadow-xs">
                   <Inbox className="mx-auto mb-3 h-10 w-10 text-[#65676b]" />
                   <h2 className="text-lg font-semibold text-[#1c1e21]">No requests yet</h2>
                   <p className="mt-1 text-sm text-[#65676b]">
-                    Messages sent or received about Marketplace listings will appear here in real time.
+                    Messages sent or received about listings and company services will appear here in real time.
                   </p>
                 </div>
               ) : (
                 <div className="divide-y divide-[#e4e6eb] overflow-hidden rounded-xl bg-white shadow-xs">
-                  {requests.map((reqItem) => {
-                    const isSeller = reqItem.ownerId === user.uid;
-                    return (
-                      <div key={reqItem.id} className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex min-w-0 items-center gap-3.5">
-                          <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-[#e4e6eb]">
-                            <ListingThumbnail
-                              src={reqItem.listingImage}
-                              alt={reqItem.listingTitle}
-                            />
+                  {(requestsFilter === 'all' || requestsFilter === 'services') &&
+                    hireRequests.map((reqItem) => {
+                      const isProvider = reqItem.serviceProviderId === user.uid;
+                      return (
+                        <div key={`hire-${reqItem.id}`} className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 items-center gap-3.5">
+                            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-[#e4e6eb]">
+                              <ServiceThumbnail
+                                src={reqItem.serviceImage}
+                                alt={reqItem.serviceTitle}
+                                trade={reqItem.trade}
+                                companyName={reqItem.companyName}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-[#1c1e21]">
+                                {reqItem.serviceTitle}
+                              </p>
+                              <p className="mt-0.5 text-xs text-[#65676b]">
+                                {reqItem.trade || 'Service'}
+                                <span className="mx-1.5" aria-hidden="true">·</span>
+                                {isProvider ? `From ${reqItem.clientName}` : `To ${reqItem.companyName || 'Company'}`}
+                                <span className="mx-1.5" aria-hidden="true">·</span>
+                                <span className="capitalize">{reqItem.status}</span>
+                                <span className="mx-1.5" aria-hidden="true">·</span>
+                                <span>{formatRelativeDate(reqItem.createdAt)}</span>
+                              </p>
+                              {reqItem.message && (
+                                <p className="mt-1.5 text-sm text-[#1c1e21]">{reqItem.message}</p>
+                              )}
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-[#1c1e21]">
-                              {reqItem.listingTitle}
-                            </p>
-                            <p className="mt-0.5 text-xs text-[#65676b]">
-                              {isSeller ? `From ${reqItem.buyerName}` : `To ${reqItem.ownerName || 'Seller'}`}
-                              <span className="mx-1.5" aria-hidden="true">·</span>
-                              <span className="capitalize">{reqItem.status}</span>
-                              <span className="mx-1.5" aria-hidden="true">·</span>
-                              <span>{formatRelativeDate(reqItem.createdAt)}</span>
-                            </p>
-                            {reqItem.message && (
-                              <p className="mt-1.5 text-sm text-[#1c1e21]">{reqItem.message}</p>
-                            )}
-                          </div>
-                        </div>
 
-                        {isSeller && reqItem.status === 'pending' && (
-                          <div className="flex shrink-0 items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleRespondRequest(reqItem, 'rejected')}
-                              className="rounded-lg bg-[#e4e6eb] px-4 py-2 text-xs font-semibold text-[#1c1e21] transition hover:bg-[#d8dadf]"
-                            >
-                              Decline
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleRespondRequest(reqItem, 'accepted')}
-                              className="rounded-lg bg-[#1877f2] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#166fe5]"
-                            >
-                              Accept
-                            </button>
+                          {isProvider && reqItem.status === 'pending' && (
+                            <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleRespondHireRequest(reqItem, 'rejected')}
+                                className="rounded-lg bg-[#e4e6eb] px-4 py-2 text-xs font-semibold text-[#1c1e21] transition hover:bg-[#d8dadf]"
+                              >
+                                Decline
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleRespondHireRequest(reqItem, 'accepted')}
+                                className="rounded-lg bg-[#1877f2] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#166fe5]"
+                              >
+                                Accept
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                  {(requestsFilter === 'all' || requestsFilter === 'items') &&
+                    requests.map((reqItem) => {
+                      const isSeller = reqItem.ownerId === user.uid;
+                      return (
+                        <div key={`mkt-${reqItem.id}`} className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 items-center gap-3.5">
+                            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-[#e4e6eb]">
+                              <ListingThumbnail
+                                src={reqItem.listingImage}
+                                alt={reqItem.listingTitle}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-[#1c1e21]">
+                                {reqItem.listingTitle}
+                              </p>
+                              <p className="mt-0.5 text-xs text-[#65676b]">
+                                {isSeller ? `From ${reqItem.buyerName}` : `To ${reqItem.ownerName || 'Seller'}`}
+                                <span className="mx-1.5" aria-hidden="true">·</span>
+                                <span className="capitalize">{reqItem.status}</span>
+                                <span className="mx-1.5" aria-hidden="true">·</span>
+                                <span>{formatRelativeDate(reqItem.createdAt)}</span>
+                              </p>
+                              {reqItem.message && (
+                                <p className="mt-1.5 text-sm text-[#1c1e21]">{reqItem.message}</p>
+                              )}
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+
+                          {isSeller && reqItem.status === 'pending' && (
+                            <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleRespondRequest(reqItem, 'rejected')}
+                                className="rounded-lg bg-[#e4e6eb] px-4 py-2 text-xs font-semibold text-[#1c1e21] transition hover:bg-[#d8dadf]"
+                              >
+                                Decline
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleRespondRequest(reqItem, 'accepted')}
+                                className="rounded-lg bg-[#1877f2] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#166fe5]"
+                              >
+                                Accept
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               )}
             </section>
@@ -1074,7 +1735,10 @@ export default function App() {
                     {activeCategoryLabel}
                   </h1>
                   <span className="text-sm text-[#65676b] tabular-nums">
-                    · {filteredListings.length} {filteredListings.length === 1 ? 'listing' : 'listings'}
+                    ·{' '}
+                    {activeTab === 'saved'
+                      ? `${filteredListings.length + savedCompanyServices.length} saved`
+                      : `${filteredListings.length} ${filteredListings.length === 1 ? 'listing' : 'listings'}`}
                   </span>
                 </div>
 
@@ -1089,6 +1753,27 @@ export default function App() {
                 )}
               </div>
 
+              {browseTradeMatchCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTradeQuery(searchQuery);
+                    setSelectedTrade('all');
+                    setActiveTab('services');
+                  }}
+                  className="mb-4 flex w-full items-center justify-between gap-3 rounded-xl bg-[#e7f3ff] px-4 py-3 text-left text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Briefcase className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      View {browseTradeMatchCount} company{' '}
+                      {browseTradeMatchCount === 1 ? 'service' : 'services'} matching &ldquo;{searchQuery.trim()}&rdquo;
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-xs underline">Open thumbnails</span>
+                </button>
+              )}
+
               {loadingListings ? (
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
                   {Array.from({ length: 8 }).map((_, i) => (
@@ -1101,6 +1786,60 @@ export default function App() {
                       </div>
                     </div>
                   ))}
+                </div>
+              ) : activeTab === 'saved' && savedCompanyServices.length > 0 && filteredListings.length === 0 ? (
+                <div className="space-y-3">
+                  <h2 className="font-display text-lg font-bold text-[#1c1e21]">
+                    Saved company services
+                  </h2>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
+                    {savedCompanyServices.map((svc) => (
+                      <article
+                        key={`saved-svc-${svc.source}:${svc.id}`}
+                        className="group relative flex flex-col overflow-hidden rounded-lg bg-white transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-md"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedService(svc)}
+                          className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1877f2]"
+                        >
+                          <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#e4e6eb]">
+                            <ServiceThumbnail
+                              src={svc.images[0]}
+                              alt={`${svc.companyName} — ${svc.title}`}
+                              trade={svc.trade}
+                              companyName={svc.companyName}
+                              className="transition-transform duration-200 group-hover:scale-[1.03]"
+                            />
+                          </div>
+                          <div className="flex flex-1 flex-col gap-0.5 p-3">
+                            <p className="font-display text-[17px] font-bold leading-tight text-[#1c1e21] tabular-nums">
+                              {formatServiceRate(svc.rateAmount, svc.rateUnit, svc.rateDisplay, currency)}
+                            </p>
+                            <h3 className="truncate text-[14px] font-semibold text-[#1c1e21]">
+                              {svc.title}
+                            </h3>
+                            <p className="mt-0.5 truncate text-[12px] text-[#65676b]">
+                              {svc.companyName}
+                              <span className="mx-1" aria-hidden="true">·</span>
+                              {svc.trade}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSaveService(svc);
+                          }}
+                          aria-label="Remove from saved"
+                          className="absolute top-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-[#1877f2] text-white shadow-sm transition"
+                        >
+                          <Bookmark className="h-4 w-4 fill-current" />
+                        </button>
+                      </article>
+                    ))}
+                  </div>
                 </div>
               ) : filteredListings.length === 0 ? (
                 <div className="overflow-hidden rounded-xl bg-white shadow-xs">
@@ -1185,7 +1924,7 @@ export default function App() {
                           </div>
                           <div className="flex flex-1 flex-col gap-0.5 p-3">
                             <p className="font-display text-[17px] font-bold leading-tight text-[#1c1e21] tabular-nums">
-                              {formatListingPrice(item)}
+                              {formatListingPrice(item, currency)}
                             </p>
                             <h3 className="truncate text-[14px] font-medium text-[#1c1e21]">
                               {item.title}
@@ -1218,6 +1957,62 @@ export default function App() {
                   })}
                 </div>
               )}
+
+              {activeTab === 'saved' && filteredListings.length > 0 && savedCompanyServices.length > 0 && (
+                <div className="mt-8 space-y-3">
+                  <h2 className="font-display text-lg font-bold text-[#1c1e21]">
+                    Saved company services
+                  </h2>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
+                    {savedCompanyServices.map((svc) => (
+                      <article
+                        key={`saved-svc-mixed-${svc.source}:${svc.id}`}
+                        className="group relative flex flex-col overflow-hidden rounded-lg bg-white transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-md"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedService(svc)}
+                          className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1877f2]"
+                        >
+                          <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#e4e6eb]">
+                            <ServiceThumbnail
+                              src={svc.images[0]}
+                              alt={`${svc.companyName} — ${svc.title}`}
+                              trade={svc.trade}
+                              companyName={svc.companyName}
+                              className="transition-transform duration-200 group-hover:scale-[1.03]"
+                            />
+                          </div>
+                          <div className="flex flex-1 flex-col gap-0.5 p-3">
+                            <p className="font-display text-[17px] font-bold leading-tight text-[#1c1e21] tabular-nums">
+                              {formatServiceRate(svc.rateAmount, svc.rateUnit, svc.rateDisplay, currency)}
+                            </p>
+                            <h3 className="truncate text-[14px] font-semibold text-[#1c1e21]">
+                              {svc.title}
+                            </h3>
+                            <p className="mt-0.5 truncate text-[12px] text-[#65676b]">
+                              {svc.companyName}
+                              <span className="mx-1" aria-hidden="true">·</span>
+                              {svc.trade}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSaveService(svc);
+                          }}
+                          aria-label="Remove from saved"
+                          className="absolute top-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-[#1877f2] text-white shadow-sm transition"
+                        >
+                          <Bookmark className="h-4 w-4 fill-current" />
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
         </main>
@@ -1230,8 +2025,8 @@ export default function App() {
             className="fixed inset-0 bg-black/40"
             onClick={() => setMobileFiltersOpen(false)}
           />
-          <div className="relative z-10 h-full w-[300px] max-w-[88vw] overflow-y-auto bg-white p-4 shadow-xl">
-            <div className="mb-3 flex justify-end">
+          <div className="relative z-10 flex h-full w-[300px] max-w-[88vw] flex-col overflow-hidden bg-white shadow-xl">
+            <div className="flex shrink-0 justify-end px-4 pt-3">
               <button
                 type="button"
                 onClick={() => setMobileFiltersOpen(false)}
@@ -1241,7 +2036,7 @@ export default function App() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {sidebarContent}
+            <div className="min-h-0 flex-1">{sidebarContent}</div>
           </div>
         </div>
       )}
@@ -1279,7 +2074,7 @@ export default function App() {
                   {selectedListing.title}
                 </h2>
                 <p className="mt-1 font-display text-xl font-bold text-[#1c1e21] tabular-nums">
-                  {formatListingPrice(selectedListing)}
+                  {formatListingPrice(selectedListing, currency)}
                 </p>
                 <p className="mt-1.5 text-xs text-[#65676b]">
                   {selectedListing.category || 'General'}
@@ -1382,6 +2177,35 @@ export default function App() {
         </div>
       )}
 
+      {/* COMPANY SERVICE DETAIL MODAL */}
+      {selectedService && (
+        <ServiceDetailModal
+          service={selectedService}
+          isSaved={savedServiceIds.includes(`${selectedService.source}:${selectedService.id}`)}
+          isOwner={Boolean(user && selectedService.userId && selectedService.userId === user.uid)}
+          currency={currency}
+          onClose={() => setSelectedService(null)}
+          onToggleSave={() => toggleSaveService(selectedService)}
+          onToggleAvailability={() => void handleToggleServiceAvailability(selectedService)}
+          onDelete={() => void handleDeleteService(selectedService)}
+          onSendHireRequest={(msg) => handleSendHireRequest(selectedService, msg)}
+          sendingRequest={sendingServiceRequest}
+        />
+      )}
+
+      {/* ADD COMPANY SERVICE MODAL */}
+      {addServiceOpen && (
+        <AddServiceModal
+          defaultEmail={user?.email || ''}
+          defaultTrade={selectedTrade !== 'all' ? selectedTrade : undefined}
+          currency={currency}
+          publishing={publishingService}
+          onClose={() => setAddServiceOpen(false)}
+          onSubmit={handlePublishService}
+          onError={(msg) => showToast('err', msg)}
+        />
+      )}
+
       {/* CREATE NEW LISTING MODAL */}
       {createOpen && (
         <div
@@ -1453,7 +2277,9 @@ export default function App() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#65676b]">Price ($)</label>
+                  <label className="mb-1 block text-xs font-semibold text-[#65676b]">
+                    Price ({currency.symbol} {currency.code})
+                  </label>
                   <input
                     type="number"
                     min="0"
@@ -1661,7 +2487,30 @@ export default function App() {
               </p>
             )}
 
-            <div className="mt-5 flex items-center justify-between border-t border-[#e4e6eb] pt-3.5 text-xs text-[#65676b]">
+            <div className="mt-5 border-t border-[#e4e6eb] pt-3.5">
+              <label className="mb-1.5 block text-xs font-semibold text-[#65676b]">
+                Country currency
+              </label>
+              <select
+                value={currency.code}
+                onChange={(e) => {
+                  const next = buildCurrencyInfo(e.target.value);
+                  saveCurrencyOverride(next.code);
+                  setCurrency(next);
+                  showToast('ok', `Currency set to ${next.code} (${next.symbol}).`);
+                }}
+                aria-label="Select currency"
+                className="w-full rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-xs text-[#1c1e21] outline-none focus:border-[#1877f2]"
+              >
+                {SUPPORTED_CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.countryName} — {c.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-t border-[#e4e6eb] pt-3.5 text-xs text-[#65676b]">
               <span className="truncate pr-3 font-mono">{activeHost || 'Supabase'}</span>
               <span className="inline-flex shrink-0 items-center gap-1 font-medium">
                 {connStatus === 'connected' ? (
