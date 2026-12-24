@@ -4,137 +4,28 @@ html,
 body,
 #root {
   width: 100%;
-  height: 100%;
+  min-height: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  background-color: #f0f2f5;
+  color: #1c1e21;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
 }
 
 * {
   box-sizing: border-box;
 }
 
-.leaflet-container {
-  isolation: isolate;
-  z-index: 1 !important;
+.font-display {
+  font-family: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
-@keyframes bounceIn {
+@keyframes newgigsWordmarkIn {
   0% {
     opacity: 0;
-    transform: scale(0.85) translateY(12px);
-  }
-  70% {
-    opacity: 1;
-    transform: scale(1.02) translateY(-2px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes ping {
-  75%, 100% {
-    transform: scale(1.8);
-    opacity: 0;
-  }
-}
-
-@keyframes starPop {
-  0% {
-    transform: scale(0.4) rotate(-15deg);
-    opacity: 0;
-  }
-  70% {
-    transform: scale(1.2) rotate(5deg);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(1) rotate(0deg);
-    opacity: 1;
-  }
-}
-
-@keyframes bellGlowPulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.75), 0 0 18px 4px rgba(245, 158, 11, 0.55);
-  }
-  50% {
-    box-shadow: 0 0 0 10px rgba(245, 158, 11, 0), 0 0 28px 8px rgba(245, 158, 11, 0.85);
-  }
-}
-
-@keyframes bellRing {
-  0%, 100% { transform: rotate(0deg); }
-  12% { transform: rotate(16deg); }
-  24% { transform: rotate(-14deg); }
-  36% { transform: rotate(12deg); }
-  48% { transform: rotate(-10deg); }
-  60% { transform: rotate(6deg); }
-  72% { transform: rotate(-4deg); }
-}
-
-@keyframes bellDance {
-  0%, 100% { transform: translateY(0) rotate(0deg) scale(1); }
-  12% { transform: translateY(-2.5px) rotate(18deg) scale(1.08); }
-  24% { transform: translateY(0) rotate(-16deg) scale(1.06); }
-  36% { transform: translateY(-3px) rotate(15deg) scale(1.09); }
-  48% { transform: translateY(0) rotate(-13deg) scale(1.05); }
-  60% { transform: translateY(-2px) rotate(9deg) scale(1.04); }
-  72% { transform: translateY(0) rotate(-6deg) scale(1.02); }
-}
-
-@keyframes splashWallpaperDrift {
-  0% { transform: scale(1.16) translate3d(-2.5%, -1.5%, 0); }
-  50% { transform: scale(1.24) translate3d(2.5%, 1.5%, 0); }
-  100% { transform: scale(1.2) translate3d(-1.5%, 2%, 0); }
-}
-
-@keyframes splashAuroraShift {
-  0% { transform: translate3d(-6%, -4%, 0) scale(1); }
-  50% { transform: translate3d(6%, 4%, 0) scale(1.12); }
-  100% { transform: translate3d(-3%, 5%, 0) scale(1.04); }
-}
-
-@keyframes splashTitleReveal {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.95);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes splashProgressFill {
-  0% { transform: scaleX(0); }
-  100% { transform: scaleX(1); }
-}
-
-@keyframes slideInLeft {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(0); }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes gigsBoardSmoothIn {
-  0% {
-    opacity: 0;
-    transform: translateY(18px) scale(0.995);
+    transform: translateY(10px) scale(0.96);
   }
   100% {
     opacity: 1;
@@ -142,64 +33,44 @@ body,
   }
 }
 
-.nav-car-rotator {
-  transition: transform 0.45s ease-out;
-  transform-origin: center center;
-}
-
-.nav-user-moving-badge {
-  transition: opacity 0.25s ease, transform 0.45s ease-out;
-}
-
-@keyframes gigPinGreenGlow {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.75), 0 4px 14px rgba(15, 23, 42, 0.42);
+@keyframes newgigsBarFill {
+  0% {
+    transform: scaleX(0);
   }
-  50% {
-    box-shadow: 0 0 0 8px rgba(22, 163, 74, 0), 0 6px 20px rgba(22, 163, 74, 0.65);
+  100% {
+    transform: scaleX(1);
   }
 }
 
-.gig-green-glow {
-  animation: gigPinGreenGlow 2s infinite ease-in-out;
-}
-
-@keyframes festiveSnowFall {
-  0% { transform: translateY(-10px) translateX(0); opacity: 0; }
-  15% { opacity: 0.9; }
-  85% { opacity: 0.9; }
-  100% { transform: translateY(105vh) translateX(25px); opacity: 0; }
-}
-
-@keyframes festiveGlowPulse {
-  0%, 100% {
-    box-shadow: 0 0 15px rgba(220, 38, 38, 0.4), 0 0 30px rgba(22, 163, 74, 0.3);
+@keyframes newgigsFadeOut {
+  0% {
+    opacity: 1;
   }
-  50% {
-    box-shadow: 0 0 25px rgba(220, 38, 38, 0.7), 0 0 45px rgba(22, 163, 74, 0.6);
+  100% {
+    opacity: 0;
   }
 }
 
-.festive-glow {
-  animation: festiveGlowPulse 3s infinite ease-in-out;
+.splash-wordmark {
+  animation: newgigsWordmarkIn 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.smooth-modal {
-  animation: bounceIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.splash-bar {
+  transform-origin: left center;
+  animation: newgigsBarFill 5000ms linear forwards;
 }
 
-.smooth-fade {
-  animation: fadeIn 0.2s ease-out forwards;
-}
-
-button, a, input, select, textarea {
-  -webkit-tap-highlight-color: transparent;
+.splash-exit {
+  animation: newgigsFadeOut 400ms ease forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .splash-motion-layer,
-  .gig-green-glow,
-  .festive-glow {
+  .splash-wordmark,
+  .splash-bar,
+  .splash-exit {
     animation: none !important;
+  }
+  .splash-bar {
+    transform: scaleX(1);
   }
 }

@@ -1,6 +1,6 @@
 {
-  "name": "OpenStreetMap Locator",
-  "description": "A lightweight map template featuring user location tracking using OpenStreetMap with zero API costs.",
-  "requestFramePermissions": ["geolocation", "camera", "microphone"],
+  "name": "NewGiGs",
+  "description": "Local marketplace powered by Supabase for buying, selling, and discovering everyday goods and services.",
+  "requestFramePermissions": [],
   "majorCapabilities": []
 }
