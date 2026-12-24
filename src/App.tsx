@@ -40,6 +40,15 @@ import {
   type CompanyPageFormPayload,
 } from './components/CompanyPagesView';
 import {
+  VacanciesView,
+  VacancyDetailModal,
+  VacancyFormModal,
+  formatVacancySalary,
+  normalizeVacancyRecord,
+  type JobVacancy,
+  type VacancyFormPayload,
+} from './components/VacanciesView';
+import {
   AddServiceModal,
   ServiceDetailModal,
   ServicesView,
@@ -123,7 +132,7 @@ interface MarketplaceRequest {
   updatedAt?: string;
 }
 
-type NavTab = 'browse' | 'services' | 'companies' | 'selling' | 'saved' | 'requests';
+type NavTab = 'browse' | 'services' | 'companies' | 'vacancies' | 'selling' | 'saved' | 'requests';
 type SortOption = 'newest' | 'price_asc' | 'price_desc';
 type ServiceSortOption = 'newest' | 'rate_asc' | 'rate_desc' | 'company_asc';
 type RequestFilter = 'all' | 'items' | 'services';
@@ -269,6 +278,10 @@ export default function App() {
   const [serviceDocs, setServiceDocs] = useState<CompanyService[]>([]);
   const [companyPages, setCompanyPages] = useState<CompanyPage[]>([]);
   const [companySearchQuery, setCompanySearchQuery] = useState('');
+  const [vacancies, setVacancies] = useState<JobVacancy[]>([]);
+  const [vacancySearchQuery, setVacancySearchQuery] = useState('');
+  const [vacancyEmploymentFilter, setVacancyEmploymentFilter] = useState('all');
+  const [vacancyTradeFilter, setVacancyTradeFilter] = useState('all');
   const [loadingServices, setLoadingServices] = useState(true);
   const [servicesError, setServicesError] = useState('');
   const [requests, setRequests] = useState<MarketplaceRequest[]>([]);
@@ -299,17 +312,24 @@ export default function App() {
   const [selectedListing, setSelectedListing] = useState<MarketplaceListing | null>(null);
   const [selectedService, setSelectedService] = useState<CompanyService | null>(null);
   const [selectedCompanyPage, setSelectedCompanyPage] = useState<CompanyPage | null>(null);
+  const [selectedVacancy, setSelectedVacancy] = useState<JobVacancy | null>(null);
   const [editingListing, setEditingListing] = useState<MarketplaceListing | null>(null);
   const [editingService, setEditingService] = useState<CompanyService | null>(null);
   const [editingCompanyPage, setEditingCompanyPage] = useState<CompanyPage | null>(null);
+  const [editingVacancy, setEditingVacancy] = useState<JobVacancy | null>(null);
+  const [prefillVacancyCompany, setPrefillVacancyCompany] = useState<CompanyPage | null>(null);
   const [companyFormOpen, setCompanyFormOpen] = useState(false);
   const [savingCompanyPage, setSavingCompanyPage] = useState(false);
+  const [vacancyFormOpen, setVacancyFormOpen] = useState(false);
+  const [savingVacancy, setSavingVacancy] = useState(false);
+  const [sendingVacancyApplication, setSendingVacancyApplication] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<{
-    type: 'listing' | 'service' | 'company page';
+    type: 'listing' | 'service' | 'company page' | 'vacancy';
     title: string;
     listing?: MarketplaceListing;
     service?: CompanyService;
     page?: CompanyPage;
+    vacancy?: JobVacancy;
   } | null>(null);
   const [deletingItem, setDeletingItem] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -437,11 +457,15 @@ export default function App() {
     (docs: Array<{ id: string; data: () => Record<string, any> | undefined }>) => {
       const nextServices: CompanyService[] = [];
       const nextPages: CompanyPage[] = [];
+      const nextVacancies: JobVacancy[] = [];
       docs.forEach((d) => {
         const raw = d.data() || {};
         if (raw.recordType === 'company_page') {
           const page = normalizeCompanyPageRecord(d.id, raw);
           if (page) nextPages.push(page);
+        } else if (raw.recordType === 'vacancy') {
+          const vac = normalizeVacancyRecord(d.id, raw);
+          if (vac) nextVacancies.push(vac);
         } else {
           const svc = normalizeServiceRecord(d.id, raw, 'services');
           if (svc) nextServices.push(svc);
@@ -450,8 +474,12 @@ export default function App() {
       nextPages.sort((a, b) =>
         (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')
       );
+      nextVacancies.sort((a, b) =>
+        (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')
+      );
       setServiceDocs(nextServices);
       setCompanyPages(nextPages);
+      setVacancies(nextVacancies);
     },
     []
   );
@@ -698,8 +726,11 @@ export default function App() {
     companyPages.forEach((p) => {
       if (p.location) out.push(p.location);
     });
+    vacancies.forEach((v) => {
+      if (v.location) out.push(v.location);
+    });
     return out;
-  }, [listings, allCompanyServices, companyPages]);
+  }, [listings, allCompanyServices, companyPages, vacancies]);
 
   const handleSelectImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1216,6 +1247,217 @@ export default function App() {
     }
   };
 
+  const handleOpenPostVacancy = (fromCompany?: CompanyPage | null) => {
+    if (!user) {
+      setAuthMessage({ type: 'err', text: 'Sign in to post a job vacancy on NewGiGs.' });
+      setAccountOpen(true);
+      return;
+    }
+    setSelectedCompanyPage(null);
+    setEditingVacancy(null);
+    setPrefillVacancyCompany(fromCompany || null);
+    setVacancyFormOpen(true);
+  };
+
+  const handleOpenEditVacancy = (vacancy: JobVacancy) => {
+    if (!user) {
+      setAccountOpen(true);
+      return;
+    }
+    setSelectedVacancy(null);
+    setPrefillVacancyCompany(null);
+    setEditingVacancy(vacancy);
+    setVacancyFormOpen(true);
+  };
+
+  const requestDeleteVacancy = (vacancy: JobVacancy) => {
+    setPendingDelete({
+      type: 'vacancy',
+      title: `${vacancy.title} (${vacancy.companyName})`,
+      vacancy,
+    });
+  };
+
+  const handleDeleteVacancy = async (vacancy: JobVacancy) => {
+    await deleteDoc(doc(db, 'services', vacancy.id));
+    setSelectedVacancy((curr) => (curr?.id === vacancy.id ? null : curr));
+    setVacancies((prev) => prev.filter((item) => item.id !== vacancy.id));
+    showToast('ok', 'Vacancy deleted.');
+  };
+
+  const handleSaveVacancy = async (payload: VacancyFormPayload) => {
+    if (!user) {
+      setVacancyFormOpen(false);
+      setAccountOpen(true);
+      return;
+    }
+    setSavingVacancy(true);
+    try {
+      let image = payload.imagePreview || '';
+      if (payload.imageFile && payload.imagePreview) {
+        image = await uploadDocumentToStorage(
+          user.uid,
+          'market-images',
+          payload.imagePreview,
+          payload.imageFile.name,
+          payload.imageFile.type
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const salaryDisplay = formatVacancySalary(
+        payload.salaryAmount,
+        payload.salaryPeriod,
+        currency
+      );
+      const vacancyFields = {
+        recordType: 'vacancy',
+        title: payload.title,
+        jobTitle: payload.title,
+        companyName: payload.companyName,
+        trade: payload.trade,
+        employmentType: payload.employmentType,
+        salaryAmount: payload.salaryAmount,
+        salary: payload.salaryAmount,
+        salaryPeriod: payload.salaryPeriod,
+        salaryDisplay,
+        currencyCode: currency.code,
+        location: payload.location,
+        description: payload.description,
+        requirements: payload.requirements,
+        contactEmail: payload.contactEmail,
+        contactPhone: payload.contactPhone,
+        applyUrl: payload.applyUrl,
+        deadline: payload.deadline,
+        image: image || undefined,
+        open: editingVacancy ? editingVacancy.open : true,
+        status: editingVacancy ? (editingVacancy.open ? 'open' : 'closed') : 'open',
+        updatedAt: nowIso,
+      };
+
+      if (editingVacancy) {
+        await updateDoc(doc(db, 'services', editingVacancy.id), vacancyFields);
+        const updated: JobVacancy = {
+          ...editingVacancy,
+          ...vacancyFields,
+        };
+        setVacancies((prev) =>
+          prev.map((item) => (item.id === editingVacancy.id ? updated : item))
+        );
+        setSelectedVacancy((curr) => (curr?.id === editingVacancy.id ? updated : curr));
+        setEditingVacancy(null);
+        setPrefillVacancyCompany(null);
+        setVacancyFormOpen(false);
+        showToast('ok', 'Vacancy updated.');
+      } else {
+        const ref = await addDoc(collection(db, 'services'), {
+          ...vacancyFields,
+          userId: user.uid,
+          createdAt: nowIso,
+        });
+        const created: JobVacancy = {
+          id: ref.id,
+          userId: user.uid,
+          title: payload.title,
+          companyName: payload.companyName,
+          trade: payload.trade,
+          employmentType: payload.employmentType,
+          salaryAmount: payload.salaryAmount,
+          salaryPeriod: payload.salaryPeriod,
+          salaryDisplay,
+          currencyCode: currency.code,
+          location: payload.location,
+          description: payload.description,
+          requirements: payload.requirements,
+          contactEmail: payload.contactEmail,
+          contactPhone: payload.contactPhone,
+          applyUrl: payload.applyUrl,
+          deadline: payload.deadline,
+          image: image || undefined,
+          open: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setVacancies((prev) => [created, ...prev.filter((v) => v.id !== ref.id)]);
+        setPrefillVacancyCompany(null);
+        setVacancyFormOpen(false);
+        setActiveTab('vacancies');
+        setSuccessPopup({
+          heading: 'Vacancy published!',
+          subtitle: 'Candidates can now discover and apply for this open role:',
+          title: `${payload.title} · ${payload.companyName}`,
+          actionLabel: 'View vacancy',
+          onAction: () => {
+            setSuccessPopup(null);
+            setSelectedVacancy(created);
+          },
+        });
+        void loadServices();
+      }
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not save vacancy.');
+    } finally {
+      setSavingVacancy(false);
+    }
+  };
+
+  const handleToggleVacancyOpen = async (vacancy: JobVacancy) => {
+    const nextOpen = !vacancy.open;
+    try {
+      await updateDoc(doc(db, 'services', vacancy.id), {
+        open: nextOpen,
+        status: nextOpen ? 'open' : 'closed',
+        updatedAt: new Date().toISOString(),
+      });
+      setSelectedVacancy((curr) => (curr?.id === vacancy.id ? { ...curr, open: nextOpen } : curr));
+      setVacancies((prev) =>
+        prev.map((item) => (item.id === vacancy.id ? { ...item, open: nextOpen } : item))
+      );
+      showToast('ok', nextOpen ? 'Vacancy reopened.' : 'Vacancy marked closed.');
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not update vacancy status.');
+    }
+  };
+
+  const handleApplyToVacancy = async (vacancy: JobVacancy, message: string) => {
+    if (!user) {
+      setSelectedVacancy(null);
+      setAuthMessage({ type: 'err', text: 'Sign in to apply for this job vacancy.' });
+      setAccountOpen(true);
+      return;
+    }
+    if (!message.trim()) {
+      showToast('err', 'Please write a short introduction before applying.');
+      return;
+    }
+    setSendingVacancyApplication(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await addDoc(collection(db, 'hireRequests'), {
+        requestType: 'vacancy_application',
+        serviceId: vacancy.id,
+        serviceTitle: `Job Application: ${vacancy.title}`,
+        companyName: vacancy.companyName,
+        trade: vacancy.trade,
+        serviceImage: vacancy.image || '',
+        serviceProviderId: vacancy.userId || '',
+        clientId: user.uid,
+        clientName: user.displayName || user.email?.split('@')[0] || 'Applicant',
+        clientEmail: user.email || '',
+        message: message.trim(),
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      showToast('ok', `Application sent to ${vacancy.companyName}.`);
+      await loadRequests();
+    } catch (err: any) {
+      showToast('err', err?.message || 'Could not submit application.');
+    } finally {
+      setSendingVacancyApplication(false);
+    }
+  };
+
   const handleExecuteDelete = async () => {
     if (!pendingDelete) return;
     setDeletingItem(true);
@@ -1226,6 +1468,8 @@ export default function App() {
         await handleDeleteService(pendingDelete.service);
       } else if (pendingDelete.type === 'company page' && pendingDelete.page) {
         await handleDeleteCompanyPage(pendingDelete.page);
+      } else if (pendingDelete.type === 'vacancy' && pendingDelete.vacancy) {
+        await handleDeleteVacancy(pendingDelete.vacancy);
       }
       setPendingDelete(null);
     } catch (err: any) {
@@ -1366,8 +1610,15 @@ export default function App() {
     setAuthBusy(true);
     try {
       await signOutUser(auth);
-      setAccountOpen(false);
-      showToast('ok', 'Signed out.');
+      setAuthEmail('');
+      setAuthPassword('');
+      setAuthMode('signup');
+      setAuthMessage({
+        type: 'ok',
+        text: 'You have been logged out. Sign up below or switch to Sign in.',
+      });
+      setAccountOpen(true);
+      showToast('ok', 'Logged out.');
     } catch (err: any) {
       setAuthMessage({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -1686,18 +1937,18 @@ export default function App() {
   if (showSplash) {
     return (
       <div
-        className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6 text-[#1877f2] ${
+        className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6 text-[#3f0b0e] ${
           splashFading ? 'splash-exit' : ''
         }`}
         role="status"
         aria-label="Loading NewGiGs"
       >
         <div className="splash-wordmark flex flex-col items-center gap-5 text-center">
-          <h1 className="font-display text-5xl font-extrabold tracking-tight text-[#1877f2] sm:text-6xl">
+          <h1 className="font-display text-5xl font-extrabold tracking-tight text-[#3f0b0e] sm:text-6xl">
             NewGiGs
           </h1>
           <div className="h-1 w-44 overflow-hidden rounded-full bg-[#e4e6eb]">
-            <div className="splash-bar h-full w-full bg-[#1877f2]" />
+            <div className="splash-bar h-full w-full bg-[#3f0b0e]" />
           </div>
         </div>
       </div>
@@ -1707,23 +1958,24 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#f0f2f5] text-[#1c1e21]">
       {/* Strict 3-zone top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-8 border-b border-[#e4e6eb] bg-white px-4 sm:px-6">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#e4e6eb] bg-white px-4 sm:gap-6 sm:px-6">
         <button
           type="button"
           onClick={() => {
             setActiveTab('browse');
             setSelectedCategory('all');
           }}
-          className="font-display text-2xl font-extrabold tracking-tight text-[#1877f2] whitespace-nowrap shrink-0 cursor-pointer"
+          className="font-display text-2xl font-extrabold tracking-tight text-[#3f0b0e] whitespace-nowrap shrink-0 cursor-pointer"
         >
           NewGiGs
         </button>
 
-        <nav className="hidden items-center gap-6 md:flex">
+        <nav className="hidden items-center gap-5 md:flex lg:gap-6">
           {[
             { id: 'browse' as const, label: 'Browse' },
             { id: 'services' as const, label: 'Services' },
             { id: 'companies' as const, label: 'Companies' },
+            { id: 'vacancies' as const, label: 'Vacancies' },
             { id: 'selling' as const, label: 'Selling' },
             { id: 'saved' as const, label: 'Saved' },
             { id: 'requests' as const, label: 'Requests' },
@@ -1746,19 +1998,34 @@ export default function App() {
           })}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => setAccountOpen(true)}
-          className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e4e6eb] px-4 text-sm font-semibold text-[#1c1e21] transition hover:bg-[#d8dadf] whitespace-nowrap shrink-0"
-        >
-          <User className="h-4 w-4" />
-          <span className="max-w-[120px] truncate">{userDisplayLabel}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setAccountOpen(true)}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-[#e4e6eb] px-3.5 text-sm font-semibold text-[#1c1e21] transition hover:bg-[#d8dadf] whitespace-nowrap shrink-0"
+          >
+            <User className="h-4 w-4" />
+            <span className="max-w-[110px] truncate">{userDisplayLabel}</span>
+          </button>
+          {user && (
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={() => void handleSignOut()}
+              aria-label="Log out"
+              title="Log out"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#e4e6eb] bg-white px-3 text-xs font-semibold text-[#3f0b0e] transition hover:bg-red-50 hover:border-red-200 whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Log out</span>
+            </button>
+          )}
+        </div>
       </header>
 
       <div className="mx-auto flex w-full max-w-[1520px]">
         {/* Persistent Desktop Sidebar (pinned search & filters, scrollable list) */}
-        {activeTab !== 'companies' && (
+        {activeTab !== 'companies' && activeTab !== 'vacancies' && (
           <aside className="sticky top-14 z-20 hidden h-[calc(100vh-3.5rem)] w-[310px] shrink-0 flex-col overflow-visible border-r border-[#e4e6eb] bg-white lg:flex">
             {sidebarContent}
           </aside>
@@ -1778,26 +2045,32 @@ export default function App() {
                       ? tradeQuery
                       : activeTab === 'companies'
                         ? companySearchQuery
-                        : searchQuery
+                        : activeTab === 'vacancies'
+                          ? vacancySearchQuery
+                          : searchQuery
                   }
                   onChange={(e) =>
                     activeTab === 'services'
                       ? setTradeQuery(e.target.value)
                       : activeTab === 'companies'
                         ? setCompanySearchQuery(e.target.value)
-                        : setSearchQuery(e.target.value)
+                        : activeTab === 'vacancies'
+                          ? setVacancySearchQuery(e.target.value)
+                          : setSearchQuery(e.target.value)
                   }
                   placeholder={
                     activeTab === 'services'
                       ? 'Search work trade'
                       : activeTab === 'companies'
                         ? 'Search company pages'
-                        : 'Search Marketplace'
+                        : activeTab === 'vacancies'
+                          ? 'Search job vacancies'
+                          : 'Search Marketplace'
                   }
                   className="w-full rounded-full border border-[#e4e6eb] bg-white py-2.5 pr-4 pl-10 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2]"
                 />
               </label>
-              {activeTab !== 'companies' && (
+              {activeTab !== 'companies' && activeTab !== 'vacancies' && (
                 <button
                   type="button"
                   onClick={() => setMobileFiltersOpen(true)}
@@ -1814,14 +2087,18 @@ export default function App() {
                     ? handleOpenAddService
                     : activeTab === 'companies'
                       ? handleOpenCreateCompanyPage
-                      : handleOpenCreate
+                      : activeTab === 'vacancies'
+                        ? () => handleOpenPostVacancy()
+                        : handleOpenCreate
                 }
                 aria-label={
                   activeTab === 'services'
                     ? 'Add company service'
                     : activeTab === 'companies'
                       ? 'Create company page'
-                      : 'Create new listing'
+                      : activeTab === 'vacancies'
+                        ? 'Post job vacancy'
+                        : 'Create new listing'
                 }
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1877f2] text-white"
               >
@@ -1833,6 +2110,7 @@ export default function App() {
                 { id: 'browse' as const, label: 'Browse' },
                 { id: 'services' as const, label: 'Services' },
                 { id: 'companies' as const, label: 'Companies' },
+                { id: 'vacancies' as const, label: 'Vacancies' },
                 { id: 'selling' as const, label: 'Selling' },
                 { id: 'saved' as const, label: 'Saved' },
                 { id: 'requests' as const, label: 'Requests' },
@@ -1870,8 +2148,27 @@ export default function App() {
             </div>
           )}
 
-          {/* COMPANY PAGES VIEW */}
-          {activeTab === 'companies' ? (
+          {/* JOB VACANCIES VIEW */}
+          {activeTab === 'vacancies' ? (
+            <VacanciesView
+              vacancies={vacancies}
+              loading={loadingServices}
+              error={servicesError}
+              searchQuery={vacancySearchQuery}
+              onSearchQueryChange={setVacancySearchQuery}
+              employmentFilter={vacancyEmploymentFilter}
+              onEmploymentFilterChange={setVacancyEmploymentFilter}
+              tradeFilter={vacancyTradeFilter}
+              onTradeFilterChange={setVacancyTradeFilter}
+              currency={currency}
+              onSelectVacancy={setSelectedVacancy}
+              onOpenPostVacancy={() => handleOpenPostVacancy()}
+              onRefresh={() => void loadServices()}
+              currentUserId={user?.uid}
+              onEditVacancy={handleOpenEditVacancy}
+              onDeleteVacancy={requestDeleteVacancy}
+            />
+          ) : activeTab === 'companies' ? (
             <CompanyPagesView
               pages={companyPages}
               loading={loadingServices}
@@ -2608,6 +2905,11 @@ export default function App() {
               (selectedCompanyPage.userId && svc.userId === selectedCompanyPage.userId) ||
               svc.companyName.toLowerCase() === selectedCompanyPage.companyName.toLowerCase()
           )}
+          vacancies={vacancies.filter(
+            (vac) =>
+              (selectedCompanyPage.userId && vac.userId === selectedCompanyPage.userId) ||
+              vac.companyName.toLowerCase() === selectedCompanyPage.companyName.toLowerCase()
+          )}
           currency={currency}
           onClose={() => setSelectedCompanyPage(null)}
           onEdit={() => handleOpenEditCompanyPage(selectedCompanyPage)}
@@ -2616,6 +2918,45 @@ export default function App() {
             setSelectedCompanyPage(null);
             setSelectedService(svc);
           }}
+          onSelectVacancy={(vac) => {
+            setSelectedCompanyPage(null);
+            setSelectedVacancy(vac);
+          }}
+          onPostVacancy={() => handleOpenPostVacancy(selectedCompanyPage)}
+        />
+      )}
+
+      {/* JOB VACANCY DETAIL MODAL */}
+      {selectedVacancy && (
+        <VacancyDetailModal
+          vacancy={selectedVacancy}
+          isOwner={Boolean(user && selectedVacancy.userId && selectedVacancy.userId === user.uid)}
+          currency={currency}
+          sendingApplication={sendingVacancyApplication}
+          onClose={() => setSelectedVacancy(null)}
+          onEdit={() => handleOpenEditVacancy(selectedVacancy)}
+          onToggleOpen={() => void handleToggleVacancyOpen(selectedVacancy)}
+          onDelete={() => requestDeleteVacancy(selectedVacancy)}
+          onApply={(msg) => handleApplyToVacancy(selectedVacancy, msg)}
+        />
+      )}
+
+      {/* CREATE / EDIT JOB VACANCY MODAL */}
+      {vacancyFormOpen && (
+        <VacancyFormModal
+          defaultEmail={user?.email || ''}
+          editingVacancy={editingVacancy}
+          prefillCompany={prefillVacancyCompany}
+          knownLocations={knownLocations}
+          currency={currency}
+          saving={savingVacancy}
+          onClose={() => {
+            setEditingVacancy(null);
+            setPrefillVacancyCompany(null);
+            setVacancyFormOpen(false);
+          }}
+          onSubmit={handleSaveVacancy}
+          onError={(msg) => showToast('err', msg)}
         />
       )}
 
@@ -2835,7 +3176,14 @@ export default function App() {
             className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
           >
             <div className="mb-4 flex items-center justify-between border-b border-[#e4e6eb] pb-3.5">
-              <h2 className="font-display text-xl font-bold text-[#1c1e21]">Account</h2>
+              <div>
+                <p className="font-display text-lg font-extrabold tracking-tight text-[#3f0b0e]">
+                  NewGiGs
+                </p>
+                <h2 className="font-display text-sm font-semibold text-[#65676b]">
+                  {user ? 'Account' : authMode === 'signup' ? 'Create your account' : 'Sign in to your account'}
+                </h2>
+              </div>
               <button
                 type="button"
                 onClick={() => setAccountOpen(false)}

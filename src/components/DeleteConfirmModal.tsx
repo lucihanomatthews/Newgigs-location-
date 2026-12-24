@@ -8,7 +8,7 @@ export function DeleteConfirmModal({
   onConfirm,
   onCancel,
 }: {
-  itemType?: 'listing' | 'service' | 'company page';
+  itemType?: 'listing' | 'service' | 'company page' | 'vacancy';
   itemTitle: string;
   deleting?: boolean;
   onConfirm: () => void;

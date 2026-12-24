@@ -255,8 +255,9 @@ export async function signInWithGoogleOAuth() {
 
 export async function signOutUser(_authObj?: any) {
   notifyLocalAuth(null);
-  if (supabase) {
-    await supabase.auth.signOut().catch(() => {});
+  const client = (await ensureSupabaseClient().catch(() => null)) || supabase;
+  if (client) {
+    await client.auth.signOut().catch(() => {});
   }
 }
 

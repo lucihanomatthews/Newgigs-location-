@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Briefcase,
   Building2,
   Clock,
   Globe,
@@ -19,6 +20,7 @@ import { LocationAutocomplete } from './LocationAutocomplete';
 import { ServiceThumbnail } from './ServicesView';
 import { WORK_TRADES, getWorkTradeGradient, type CompanyService } from '../lib/workTrades';
 import { formatServiceRate, type CurrencyInfo } from '../lib/currency';
+import { formatVacancySalary, type JobVacancy } from './VacanciesView';
 
 export interface CompanyPage {
   id: string;
@@ -399,20 +401,26 @@ export function CompanyPageDetailModal({
   page,
   isOwner,
   services,
+  vacancies = [],
   currency,
   onClose,
   onEdit,
   onDelete,
   onSelectService,
+  onSelectVacancy,
+  onPostVacancy,
 }: {
   page: CompanyPage;
   isOwner: boolean;
   services: CompanyService[];
+  vacancies?: JobVacancy[];
   currency: CurrencyInfo;
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onSelectService: (svc: CompanyService) => void;
+  onSelectVacancy?: (vacancy: JobVacancy) => void;
+  onPostVacancy?: () => void;
 }) {
   const safeWebsite = sanitizeSafeUrl(page.website);
 
@@ -469,7 +477,17 @@ export function CompanyPageDetailModal({
             </div>
 
             {isOwner && (
-              <div className="flex items-center gap-2 shrink-0 pb-1">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 pb-1">
+                {onPostVacancy && (
+                  <button
+                    type="button"
+                    onClick={onPostVacancy}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1877f2] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#166fe5]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Post vacancy
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onEdit}
@@ -587,6 +605,45 @@ export function CompanyPageDetailModal({
                       </p>
                       <p className="truncate text-xs font-medium text-[#1c1e21]">{svc.title}</p>
                     </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {/* Matching Open Vacancies Posted by this Company */}
+          {vacancies.length > 0 && (
+            <div className="mt-6 border-t border-[#e4e6eb] pt-5">
+              <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-[#1c1e21]">
+                <Briefcase className="h-4 w-4 text-[#1877f2]" />
+                Job vacancies ({vacancies.length})
+              </h3>
+              <div className="space-y-2.5">
+                {vacancies.map((vac) => (
+                  <button
+                    key={vac.id}
+                    type="button"
+                    onClick={() => onSelectVacancy?.(vac)}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#e4e6eb] bg-white p-3.5 text-left transition hover:bg-[#f0f2f5]"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-display text-sm font-bold text-[#1c1e21]">
+                        {vac.title}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-[#65676b]">
+                        {vac.employmentType}
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        {vac.location}
+                        {!vac.open && (
+                          <>
+                            <span className="mx-1.5" aria-hidden="true">·</span>
+                            <span className="font-semibold text-red-600">Closed</span>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-display text-xs font-bold text-[#1877f2] tabular-nums">
+                      {formatVacancySalary(vac.salaryAmount, vac.salaryPeriod, currency)}
+                    </span>
                   </button>
                 ))}
               </div>
