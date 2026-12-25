@@ -280,6 +280,7 @@ export default function App() {
   const [companySearchQuery, setCompanySearchQuery] = useState('');
   const [vacancies, setVacancies] = useState<JobVacancy[]>([]);
   const [vacancySearchQuery, setVacancySearchQuery] = useState('');
+  const [vacancyCompanyFilter, setVacancyCompanyFilter] = useState('all');
   const [vacancyEmploymentFilter, setVacancyEmploymentFilter] = useState('all');
   const [vacancyTradeFilter, setVacancyTradeFilter] = useState('all');
   const [loadingServices, setLoadingServices] = useState(true);
@@ -593,7 +594,7 @@ export default function App() {
       list = list.filter((item) => savedIds.includes(item.id));
     }
 
-    if (activeTab === 'browse' && selectedCategory !== 'all') {
+    if (selectedCategory !== 'all') {
       list = list.filter((item) => item.category === selectedCategory);
     }
 
@@ -603,7 +604,8 @@ export default function App() {
           item.title?.toLowerCase().includes(q) ||
           item.description?.toLowerCase().includes(q) ||
           item.category?.toLowerCase().includes(q) ||
-          item.location?.toLowerCase().includes(q)
+          item.location?.toLowerCase().includes(q) ||
+          item.providerName?.toLowerCase().includes(q)
       );
     }
 
@@ -627,6 +629,30 @@ export default function App() {
 
     return list;
   }, [listings, activeTab, user, savedIds, selectedCategory, searchQuery, locationFilter, minPrice, maxPrice, sortBy]);
+
+  const listingCategoryCounts = useMemo(() => {
+    const scope =
+      activeTab === 'selling'
+        ? user
+          ? listings.filter((item) => item.userId === user.uid)
+          : []
+        : activeTab === 'saved'
+          ? listings.filter((item) => savedIds.includes(item.id))
+          : listings;
+    const counts = new Map<string, number>();
+    scope.forEach((item) => {
+      const cat = item.category || 'General';
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+    return { total: scope.length, counts };
+  }, [listings, activeTab, user, savedIds]);
+
+  const listingSellerCount = useMemo(() => {
+    const sellers = new Set(
+      filteredListings.map((item) => (item.providerName || item.userId || 'local').trim().toLowerCase())
+    );
+    return sellers.size;
+  }, [filteredListings]);
 
   // Combine Supabase `services` rows and `marketListings` tagged as Services
   const allCompanyServices = useMemo(() => {
@@ -2152,10 +2178,13 @@ export default function App() {
           {activeTab === 'vacancies' ? (
             <VacanciesView
               vacancies={vacancies}
+              companyPages={companyPages}
               loading={loadingServices}
               error={servicesError}
               searchQuery={vacancySearchQuery}
               onSearchQueryChange={setVacancySearchQuery}
+              companyFilter={vacancyCompanyFilter}
+              onCompanyFilterChange={setVacancyCompanyFilter}
               employmentFilter={vacancyEmploymentFilter}
               onEmploymentFilterChange={setVacancyEmploymentFilter}
               tradeFilter={vacancyTradeFilter}
@@ -2396,19 +2425,130 @@ export default function App() {
               )}
             </section>
           ) : (
-            /* MARKETPLACE FEED GRID */
-            <section>
-              {/* Clean Section Heading */}
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-baseline gap-2.5">
-                  <h1 className="font-display text-2xl font-bold tracking-tight text-[#1c1e21]">
-                    {activeCategoryLabel}
-                  </h1>
+            /* MARKETPLACE LISTINGS VIEW (matching ServicesView layout) */
+            <section className="space-y-5">
+              {/* Pinned Listings Search & Category Filter Header */}
+              <div className="lg:sticky lg:top-14 lg:z-20 -mx-4 border-b border-[#e4e6eb] bg-white px-4 py-3.5 shadow-xs sm:-mx-6 sm:px-6 lg:mx-0 lg:rounded-xl lg:border lg:px-6 lg:py-4">
+                <div className="hidden flex-wrap items-center justify-between gap-3 lg:flex">
+                  <div className="min-w-0">
+                    <h1 className="font-display text-xl font-bold tracking-tight text-[#1c1e21]">
+                      {activeTab === 'selling'
+                        ? 'Your listings'
+                        : activeTab === 'saved'
+                          ? 'Saved listings'
+                          : 'Search listings by category'}
+                    </h1>
+                    <p className="mt-0.5 text-xs text-[#65676b]">
+                      {activeTab === 'selling'
+                        ? 'Manage, edit, or delete the items you have posted on NewGiGs.'
+                        : activeTab === 'saved'
+                          ? 'Browse items and services you saved to come back to later.'
+                          : 'Find items by keyword, category, or location and browse every listing in thumbnail view.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void loadListings()}
+                      title="Refresh listings"
+                      aria-label="Refresh listings"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#e4e6eb] text-[#1c1e21] transition hover:bg-[#d8dadf]"
+                    >
+                      <RefreshCw className={`h-4 w-4 ${loadingListings ? 'animate-spin' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenCreate}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#1877f2] px-4 text-sm font-semibold text-white transition hover:bg-[#166fe5] whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Create new listing
+                    </button>
+                  </div>
+                </div>
+
+                {/* Prominent Listing Search Input (desktop; mobile uses the pinned top search bar) */}
+                <div className="mt-3 hidden flex-col gap-3 sm:flex-row sm:items-center lg:flex">
+                  <label className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#65676b]" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search listings by item, category, seller, or location"
+                      className="w-full rounded-full border border-[#ced0d4] bg-[#f0f2f5] py-2.5 pr-10 pl-11 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none transition focus:border-[#1877f2] focus:bg-white focus:ring-2 focus:ring-[#1877f2]/20"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[#d8dadf] text-[#1c1e21] hover:bg-[#c6c9cf]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </label>
+                </div>
+
+                {/* Interactive Category Filter Strip */}
+                <div className="flex items-center gap-2 overflow-x-auto pb-0.5 lg:mt-3">
+                  {CATEGORIES.map((cat) => {
+                    const active = selectedCategory === cat.id;
+                    const Icon = cat.icon;
+                    const count =
+                      cat.id === 'all'
+                        ? listingCategoryCounts.total
+                        : listingCategoryCounts.counts.get(cat.id) || 0;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.id === 'all' ? 'all' : active ? 'all' : cat.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-[#1877f2] text-white'
+                            : 'bg-[#f0f2f5] text-[#1c1e21] hover:bg-[#e4e6eb]'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        {cat.id === 'all' ? 'All categories' : cat.label}
+                        {(cat.id === 'all' || count > 0) && (
+                          <span className={`tabular-nums ${active ? 'text-white/80' : 'text-[#65676b]'}`}>
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Results Header */}
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <h2 className="font-display text-lg font-bold text-[#1c1e21]">
+                    {selectedCategory === 'all'
+                      ? searchQuery.trim()
+                        ? `Results for "${searchQuery.trim()}"`
+                        : activeTab === 'selling'
+                          ? 'Your posted listings'
+                          : activeTab === 'saved'
+                            ? 'Saved listings'
+                            : 'All listings'
+                      : selectedCategory}
+                  </h2>
                   <span className="text-sm text-[#65676b] tabular-nums">
                     ·{' '}
                     {activeTab === 'saved'
                       ? `${filteredListings.length + savedCompanyServices.length} saved`
                       : `${filteredListings.length} ${filteredListings.length === 1 ? 'listing' : 'listings'}`}
+                    {activeTab !== 'saved' && filteredListings.length > 0 && (
+                      <>
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        {listingSellerCount} {listingSellerCount === 1 ? 'seller' : 'sellers'}
+                      </>
+                    )}
                   </span>
                 </div>
 
@@ -2431,7 +2571,7 @@ export default function App() {
                     setSelectedTrade('all');
                     setActiveTab('services');
                   }}
-                  className="mb-4 flex w-full items-center justify-between gap-3 rounded-xl bg-[#e7f3ff] px-4 py-3 text-left text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
+                  className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#e7f3ff] px-4 py-3 text-left text-sm font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <Briefcase className="h-4 w-4 shrink-0" />
@@ -2448,11 +2588,11 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
                   {Array.from({ length: 8 }).map((_, i) => (
                     <div key={i} className="overflow-hidden rounded-lg bg-white">
-                      <div className="aspect-square w-full animate-pulse bg-[#e4e6eb]" />
+                      <div className="aspect-[4/3] w-full animate-pulse bg-[#e4e6eb]" />
                       <div className="space-y-2 p-3">
                         <div className="h-4 w-20 animate-pulse rounded bg-[#e4e6eb]" />
-                        <div className="h-3.5 w-3/4 animate-pulse rounded bg-[#e4e6eb]" />
-                        <div className="h-3 w-1/2 animate-pulse rounded bg-[#e4e6eb]" />
+                        <div className="h-3.5 w-4/5 animate-pulse rounded bg-[#e4e6eb]" />
+                        <div className="h-3 w-3/5 animate-pulse rounded bg-[#e4e6eb]" />
                       </div>
                     </div>
                   ))}
@@ -2577,7 +2717,7 @@ export default function App() {
                           }}
                           className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1877f2]"
                         >
-                          <div className="relative aspect-square w-full overflow-hidden bg-[#e4e6eb]">
+                          <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#e4e6eb]">
                             <ListingThumbnail
                               src={item.images?.[0]}
                               alt={item.title}
@@ -2585,8 +2725,8 @@ export default function App() {
                               className="transition-transform duration-200 group-hover:scale-[1.03]"
                             />
                             {item.status === 'sold' && (
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-                                <span className="text-sm font-bold tracking-wide text-white">
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/50">
+                                <span className="text-xs font-bold tracking-wide text-white">
                                   Sold
                                 </span>
                               </div>
@@ -2596,13 +2736,17 @@ export default function App() {
                             <p className="font-display text-[17px] font-bold leading-tight text-[#1c1e21] tabular-nums">
                               {formatListingPrice(item, currency)}
                             </p>
-                            <h3 className="truncate text-[14px] font-medium text-[#1c1e21]">
+                            <h3 className="truncate text-[14px] font-semibold text-[#1c1e21]">
                               {item.title}
                             </h3>
+                            <p className="flex items-center gap-1 truncate text-[12px] font-medium text-[#1c1e21]/80">
+                              <Store className="h-3 w-3 shrink-0 text-[#65676b]" />
+                              <span className="truncate">{item.providerName || 'Local seller'}</span>
+                            </p>
                             <p className="mt-0.5 truncate text-[12px] text-[#65676b]">
-                              {item.location || 'Local pickup'}
-                              <span className="mx-1" aria-hidden="true">·</span>
                               {item.category || 'General'}
+                              <span className="mx-1" aria-hidden="true">·</span>
+                              {item.location || 'Local pickup'}
                             </p>
                           </div>
                         </button>
@@ -2905,11 +3049,13 @@ export default function App() {
               (selectedCompanyPage.userId && svc.userId === selectedCompanyPage.userId) ||
               svc.companyName.toLowerCase() === selectedCompanyPage.companyName.toLowerCase()
           )}
-          vacancies={vacancies.filter(
-            (vac) =>
-              (selectedCompanyPage.userId && vac.userId === selectedCompanyPage.userId) ||
-              vac.companyName.toLowerCase() === selectedCompanyPage.companyName.toLowerCase()
-          )}
+          vacancyCount={
+            vacancies.filter(
+              (vac) =>
+                (selectedCompanyPage.userId && vac.userId === selectedCompanyPage.userId) ||
+                vac.companyName.toLowerCase() === selectedCompanyPage.companyName.toLowerCase()
+            ).length
+          }
           currency={currency}
           onClose={() => setSelectedCompanyPage(null)}
           onEdit={() => handleOpenEditCompanyPage(selectedCompanyPage)}
@@ -2918,9 +3064,11 @@ export default function App() {
             setSelectedCompanyPage(null);
             setSelectedService(svc);
           }}
-          onSelectVacancy={(vac) => {
+          onViewVacancies={() => {
+            const targetCompany = selectedCompanyPage.companyName;
             setSelectedCompanyPage(null);
-            setSelectedVacancy(vac);
+            setVacancyCompanyFilter(targetCompany);
+            setActiveTab('vacancies');
           }}
           onPostVacancy={() => handleOpenPostVacancy(selectedCompanyPage)}
         />

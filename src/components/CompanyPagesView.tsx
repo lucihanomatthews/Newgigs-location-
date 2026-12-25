@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   Building2,
+  ChevronRight,
   Clock,
   Globe,
   ImagePlus,
@@ -20,7 +21,6 @@ import { LocationAutocomplete } from './LocationAutocomplete';
 import { ServiceThumbnail } from './ServicesView';
 import { WORK_TRADES, getWorkTradeGradient, type CompanyService } from '../lib/workTrades';
 import { formatServiceRate, type CurrencyInfo } from '../lib/currency';
-import { formatVacancySalary, type JobVacancy } from './VacanciesView';
 
 export interface CompanyPage {
   id: string;
@@ -207,15 +207,19 @@ export function CompanyPagesView({
 }) {
   const filteredPages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return pages;
-    return pages.filter(
-      (p) =>
-        p.companyName.toLowerCase().includes(q) ||
-        p.trade.toLowerCase().includes(q) ||
-        p.location.toLowerCase().includes(q) ||
-        (p.tagline || '').toLowerCase().includes(q) ||
-        p.about.toLowerCase().includes(q)
-    );
+    const list = !q
+      ? [...pages]
+      : pages.filter(
+          (p) =>
+            p.companyName.toLowerCase().includes(q) ||
+            p.trade.toLowerCase().includes(q) ||
+            p.location.toLowerCase().includes(q) ||
+            (p.phone || '').toLowerCase().includes(q) ||
+            (p.email || '').toLowerCase().includes(q) ||
+            (p.tagline || '').toLowerCase().includes(q) ||
+            p.about.toLowerCase().includes(q)
+        );
+    return list.sort((a, b) => a.companyName.localeCompare(b.companyName));
   }, [pages, searchQuery]);
 
   return (
@@ -228,7 +232,7 @@ export function CompanyPagesView({
               Company pages
             </h1>
             <p className="mt-0.5 text-sm text-[#65676b]">
-              Create a dedicated page with your backcover banner, company information, and contact details.
+              Company directory and contact list. Select any company to view its full page and backcover.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -274,15 +278,15 @@ export function CompanyPagesView({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="divide-y divide-[#e4e6eb] overflow-hidden rounded-xl border border-[#e4e6eb] bg-white">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="overflow-hidden rounded-xl bg-white shadow-xs">
-              <div className="h-32 w-full animate-pulse bg-[#e4e6eb]" />
-              <div className="space-y-2 p-4">
-                <div className="h-4 w-2/3 animate-pulse rounded bg-[#e4e6eb]" />
-                <div className="h-3 w-1/2 animate-pulse rounded bg-[#e4e6eb]" />
-                <div className="h-3 w-full animate-pulse rounded bg-[#e4e6eb]" />
+            <div key={i} className="flex items-center gap-4 px-5 py-4">
+              <div className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-[#e4e6eb]" />
+              <div className="flex-1 space-y-2">
+                <div className="h-4 w-44 animate-pulse rounded bg-[#e4e6eb]" />
+                <div className="h-3 w-64 animate-pulse rounded bg-[#e4e6eb]" />
               </div>
+              <div className="hidden h-4 w-36 animate-pulse rounded bg-[#e4e6eb] md:block" />
             </div>
           ))}
         </div>
@@ -309,88 +313,117 @@ export function CompanyPagesView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredPages.map((page) => {
-            const isOwner = Boolean(currentUserId && page.userId && page.userId === currentUserId);
-            return (
-              <article
-                key={page.id}
-                className="flex flex-col overflow-hidden rounded-xl bg-white shadow-xs transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-md"
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectPage(page)}
-                  className="flex flex-1 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1877f2]"
+        <div className="overflow-hidden rounded-xl border border-[#e4e6eb] bg-white">
+          <div className="flex items-center justify-between border-b border-[#e4e6eb] bg-[#f8f9fa] px-5 py-2.5 text-xs font-semibold text-[#65676b]">
+            <span>Company contacts ({filteredPages.length})</span>
+            <span className="hidden md:inline">Contact information</span>
+          </div>
+          <ul className="divide-y divide-[#e4e6eb]" role="list">
+            {filteredPages.map((page) => {
+              const isOwner = Boolean(currentUserId && page.userId && page.userId === currentUserId);
+              const safeWebsite = sanitizeSafeUrl(page.website);
+              return (
+                <li
+                  key={page.id}
+                  className="flex flex-col gap-3 px-4 py-3.5 transition hover:bg-[#f7f8fa] sm:px-5 md:flex-row md:items-center md:justify-between md:gap-4"
                 >
-                  <div className="relative h-36 w-full bg-[#e4e6eb]">
-                    <CoverImage
-                      src={page.coverImage}
-                      alt={`${page.companyName} cover`}
-                      trade={page.trade}
-                    />
-                  </div>
-
-                  <div className="relative flex flex-1 flex-col px-4 pt-9 pb-4">
-                    <div className="absolute -top-8 left-4 h-16 w-16 overflow-hidden rounded-full border-4 border-white shadow-sm">
+                  {/* Contact Identity */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectPage(page)}
+                    className="flex min-w-0 flex-1 items-center gap-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1877f2]"
+                  >
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-[#e4e6eb]">
                       <LogoAvatar
                         src={page.logoImage}
                         name={page.companyName}
                         className="h-full w-full"
-                        textClassName="text-xl"
+                        textClassName="text-base"
                       />
                     </div>
-
-                    <h2 className="truncate font-display text-lg font-bold text-[#1c1e21]">
-                      {page.companyName}
-                    </h2>
-                    <p className="mt-0.5 truncate text-xs text-[#65676b]">
-                      {page.trade}
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      {page.location}
-                    </p>
-                    {(page.tagline || page.about) && (
-                      <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#1c1e21]/85">
-                        {page.tagline || page.about}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-display text-[15px] font-bold text-[#1c1e21]">
+                        {page.companyName}
                       </p>
-                    )}
+                      <p className="truncate text-xs text-[#65676b]">
+                        {page.trade}
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        {page.location}
+                      </p>
+                    </div>
+                  </button>
 
-                    {(page.phone || page.email) && (
-                      <div className="mt-auto pt-3 text-xs text-[#65676b]">
-                        <p className="truncate">
-                          {page.phone && <span className="tabular-nums">{page.phone}</span>}
-                          {page.phone && page.email && (
-                            <span className="mx-1.5" aria-hidden="true">·</span>
-                          )}
-                          {page.email && <span>{page.email}</span>}
-                        </p>
-                      </div>
+                  {/* Direct Contact Details */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-[58px] text-xs text-[#1c1e21] md:max-w-[44%] md:justify-end md:pl-0">
+                    {page.phone && (
+                      <a
+                        href={`tel:${page.phone.replace(/[^\d+]/g, '')}`}
+                        className="inline-flex items-center gap-1.5 font-medium text-[#1877f2] tabular-nums hover:underline"
+                      >
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-[#65676b]" />
+                        <span>{page.phone}</span>
+                      </a>
+                    )}
+                    {page.email && (
+                      <a
+                        href={`mailto:${page.email}`}
+                        className="inline-flex max-w-[220px] items-center gap-1.5 truncate font-medium text-[#1877f2] hover:underline"
+                      >
+                        <Mail className="h-3.5 w-3.5 shrink-0 text-[#65676b]" />
+                        <span className="truncate">{page.email}</span>
+                      </a>
+                    )}
+                    {safeWebsite && (
+                      <a
+                        href={safeWebsite}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex max-w-[160px] items-center gap-1.5 truncate text-[#65676b] hover:text-[#1877f2] hover:underline"
+                      >
+                        <Globe className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{page.website}</span>
+                      </a>
+                    )}
+                    {!page.phone && !page.email && !safeWebsite && (
+                      <span className="text-[#65676b]">No contact info added</span>
                     )}
                   </div>
-                </button>
 
-                {isOwner && (
-                  <div className="flex items-center gap-1.5 border-t border-[#e4e6eb] px-4 py-2">
+                  {/* Row Actions */}
+                  <div className="flex items-center justify-end gap-1.5 pl-[58px] shrink-0 md:pl-0">
+                    {isOwner && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onEditPage(page)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#e7f3ff] px-3 py-1.5 text-xs font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeletePage(page)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Delete
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onEditPage(page)}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-[#e7f3ff] py-1.5 text-xs font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
+                      onClick={() => onSelectPage(page)}
+                      aria-label={`Open ${page.companyName} page`}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-[#65676b] transition hover:bg-[#e4e6eb] hover:text-[#1c1e21]"
                     >
-                      <Pencil className="h-3 w-3" />
-                      Edit page
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeletePage(page)}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-red-50 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-100"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      Delete
+                      <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
-                )}
-              </article>
-            );
-          })}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
     </section>
@@ -401,25 +434,25 @@ export function CompanyPageDetailModal({
   page,
   isOwner,
   services,
-  vacancies = [],
+  vacancyCount = 0,
   currency,
   onClose,
   onEdit,
   onDelete,
   onSelectService,
-  onSelectVacancy,
+  onViewVacancies,
   onPostVacancy,
 }: {
   page: CompanyPage;
   isOwner: boolean;
   services: CompanyService[];
-  vacancies?: JobVacancy[];
+  vacancyCount?: number;
   currency: CurrencyInfo;
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onSelectService: (svc: CompanyService) => void;
-  onSelectVacancy?: (vacancy: JobVacancy) => void;
+  onViewVacancies?: () => void;
   onPostVacancy?: () => void;
 }) {
   const safeWebsite = sanitizeSafeUrl(page.website);
@@ -610,43 +643,23 @@ export function CompanyPageDetailModal({
               </div>
             </div>
           )}
-          {/* Matching Open Vacancies Posted by this Company */}
-          {vacancies.length > 0 && (
-            <div className="mt-6 border-t border-[#e4e6eb] pt-5">
-              <h3 className="mb-3 flex items-center gap-2 font-display text-base font-bold text-[#1c1e21]">
+          {/* Link to Company's Vacancies in the Vacancies Tab */}
+          {vacancyCount > 0 && onViewVacancies && (
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#e4e6eb] pt-5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#1c1e21]">
                 <Briefcase className="h-4 w-4 text-[#1877f2]" />
-                Job vacancies ({vacancies.length})
-              </h3>
-              <div className="space-y-2.5">
-                {vacancies.map((vac) => (
-                  <button
-                    key={vac.id}
-                    type="button"
-                    onClick={() => onSelectVacancy?.(vac)}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#e4e6eb] bg-white p-3.5 text-left transition hover:bg-[#f0f2f5]"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-display text-sm font-bold text-[#1c1e21]">
-                        {vac.title}
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-[#65676b]">
-                        {vac.employmentType}
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        {vac.location}
-                        {!vac.open && (
-                          <>
-                            <span className="mx-1.5" aria-hidden="true">·</span>
-                            <span className="font-semibold text-red-600">Closed</span>
-                          </>
-                        )}
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-display text-xs font-bold text-[#1877f2] tabular-nums">
-                      {formatVacancySalary(vac.salaryAmount, vac.salaryPeriod, currency)}
-                    </span>
-                  </button>
-                ))}
+                <span>
+                  {vacancyCount} {vacancyCount === 1 ? 'vacancy' : 'vacancies'} posted in Vacancies
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={onViewVacancies}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#e7f3ff] px-4 py-2 text-xs font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
+              >
+                View in Vacancies
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
         </div>

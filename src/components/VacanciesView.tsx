@@ -210,10 +210,13 @@ function VacancyBanner({
 
 export function VacanciesView({
   vacancies,
+  companyPages = [],
   loading,
   error,
   searchQuery,
   onSearchQueryChange,
+  companyFilter,
+  onCompanyFilterChange,
   employmentFilter,
   onEmploymentFilterChange,
   tradeFilter,
@@ -227,10 +230,13 @@ export function VacanciesView({
   onDeleteVacancy,
 }: {
   vacancies: JobVacancy[];
+  companyPages?: CompanyPage[];
   loading: boolean;
   error: string;
   searchQuery: string;
   onSearchQueryChange: (val: string) => void;
+  companyFilter: string;
+  onCompanyFilterChange: (val: string) => void;
   employmentFilter: string;
   onEmploymentFilterChange: (val: string) => void;
   tradeFilter: string;
@@ -243,6 +249,23 @@ export function VacanciesView({
   onEditVacancy: (vacancy: JobVacancy) => void;
   onDeleteVacancy: (vacancy: JobVacancy) => void;
 }) {
+  const availableCompanies = useMemo(() => {
+    const map = new Map<string, string>();
+    companyPages.forEach((p) => {
+      const clean = p.companyName.trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    });
+    vacancies.forEach((v) => {
+      const clean = v.companyName.trim();
+      if (clean && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [vacancies, companyPages]);
+
   const availableTrades = useMemo(() => {
     const set = new Set<string>();
     WORK_TRADES.forEach((t) => set.add(t.id));
@@ -255,6 +278,12 @@ export function VacanciesView({
   const filteredVacancies = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return vacancies.filter((v) => {
+      if (
+        companyFilter !== 'all' &&
+        v.companyName.trim().toLowerCase() !== companyFilter.trim().toLowerCase()
+      ) {
+        return false;
+      }
       if (employmentFilter !== 'all' && v.employmentType !== employmentFilter) {
         return false;
       }
@@ -271,10 +300,15 @@ export function VacanciesView({
         v.description.toLowerCase().includes(q)
       );
     });
-  }, [vacancies, searchQuery, employmentFilter, tradeFilter]);
+  }, [vacancies, searchQuery, companyFilter, employmentFilter, tradeFilter]);
 
   const openCount = filteredVacancies.filter((v) => v.open).length;
-  const hasFilters = Boolean(searchQuery.trim() || employmentFilter !== 'all' || tradeFilter !== 'all');
+  const hasFilters = Boolean(
+    searchQuery.trim() ||
+      companyFilter !== 'all' ||
+      employmentFilter !== 'all' ||
+      tradeFilter !== 'all'
+  );
 
   return (
     <section className="mx-auto max-w-6xl space-y-5">
@@ -320,7 +354,20 @@ export function VacanciesView({
               className="w-full rounded-full border border-[#e4e6eb] bg-[#f0f2f5] py-2.5 pr-4 pl-10 text-sm text-[#1c1e21] placeholder-[#65676b] outline-none focus:border-[#1877f2] focus:bg-white"
             />
           </label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={companyFilter}
+              onChange={(e) => onCompanyFilterChange(e.target.value)}
+              aria-label="Filter vacancies by company"
+              className="rounded-lg border border-[#ced0d4] bg-white px-3 py-2 text-sm text-[#1c1e21] outline-none focus:border-[#1877f2]"
+            >
+              <option value="all">All companies</option>
+              {availableCompanies.map((company) => (
+                <option key={company} value={company}>
+                  {company}
+                </option>
+              ))}
+            </select>
             <select
               value={tradeFilter}
               onChange={(e) => onTradeFilterChange(e.target.value)}
@@ -339,6 +386,7 @@ export function VacanciesView({
                 type="button"
                 onClick={() => {
                   onSearchQueryChange('');
+                  onCompanyFilterChange('all');
                   onEmploymentFilterChange('all');
                   onTradeFilterChange('all');
                 }}
@@ -412,6 +460,7 @@ export function VacanciesView({
                 type="button"
                 onClick={() => {
                   onSearchQueryChange('');
+                  onCompanyFilterChange('all');
                   onEmploymentFilterChange('all');
                   onTradeFilterChange('all');
                 }}
