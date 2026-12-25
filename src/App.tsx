@@ -5,6 +5,8 @@ import {
   Car,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Gift,
   Home,
   ImagePlus,
@@ -12,6 +14,7 @@ import {
   Laptop,
   Loader2,
   LogOut,
+  MoreVertical,
   Pencil,
   Plus,
   RefreshCw,
@@ -354,21 +357,47 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Create listing form state
+  // Create listing form state (up to 4 images)
   const [newTitle, setNewTitle] = useState('');
   const [newPrice, setNewPrice] = useState('');
   const [newCategory, setNewCategory] = useState<string>('Electronics');
   const [newCondition, setNewCondition] = useState<string>('Like New');
   const [newLocation, setNewLocation] = useState('');
   const [newDescription, setNewDescription] = useState('');
-  const [newImageFile, setNewImageFile] = useState<File | null>(null);
-  const [newImagePreview, setNewImagePreview] = useState('');
+  const [newImages, setNewImages] = useState<Array<{ id: string; file: File | null; preview: string }>>([]);
   const [publishing, setPublishing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Listing detail inquiry message state
+  // Top bar 3-dot menu state
+  const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const topMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Listing detail gallery & inquiry message state
+  const [activeListingImageIdx, setActiveListingImageIdx] = useState(0);
   const [inquiryMessage, setInquiryMessage] = useState('');
   const [sendingInquiry, setSendingInquiry] = useState(false);
+
+  useEffect(() => {
+    setActiveListingImageIdx(0);
+  }, [selectedListing?.id]);
+
+  useEffect(() => {
+    if (!topMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (topMenuRef.current && !topMenuRef.current.contains(e.target as Node)) {
+        setTopMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTopMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [topMenuOpen]);
 
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -758,20 +787,46 @@ export default function App() {
     return out;
   }, [listings, allCompanyServices, companyPages, vacancies]);
 
+  const MAX_LISTING_IMAGES = 4;
+
   const handleSelectImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      showToast('err', 'Please select an image file.');
+    const picked = Array.from(e.target.files || []);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (picked.length === 0) return;
+
+    const remaining = MAX_LISTING_IMAGES - newImages.length;
+    if (remaining <= 0) {
+      showToast('err', `You can upload up to ${MAX_LISTING_IMAGES} images per listing.`);
       return;
     }
-    setNewImageFile(file);
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      setNewImagePreview(dataUrl);
-    } catch {
-      showToast('err', 'Unable to preview the selected image.');
+
+    const imageFiles = picked.filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) {
+      showToast('err', 'Please select image files.');
+      return;
     }
+
+    if (imageFiles.length > remaining) {
+      showToast('err', `Only the first ${remaining} ${remaining === 1 ? 'image was' : 'images were'} added (maximum ${MAX_LISTING_IMAGES}).`);
+    }
+
+    const slice = imageFiles.slice(0, remaining);
+    try {
+      const additions = await Promise.all(
+        slice.map(async (file, idx) => ({
+          id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          preview: await readFileAsDataUrl(file),
+        }))
+      );
+      setNewImages((prev) => [...prev, ...additions].slice(0, MAX_LISTING_IMAGES));
+    } catch {
+      showToast('err', 'Unable to preview one or more selected images.');
+    }
+  };
+
+  const handleRemoveListingImage = (imageId: string) => {
+    setNewImages((prev) => prev.filter((item) => item.id !== imageId));
   };
 
   const resetCreateForm = () => {
@@ -782,8 +837,7 @@ export default function App() {
     setNewCondition('Like New');
     setNewLocation('');
     setNewDescription('');
-    setNewImageFile(null);
-    setNewImagePreview('');
+    setNewImages([]);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -813,8 +867,13 @@ export default function App() {
       listing.location && !/^local pickup$/i.test(listing.location) ? listing.location : ''
     );
     setNewDescription(listing.description || '');
-    setNewImageFile(null);
-    setNewImagePreview(listing.images?.[0] || '');
+    setNewImages(
+      (listing.images || []).slice(0, MAX_LISTING_IMAGES).map((url, idx) => ({
+        id: `existing-${idx}-${url.slice(-12)}`,
+        file: null,
+        preview: url,
+      }))
+    );
     if (fileInputRef.current) fileInputRef.current.value = '';
     setCreateOpen(true);
   };
@@ -832,16 +891,20 @@ export default function App() {
 
     setPublishing(true);
     try {
-      let imageUrls: string[] = editingListing?.images ? [...editingListing.images] : [];
-      if (newImageFile && newImagePreview) {
-        const uploadedUrl = await uploadDocumentToStorage(
-          user.uid,
-          'market-images',
-          newImagePreview,
-          newImageFile.name,
-          newImageFile.type
-        );
-        imageUrls = [uploadedUrl];
+      const imageUrls: string[] = [];
+      for (const item of newImages.slice(0, MAX_LISTING_IMAGES)) {
+        if (item.file && item.preview) {
+          const uploadedUrl = await uploadDocumentToStorage(
+            user.uid,
+            'market-images',
+            item.preview,
+            item.file.name,
+            item.file.type
+          );
+          imageUrls.push(uploadedUrl);
+        } else if (item.preview) {
+          imageUrls.push(item.preview);
+        }
       }
 
       const parsedPrice = newCategory === 'Free Stuff' ? 0 : Math.max(0, Number(newPrice) || 0);
@@ -1982,9 +2045,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f0f2f5] text-[#1c1e21]">
+    <div className="min-h-screen bg-[#d9dde3] text-[#1c1e21]">
       {/* Strict 3-zone top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#e4e6eb] bg-white px-4 sm:gap-6 sm:px-6">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#ced0d4] bg-white px-4 sm:gap-6 sm:px-6">
         <button
           type="button"
           onClick={() => {
@@ -2033,19 +2096,109 @@ export default function App() {
             <User className="h-4 w-4" />
             <span className="max-w-[110px] truncate">{userDisplayLabel}</span>
           </button>
-          {user && (
+
+          {/* 3-Dot Menu Button */}
+          <div ref={topMenuRef} className="relative">
             <button
               type="button"
-              disabled={authBusy}
-              onClick={() => void handleSignOut()}
-              aria-label="Log out"
-              title="Log out"
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#e4e6eb] bg-white px-3 text-xs font-semibold text-[#3f0b0e] transition hover:bg-red-50 hover:border-red-200 whitespace-nowrap shrink-0 disabled:opacity-50"
+              onClick={() => setTopMenuOpen((prev) => !prev)}
+              aria-label="More options"
+              aria-haspopup="menu"
+              aria-expanded={topMenuOpen}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e4e6eb] text-[#1c1e21] transition hover:bg-[#d8dadf]"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Log out</span>
+              <MoreVertical className="h-5 w-5" />
             </button>
-          )}
+
+            {topMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-56 overflow-hidden rounded-xl border border-[#e4e6eb] bg-white py-1.5 shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    setAccountOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-medium text-[#1c1e21] transition hover:bg-[#f0f2f5]"
+                >
+                  <User className="h-4 w-4 text-[#65676b]" />
+                  <span className="truncate">{user ? 'Account settings' : 'Sign in'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    handleOpenCreate();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-medium text-[#1c1e21] transition hover:bg-[#f0f2f5]"
+                >
+                  <Plus className="h-4 w-4 text-[#65676b]" />
+                  <span>Create listing</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    handleOpenCreateCompanyPage();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-medium text-[#1c1e21] transition hover:bg-[#f0f2f5]"
+                >
+                  <Store className="h-4 w-4 text-[#65676b]" />
+                  <span>Create company page</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    handleOpenPostVacancy();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-medium text-[#1c1e21] transition hover:bg-[#f0f2f5]"
+                >
+                  <Briefcase className="h-4 w-4 text-[#65676b]" />
+                  <span>Post vacancy</span>
+                </button>
+
+                <div className="my-1.5 border-t border-[#e4e6eb]" />
+
+                {user ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={authBusy}
+                    onClick={() => {
+                      setTopMenuOpen(false);
+                      void handleSignOut();
+                    }}
+                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-semibold text-[#3f0b0e] transition hover:bg-red-50 disabled:opacity-50"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Log out</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTopMenuOpen(false);
+                      setAuthMode('signup');
+                      setAuthMessage(null);
+                      setAccountOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm font-semibold text-[#1877f2] transition hover:bg-[#e7f3ff]"
+                  >
+                    <User className="h-4 w-4" />
+                    <span>Create account</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -2895,12 +3048,65 @@ export default function App() {
               <X className="h-4 w-4" />
             </button>
 
-            <div className="relative flex min-h-[260px] items-center justify-center bg-[#1c1e21] md:min-h-[460px]">
-              <ListingThumbnail
-                src={selectedListing.images?.[0]}
-                alt={selectedListing.title}
-                category={selectedListing.category}
-              />
+            <div className="flex flex-col bg-[#1c1e21]">
+              <div className="relative flex min-h-[260px] flex-1 items-center justify-center overflow-hidden md:min-h-[420px]">
+                <ListingThumbnail
+                  src={selectedListing.images?.[activeListingImageIdx] || selectedListing.images?.[0]}
+                  alt={`${selectedListing.title} photo ${activeListingImageIdx + 1}`}
+                  category={selectedListing.category}
+                />
+                {selectedListing.images && selectedListing.images.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveListingImageIdx((prev) =>
+                          prev === 0 ? selectedListing.images!.length - 1 : prev - 1
+                        )
+                      }
+                      aria-label="Previous photo"
+                      className="absolute top-1/2 left-3 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#1c1e21] shadow-md transition hover:bg-white"
+                    >
+                      <ChevronLeft className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveListingImageIdx((prev) =>
+                          prev === selectedListing.images!.length - 1 ? 0 : prev + 1
+                        )
+                      }
+                      aria-label="Next photo"
+                      className="absolute top-1/2 right-3 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#1c1e21] shadow-md transition hover:bg-white"
+                    >
+                      <ChevronRight className="h-5 w-5" />
+                    </button>
+                  </>
+                )}
+              </div>
+              {selectedListing.images && selectedListing.images.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto bg-black/40 p-2.5">
+                  {selectedListing.images.map((imgUrl, idx) => (
+                    <button
+                      key={`${imgUrl}-${idx}`}
+                      type="button"
+                      onClick={() => setActiveListingImageIdx(idx)}
+                      className={`h-14 w-16 shrink-0 overflow-hidden rounded-md border-2 transition ${
+                        idx === activeListingImageIdx
+                          ? 'border-[#1877f2]'
+                          : 'border-transparent opacity-70 hover:opacity-100'
+                      }`}
+                    >
+                      <img
+                        src={imgUrl}
+                        alt={`${selectedListing.title} thumbnail ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex max-h-[90vh] flex-col overflow-y-auto p-6">
@@ -3174,35 +3380,75 @@ export default function App() {
             </div>
 
             <div className="space-y-4">
-              {/* Photo Upload */}
+              {/* Multi-Photo Upload (Up to 4 images) */}
               <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#65676b]">
+                    Listing photos ({newImages.length}/4)
+                  </label>
+                  <span className="text-[11px] text-[#65676b]">Up to 4 images · First photo is cover</span>
+                </div>
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept="image/*"
+                  multiple
                   onChange={handleSelectImage}
                   className="hidden"
                 />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center justify-center overflow-hidden rounded-xl border border-dashed border-[#ced0d4] bg-[#f0f2f5] transition hover:border-[#1877f2]"
-                  style={{ minHeight: '160px' }}
-                >
-                  {newImagePreview ? (
-                    <img
-                      src={newImagePreview}
-                      alt="Selected preview"
-                      className="max-h-56 w-full object-cover"
-                    />
-                  ) : (
+
+                {newImages.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex w-full items-center justify-center overflow-hidden rounded-xl border border-dashed border-[#ced0d4] bg-[#f0f2f5] transition hover:border-[#1877f2]"
+                    style={{ minHeight: '150px' }}
+                  >
                     <div className="flex flex-col items-center gap-2 py-8 text-[#65676b]">
                       <ImagePlus className="h-8 w-8" />
-                      <span className="text-sm font-semibold text-[#1c1e21]">Add photo</span>
-                      <span className="text-xs">Saved to Supabase Storage</span>
+                      <span className="text-sm font-semibold text-[#1c1e21]">Add up to 4 photos</span>
+                      <span className="text-xs">Select multiple images at once or add one by one</span>
                     </div>
-                  )}
-                </button>
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {newImages.map((img, idx) => (
+                      <div
+                        key={img.id}
+                        className="group relative aspect-square overflow-hidden rounded-xl border border-[#e4e6eb] bg-[#f0f2f5]"
+                      >
+                        <img
+                          src={img.preview}
+                          alt={`Listing photo ${idx + 1}`}
+                          className="h-full w-full object-cover"
+                        />
+                        {idx === 0 && (
+                          <span className="absolute bottom-1.5 left-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            Cover
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveListingImage(img.id)}
+                          aria-label={`Remove photo ${idx + 1}`}
+                          className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-red-600"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    {newImages.length < 4 && (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="flex aspect-square flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[#ced0d4] bg-[#f0f2f5] text-[#65676b] transition hover:border-[#1877f2] hover:text-[#1877f2]"
+                      >
+                        <ImagePlus className="h-6 w-6" />
+                        <span className="text-[11px] font-semibold">Add photo</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
