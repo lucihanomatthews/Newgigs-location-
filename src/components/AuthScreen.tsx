@@ -56,18 +56,18 @@ function GoogleMark() {
 const FEATURES = [
   {
     icon: Database,
-    title: 'Realtime PostgreSQL',
-    description: 'Inspect, search, create, edit, and delete live table rows.',
+    title: 'Post simple local gigs',
+    description: 'Share quick tasks like yard work, moving, errands, or cleaning.',
   },
   {
     icon: ShieldCheck,
-    title: 'Authentication',
-    description: 'Email and password sessions alongside Google sign-in.',
+    title: 'Apply in seconds',
+    description: 'Send a quick message with your availability and contact info.',
   },
   {
     icon: HardDriveUpload,
-    title: 'Object Storage',
-    description: 'Upload profile images and documents to protected buckets.',
+    title: 'Manage applicants live',
+    description: 'Accept or decline helpers right from your posted gig.',
   },
 ] as const;
 
@@ -123,10 +123,10 @@ export function AuthScreen({
         <div className="relative z-10 max-w-md space-y-8">
           <div className="space-y-4">
             <h1 className="text-4xl font-bold leading-[1.12] tracking-tight text-white xl:text-[42px]">
-              Your database, auth, and storage in one workspace.
+              Post simple local gigs or apply to earn nearby.
             </h1>
             <p className="text-[15px] leading-relaxed text-emerald-100/75">
-              Sign in or create an account to browse tables, run live searches, and upload files securely.
+              Connect with neighbors for casual tasks, errands, and everyday help in minutes.
             </p>
           </div>
 
