@@ -27,6 +27,7 @@ interface AuthScreenProps {
   onPasswordChange: (value: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   onGoogleSignIn: () => void;
+  onSkip: () => void;
 }
 
 function GoogleMark() {
@@ -84,6 +85,7 @@ export function AuthScreen({
   onPasswordChange,
   onSubmit,
   onGoogleSignIn,
+  onSkip,
 }: AuthScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
   const isSignup = authMode === 'signup';
@@ -115,7 +117,7 @@ export function AuthScreen({
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-400/30">
             <Database className="h-5 w-5 text-emerald-400" />
           </div>
-          <span className="text-lg font-bold tracking-tight text-white">Supabase</span>
+          <span className="text-xl font-extrabold tracking-tight text-white">NewGiGs</span>
         </div>
 
         <div className="relative z-10 max-w-md space-y-8">
@@ -156,10 +158,7 @@ export function AuthScreen({
         <div className="w-full max-w-[420px] rounded-2xl border border-gray-200 bg-white p-7 shadow-sm sm:p-9 lg:rounded-none lg:border-0 lg:p-0 lg:shadow-none">
           {/* Mobile brand mark */}
           <div className="mb-8 flex items-center gap-2.5 lg:hidden">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white">
-              <Database className="h-4 w-4" />
-            </div>
-            <span className="text-base font-bold tracking-tight text-gray-900">Supabase</span>
+            <span className="text-2xl font-extrabold tracking-tight text-[#3f0b0e]">NewGiGs</span>
           </div>
 
           <div className="mb-7">
@@ -305,6 +304,16 @@ export function AuthScreen({
               {isSignup ? 'Sign in' : 'Create account'}
             </button>
           </p>
+
+          <div className="mt-5 border-t border-gray-200 pt-4 text-center">
+            <button
+              type="button"
+              onClick={onSkip}
+              className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium text-gray-500 transition hover:bg-gray-100 hover:text-gray-800"
+            >
+              Skip for now
+            </button>
+          </div>
         </div>
       </main>
     </div>
