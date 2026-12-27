@@ -240,8 +240,8 @@ export function SeekerProfileCard({
   if (isLocked) {
     const savedLinks = socialLinks.filter((l) => l.url.trim());
     return (
-      <div className="flex max-h-[calc(100dvh-10rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white/95 shadow-lg backdrop-blur-md">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+      <div className="flex h-full w-full flex-col overflow-hidden bg-white">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
             <Lock className="h-3 w-3" />
             Seeker Profile Locked
@@ -256,7 +256,8 @@ export function SeekerProfileCard({
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto px-5 pt-5 pb-10">
+          <div className="mx-auto w-full max-w-xl space-y-4">
           {/* Header photo & name (NO backcover on seeker profile) */}
           <div className="flex items-center gap-3.5">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-slate-200 bg-slate-900 text-white shadow-sm">
@@ -380,14 +381,15 @@ export function SeekerProfileCard({
               </div>
             ))}
           </div>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex max-h-[calc(100dvh-10rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white/95 shadow-lg backdrop-blur-md">
-      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-white">
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
         <div>
           <h2 className="font-display text-sm font-bold text-slate-900">Seeker Profile</h2>
           <p className="text-[11px] text-slate-500">
@@ -396,7 +398,8 @@ export function SeekerProfileCard({
         </div>
       </div>
 
-      <form onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto p-5">
+      <form onSubmit={handleSave} className="flex-1 overflow-y-auto px-5 pt-5 pb-10">
+        <div className="mx-auto w-full max-w-xl space-y-4">
         {/* Photo / Selfie / Avatar selector (NO backcover) */}
         <div className="flex flex-col items-center gap-2.5">
           <button
@@ -759,6 +762,7 @@ export function SeekerProfileCard({
           <Check className="h-4 w-4" />
           {saving ? 'Saving...' : 'Save & lock profile'}
         </button>
+        </div>
       </form>
 
       {photoPickerMode && (

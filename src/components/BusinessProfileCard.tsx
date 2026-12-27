@@ -195,8 +195,8 @@ export function BusinessProfileCard({
   if (isLocked) {
     const savedLinks = socialLinks.filter((l) => l.url.trim());
     return (
-      <div className="flex max-h-[calc(100dvh-10rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white/95 shadow-lg backdrop-blur-md">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+      <div className="flex h-full w-full flex-col overflow-hidden bg-white">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
             <Lock className="h-3 w-3" />
             Business Profile Locked
@@ -211,9 +211,9 @@ export function BusinessProfileCard({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto pb-10">
           {/* Backcover Banner ONLY in business profile */}
-          <div className="relative h-32 w-full overflow-hidden bg-slate-900">
+          <div className="relative h-44 w-full overflow-hidden bg-slate-900">
             {backcoverURL ? (
               <img
                 src={backcoverURL}
@@ -226,7 +226,7 @@ export function BusinessProfileCard({
             <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
           </div>
 
-          <div className="relative space-y-4 px-5 pb-5">
+          <div className="relative mx-auto w-full max-w-xl space-y-4 px-5 pb-5">
             {/* Overlapping Business Logo + Name */}
             <div className="-mt-10 flex items-end gap-3.5">
               <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-slate-900 text-white shadow-lg">
@@ -317,8 +317,8 @@ export function BusinessProfileCard({
   }
 
   return (
-    <div className="flex max-h-[calc(100dvh-10rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white/95 shadow-lg backdrop-blur-md">
-      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-white">
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
         <div>
           <h2 className="font-display text-sm font-bold text-slate-900">Business Profile</h2>
           <p className="text-[11px] text-slate-500">
@@ -327,7 +327,7 @@ export function BusinessProfileCard({
         </div>
       </div>
 
-      <form onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto pb-5">
+      <form onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto pb-10">
         {/* Backcover Banner Upload (ONLY in business profile) */}
         <input
           ref={backcoverInputRef}
@@ -354,7 +354,7 @@ export function BusinessProfileCard({
           className="hidden"
         />
 
-        <div className="relative h-32 w-full overflow-hidden bg-slate-900">
+        <div className="relative h-44 w-full overflow-hidden bg-slate-900">
           {backcoverURL ? (
             <img
               src={backcoverURL}
@@ -380,7 +380,7 @@ export function BusinessProfileCard({
           </div>
         </div>
 
-        <div className="space-y-4 px-5">
+        <div className="mx-auto w-full max-w-xl space-y-4 px-5">
           {/* Overlapping Business Logo Upload */}
           <div className="-mt-12 flex items-end gap-3">
             <button

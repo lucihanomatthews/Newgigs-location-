@@ -1470,7 +1470,7 @@ export default function App() {
           </div>
         </main>
       ) : activeTab === 'profile' ? (
-        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
+        <main className="fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-20 flex flex-col overflow-hidden bg-white">
           {profileType === 'seeker' ? (
             <SeekerProfileCard
               initialProfile={resolvedSeekerProfile}
