@@ -103,18 +103,18 @@ export function ProfileView({
   };
 
   return (
-    <div className="h-full overflow-y-auto bg-[#f6f7f9]">
+    <div className="h-full overflow-y-auto bg-transparent">
       <div className="mx-auto max-w-xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="mb-6">
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">Profile</h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-slate-600">
             Update how your contacts see you across chats.
           </p>
         </div>
 
         <div className="space-y-5">
           {/* Identity & Avatar */}
-          <section className="rounded-3xl border border-slate-200/90 bg-white p-6">
+          <section className="rounded-3xl border border-white/70 bg-white/88 p-6 backdrop-blur-md">
             <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
               <div className="relative">
                 <Avatar name={displayName || profile.displayName} src={photoURL} size="xl" />
@@ -219,7 +219,7 @@ export function ProfileView({
           </section>
 
           {/* Account details & Sign out */}
-          <section className="rounded-3xl border border-slate-200/90 bg-white p-6">
+          <section className="rounded-3xl border border-white/70 bg-white/88 p-6 backdrop-blur-md">
             <h3 className="text-sm font-semibold text-slate-900">Account</h3>
             <div className="mt-3 divide-y divide-slate-100 text-sm">
               <div className="flex items-center justify-between gap-4 py-2.5">

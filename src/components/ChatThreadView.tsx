@@ -56,9 +56,9 @@ export function ChatThreadView({
   let lastDateLabel = '';
 
   return (
-    <div className="flex h-full flex-col bg-[#f6f7f9]">
+    <div className="flex h-full flex-col bg-transparent">
       {/* Thread Header */}
-      <header className="flex h-16 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3 sm:px-5">
+      <header className="flex h-16 shrink-0 items-center gap-3 border-b border-slate-300/60 bg-white/85 px-3 backdrop-blur-md sm:px-5">
         <button
           type="button"
           onClick={onBack}
@@ -151,7 +151,7 @@ export function ChatThreadView({
       </div>
 
       {/* Composer */}
-      <div className="shrink-0 border-t border-slate-200 bg-white px-3 py-3 pb-safe sm:px-5">
+      <div className="shrink-0 border-t border-slate-300/60 bg-white/85 px-3 py-3 pb-safe backdrop-blur-md sm:px-5">
         {sendError && (
           <p className="mx-auto mb-2 max-w-3xl text-xs font-medium text-red-600">{sendError}</p>
         )}

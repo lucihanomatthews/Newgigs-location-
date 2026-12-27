@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, MessageSquare, User, Users, Zap } from 'lucide-react';
+import { Bell, Building2, MessageSquare, User, Zap } from 'lucide-react';
 import { checkSupabaseConnection } from './lib/supabase';
 import { playSound } from './lib/sound';
 import {
@@ -31,11 +31,12 @@ import {
   type SavedContact,
 } from './lib/chatTypes';
 import { AuthScreen } from './components/AuthScreen';
-import { ContactsView } from './components/ContactsView';
 import { ChatListView } from './components/ChatListView';
 import { ChatThreadView } from './components/ChatThreadView';
 import { BoardView } from './components/BoardView';
+import { NotificationsView } from './components/NotificationsView';
 import { ProfileView } from './components/ProfileView';
+import { ToolsWallpaper } from './components/ToolsWallpaper';
 
 export default function App() {
   // Supabase connection check
@@ -608,38 +609,44 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="flex h-dvh items-center justify-center bg-[#f6f7f9] text-sm text-slate-500">
-        Loading...
-      </div>
+      <>
+        <ToolsWallpaper />
+        <div className="relative z-10 flex h-dvh items-center justify-center text-sm font-medium text-slate-700">
+          Loading...
+        </div>
+      </>
     );
   }
 
   if ((!user || !currentProfile) && !skippedAuth) {
     return (
-      <AuthScreen
-        authMode={authMode}
-        displayName={signupName}
-        email={email}
-        password={password}
-        authBusy={authBusy}
-        authMessage={authMessage}
-        connStatus={connStatus}
-        connError={connError}
-        missingEnvVars={missingEnvVars}
-        onModeChange={(mode) => {
-          setAuthMode(mode);
-          setAuthMessage(null);
-        }}
-        onDisplayNameChange={setSignupName}
-        onEmailChange={setEmail}
-        onPasswordChange={setPassword}
-        onSubmit={handleAuthSubmit}
-        onGoogleSignIn={() => void handleGoogleSignIn()}
-        onSkip={() => {
-          setSkippedAuth(true);
-          setActiveTab('gigs');
-        }}
-      />
+      <>
+        <ToolsWallpaper />
+        <AuthScreen
+          authMode={authMode}
+          displayName={signupName}
+          email={email}
+          password={password}
+          authBusy={authBusy}
+          authMessage={authMessage}
+          connStatus={connStatus}
+          connError={connError}
+          missingEnvVars={missingEnvVars}
+          onModeChange={(mode) => {
+            setAuthMode(mode);
+            setAuthMessage(null);
+          }}
+          onDisplayNameChange={setSignupName}
+          onEmailChange={setEmail}
+          onPasswordChange={setPassword}
+          onSubmit={handleAuthSubmit}
+          onGoogleSignIn={() => void handleGoogleSignIn()}
+          onSkip={() => {
+            setSkippedAuth(true);
+            setActiveTab('gigs');
+          }}
+        />
+      </>
     );
   }
 
@@ -647,7 +654,7 @@ export default function App() {
   const hideBottomBarOnMobile = activeTab === 'chat' && Boolean(activePeer) && Boolean(user);
 
   const navItems: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
-    { id: 'contacts', label: 'Contacts', icon: Users },
+    { id: 'notifications', label: 'Alerts', icon: Bell, badge: totalUnreadCount },
     { id: 'chat', label: 'Chat', icon: MessageSquare, badge: totalUnreadCount },
     { id: 'gigs', label: 'GiGs', icon: Zap },
     { id: 'vacancies', label: 'Vacancies', icon: Building2 },
@@ -655,24 +662,28 @@ export default function App() {
   ];
 
   const renderGuestGate = (title: string, description: string, Icon: React.ComponentType<{ className?: string }>) => (
-    <div className="flex h-full flex-col items-center justify-center bg-[#f6f7f9] px-6 text-center">
-      <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white border border-slate-200 text-black">
-        <Icon className="h-7 w-7" />
-      </span>
-      <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">{title}</h2>
-      <p className="mt-1.5 max-w-xs text-sm text-slate-500">{description}</p>
-      <button
-        type="button"
-        onClick={() => openSignInScreen()}
-        className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-teal-700 px-6 text-sm font-semibold text-white transition hover:bg-teal-800"
-      >
-        Sign up or sign in
-      </button>
+    <div className="flex h-full flex-col items-center justify-center bg-transparent px-6 text-center">
+      <div className="flex max-w-sm flex-col items-center rounded-3xl border border-white/70 bg-white/86 px-7 py-10 backdrop-blur-md">
+        <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-black">
+          <Icon className="h-7 w-7" />
+        </span>
+        <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">{title}</h2>
+        <p className="mt-1.5 text-sm text-slate-600">{description}</p>
+        <button
+          type="button"
+          onClick={() => openSignInScreen()}
+          className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-teal-700 px-6 text-sm font-semibold text-white transition hover:bg-teal-800"
+        >
+          Sign up or sign in
+        </button>
+      </div>
     </div>
   );
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#f6f7f9]">
+    <>
+      <ToolsWallpaper />
+      <div className="relative z-10 flex h-dvh w-full flex-col overflow-hidden bg-transparent">
       {/* Main Content Area */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {activeTab === 'profile' ? (
@@ -715,46 +726,54 @@ export default function App() {
           </main>
         ) : !user || !currentProfile ? (
           <main className="min-w-0 flex-1 overflow-hidden">
-            {activeTab === 'contacts'
+            {activeTab === 'notifications'
               ? renderGuestGate(
-                  'Contacts',
-                  'Sign in or create an account to view registered members and add contacts.',
-                  Users
+                  'Notifications',
+                  'Sign in or create an account to receive alerts for messages, GiGs, and Vacancies.',
+                  Bell
                 )
               : renderGuestGate(
                   'Chat',
-                  'Sign in or create an account to send and receive live messages.',
+                  'Sign in or create an account to see your contacts and send live messages.',
                   MessageSquare
                 )}
           </main>
+        ) : activeTab === 'notifications' ? (
+          <main className="min-w-0 flex-1 overflow-hidden">
+            <NotificationsView
+              conversations={conversations}
+              boardPosts={boardPosts}
+              onOpenChat={(peerId) => {
+                setActivePeerId(peerId);
+                setActiveTab('chat');
+              }}
+              onOpenBoard={(kind) => {
+                setActiveTab(kind === 'gig' ? 'gigs' : 'vacancies');
+              }}
+            />
+          </main>
         ) : (
           <>
-            {/* Left List Pane (Contacts or Chats) */}
+            {/* Left List Pane: Contacts FIRST, then Recent Chats */}
             <aside
-              className={`min-h-0 w-full shrink-0 border-r border-slate-200 bg-white lg:w-[360px] ${
+              className={`min-h-0 w-full shrink-0 border-r border-slate-300/60 bg-transparent lg:w-[360px] ${
                 activeTab === 'chat' && activePeer ? 'hidden lg:block' : 'block'
               }`}
             >
-              {activeTab === 'contacts' ? (
-                <ContactsView
-                  currentUserId={user.uid}
-                  directoryUsers={directoryUsers}
-                  savedContacts={currentProfile.savedContacts || []}
-                  loading={loadingUsers}
-                  onStartChat={handleStartChat}
-                  onAddSavedContact={handleAddSavedContact}
-                  onRemoveSavedContact={handleRemoveSavedContact}
-                />
-              ) : (
-                <ChatListView
-                  currentUserId={user.uid}
-                  conversations={conversations}
-                  activeConversationId={activeConversationId}
-                  loading={loadingMessages}
-                  onSelectConversation={(conv) => setActivePeerId(conv.peer.id)}
-                  onOpenContacts={() => setActiveTab('contacts')}
-                />
-              )}
+              <ChatListView
+                currentUserId={user.uid}
+                directoryUsers={directoryUsers}
+                savedContacts={currentProfile.savedContacts || []}
+                conversations={conversations}
+                activePeerId={activePeerId}
+                activeConversationId={activeConversationId}
+                loadingUsers={loadingUsers}
+                loadingMessages={loadingMessages}
+                onStartChat={handleStartChat}
+                onSelectConversation={(conv) => setActivePeerId(conv.peer.id)}
+                onAddSavedContact={handleAddSavedContact}
+                onRemoveSavedContact={handleRemoveSavedContact}
+              />
             </aside>
 
             {/* Right Thread Pane */}
@@ -774,22 +793,17 @@ export default function App() {
                 />
               ) : (
                 <div className="flex h-full flex-col items-center justify-center px-8 text-center">
-                  <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-teal-700">
-                    <MessageSquare className="h-7 w-7" />
-                  </span>
-                  <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
-                    Select a conversation
-                  </h2>
-                  <p className="mt-1.5 max-w-sm text-sm text-slate-500">
-                    Choose an existing chat on the left or open Contacts to message someone new.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('contacts')}
-                    className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition hover:bg-teal-800"
-                  >
-                    Browse Contacts
-                  </button>
+                  <div className="flex max-w-sm flex-col items-center rounded-3xl border border-white/70 bg-white/82 px-8 py-10 backdrop-blur-md">
+                    <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-black">
+                      <MessageSquare className="h-7 w-7" />
+                    </span>
+                    <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
+                      Select a contact to chat
+                    </h2>
+                    <p className="mt-1.5 text-sm text-slate-600">
+                      Click any contact on the left to start a real-time conversation.
+                    </p>
+                  </div>
                 </div>
               )}
             </main>
@@ -797,10 +811,10 @@ export default function App() {
         )}
       </div>
 
-      {/* Bottom Menu Bar: Contacts · Chat · Vacancies · GiGs · Profile */}
+      {/* Bottom Menu Bar: Alerts (Bell) · Chat · GiGs · Vacancies · Profile */}
       <nav
         aria-label="Primary navigation"
-        className={`shrink-0 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe ${
+        className={`shrink-0 border-t border-slate-300/60 bg-white/85 backdrop-blur-md pb-safe ${
           hideBottomBarOnMobile ? 'hidden lg:block' : 'block'
         }`}
       >
@@ -844,5 +858,6 @@ export default function App() {
         </div>
       </nav>
     </div>
+    </>
   );
 }

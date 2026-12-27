@@ -41,7 +41,7 @@ export function AuthScreen({
   const [showPassword, setShowPassword] = useState(false);
 
   return (
-    <div className="grid min-h-dvh w-full bg-[#f6f7f9] lg:grid-cols-2 lg:items-stretch">
+    <div className="relative z-10 grid min-h-dvh w-full bg-transparent lg:grid-cols-2 lg:items-stretch">
       {/* Left Brand Panel (Desktop) */}
       <div className="relative hidden flex-col justify-between overflow-hidden bg-[#0f2928] p-12 text-white lg:flex">
         <div className="flex items-center gap-3">
@@ -87,7 +87,7 @@ export function AuthScreen({
             </span>
           </div>
 
-          <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-[0_8px_30px_rgba(15,23,42,0.04)] sm:p-8">
+          <div className="rounded-3xl border border-white/70 bg-white/90 p-6 shadow-[0_8px_30px_rgba(15,23,42,0.08)] backdrop-blur-md sm:p-8">
             <div className="space-y-1.5">
               <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900">
                 {authMode === 'signup' ? 'Create your account' : 'Welcome back'}

@@ -143,9 +143,9 @@ export function BoardView({
   };
 
   return (
-    <div className="flex h-full flex-col bg-[#f6f7f9]">
+    <div className="flex h-full flex-col bg-transparent">
       {/* Sticky Top Header */}
-      <div className="shrink-0 border-b border-slate-200 bg-white px-4 pt-4 pb-3 sm:px-6">
+      <div className="shrink-0 border-b border-slate-300/60 bg-white/82 px-4 pt-4 pb-3 backdrop-blur-md sm:px-6">
         <div className="mx-auto max-w-4xl space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -257,7 +257,7 @@ export function BoardView({
           {formOpen && (
             <form
               onSubmit={handleSubmit}
-              className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-5"
+              className="space-y-3.5 rounded-2xl border border-white/70 bg-white/90 p-5 backdrop-blur-md"
             >
               <h2 className="text-sm font-semibold text-slate-900">
                 {editingId ? `Edit ${singular}` : `Post a new ${singular}`}
@@ -369,7 +369,7 @@ export function BoardView({
               Loading {heading.toLowerCase()}...
             </div>
           ) : filteredPosts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white px-6 py-16 text-center">
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-white/70 bg-white/85 px-6 py-16 text-center backdrop-blur-md">
               <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-black">
                 <EmptyIcon className="h-6 w-6" />
               </span>
@@ -408,7 +408,7 @@ export function BoardView({
                 return (
                   <article
                     key={post.id}
-                    className="flex flex-col rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5"
+                    className="flex flex-col rounded-2xl border border-white/70 bg-white/88 p-4 backdrop-blur-md sm:p-5"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">

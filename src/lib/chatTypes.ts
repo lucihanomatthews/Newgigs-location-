@@ -1,4 +1,4 @@
-export type AppTab = 'contacts' | 'chat' | 'vacancies' | 'gigs' | 'profile';
+export type AppTab = 'notifications' | 'chat' | 'gigs' | 'vacancies' | 'profile';
 
 export interface SavedContact {
   email: string;
