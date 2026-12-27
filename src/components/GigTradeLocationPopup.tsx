@@ -26,6 +26,7 @@ export interface SelectedLocation {
   lat: number;
   lng: number;
   label: string;
+  countryCode?: string;
 }
 
 interface NominatimSuggestion {
@@ -35,6 +36,7 @@ interface NominatimSuggestion {
   fullLabel: string;
   lat: number;
   lng: number;
+  countryCode?: string;
 }
 
 export const GIG_TRADES = [
@@ -57,6 +59,7 @@ export const GIG_TRADES = [
 interface GigTradeLocationPopupProps {
   initialTrade?: string;
   initialLocation?: SelectedLocation | null;
+  lockedLocation?: SelectedLocation | null;
   onComplete: (trade: string, location: SelectedLocation) => void;
   onClose: () => void;
 }
@@ -64,10 +67,13 @@ interface GigTradeLocationPopupProps {
 export function GigTradeLocationPopup({
   initialTrade = '',
   initialLocation = null,
+  lockedLocation = null,
   onComplete,
   onClose,
 }: GigTradeLocationPopupProps) {
-  const [step, setStep] = useState<'trade' | 'location'>(initialTrade ? 'location' : 'trade');
+  const [step, setStep] = useState<'trade' | 'location'>(
+    lockedLocation ? 'trade' : initialTrade ? 'location' : 'trade'
+  );
   const [selectedTrade, setSelectedTrade] = useState(initialTrade);
 
   const [query, setQuery] = useState(initialLocation?.label || '');
@@ -114,7 +120,7 @@ export function GigTradeLocationPopup({
           return;
         }
         const mapped: NominatimSuggestion[] = data
-          .map((item: any, idx: number) => {
+          .map((item: any, idx: number): NominatimSuggestion | null => {
             const lat = Number(item?.lat);
             const lng = Number(item?.lon);
             if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -125,6 +131,10 @@ export function GigTradeLocationPopup({
               .filter(Boolean);
             const title = (typeof item?.name === 'string' && item.name.trim()) || parts[0] || clean;
             const subtitle = parts.slice(1, 4).join(', ');
+            const countryCode =
+              typeof item?.address?.country_code === 'string'
+                ? item.address.country_code.trim().toUpperCase()
+                : undefined;
             return {
               placeId: String(item?.place_id || `${lat}_${lng}_${idx}`),
               title,
@@ -132,9 +142,10 @@ export function GigTradeLocationPopup({
               fullLabel: parts.slice(0, 3).join(', ') || display || clean,
               lat,
               lng,
+              countryCode,
             };
           })
-          .filter((x: NominatimSuggestion | null): x is NominatimSuggestion => Boolean(x));
+          .filter((x: NominatimSuggestion | null): x is NominatimSuggestion => x !== null);
 
         setSuggestions(mapped);
       } catch (err: any) {
@@ -163,6 +174,7 @@ export function GigTradeLocationPopup({
       lat: item.lat,
       lng: item.lng,
       label: item.fullLabel,
+      countryCode: item.countryCode,
     };
     setPickedLocation(chosen);
     setQuery(item.fullLabel);
@@ -184,13 +196,17 @@ export function GigTradeLocationPopup({
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         let label = 'Current location';
+        let countryCode: string | undefined;
         try {
-          const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+          const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&lat=${encodeURIComponent(
             String(lat)
           )}&lon=${encodeURIComponent(String(lng))}`;
           const res = await fetch(url, { headers: { Accept: 'application/json' } });
           if (res.ok) {
             const data = await res.json();
+            if (typeof data?.address?.country_code === 'string') {
+              countryCode = data.address.country_code.trim().toUpperCase();
+            }
             if (typeof data?.display_name === 'string') {
               const parts = data.display_name
                 .split(',')
@@ -201,7 +217,7 @@ export function GigTradeLocationPopup({
           }
         } catch {}
         skipNextSearchRef.current = true;
-        setPickedLocation({ lat, lng, label });
+        setPickedLocation({ lat, lng, label, countryCode });
         setQuery(label);
         setSuggestions([]);
         setLocatingGps(false);
@@ -238,7 +254,12 @@ export function GigTradeLocationPopup({
     }
     if (suggestions.length > 0) {
       const first = suggestions[0];
-      onComplete(selectedTrade, { lat: first.lat, lng: first.lng, label: first.fullLabel });
+      onComplete(selectedTrade, {
+        lat: first.lat,
+        lng: first.lng,
+        label: first.fullLabel,
+        countryCode: first.countryCode,
+      });
       return;
     }
     setError('Please pick a location from the suggestions or tap Set location automatically.');
@@ -296,33 +317,45 @@ export function GigTradeLocationPopup({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4">
           {step === 'trade' ? (
-            <div className="grid grid-cols-2 gap-2">
-              {GIG_TRADES.map((trade) => {
-                const Icon = trade.icon;
-                const active = selectedTrade === trade.id;
-                return (
-                  <button
-                    key={trade.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedTrade(trade.id);
-                      setError('');
-                      setStep('location');
-                    }}
-                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
-                      active
-                        ? 'border-black bg-black text-white'
-                        : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-slate-400 hover:bg-white'
-                    }`}
-                  >
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-black'}`}
-                    />
-                    <span className="truncate text-xs font-semibold">{trade.id}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                {GIG_TRADES.map((trade) => {
+                  const Icon = trade.icon;
+                  const active = selectedTrade === trade.id;
+                  return (
+                    <button
+                      key={trade.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTrade(trade.id);
+                        setError('');
+                        if (lockedLocation) {
+                          onComplete(trade.id, lockedLocation);
+                        } else {
+                          setStep('location');
+                        }
+                      }}
+                      className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                        active
+                          ? 'border-black bg-black text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-slate-400 hover:bg-white'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-black'}`}
+                      />
+                      <span className="truncate text-xs font-semibold">{trade.id}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {lockedLocation && (
+                <p className="mt-3 flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-[11px] font-medium text-slate-600">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-black" />
+                  <span className="truncate">Location locked: {lockedLocation.label}</span>
+                </p>
+              )}
+            </>
           ) : (
             <div className="space-y-3">
               <div className="relative">

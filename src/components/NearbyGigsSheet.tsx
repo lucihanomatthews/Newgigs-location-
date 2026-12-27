@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SelectedLocation } from './GigTradeLocationPopup';
+import { formatGigPrice, type UserCurrencyInfo } from '../lib/currency';
 
 export interface NearbyGigItem {
   id: string;
@@ -27,6 +28,7 @@ export interface NearbyGigItem {
 }
 
 interface NearbyGigsSheetProps {
+  currency: UserCurrencyInfo;
   trade: string;
   userLocation: SelectedLocation;
   serviceRows: Array<{ id: string; data: Record<string, any> }>;
@@ -74,13 +76,9 @@ function extractCoords(d: Record<string, any>): { lat: number; lng: number } | n
   return null;
 }
 
-function formatPrice(d: Record<string, any>): string {
+function formatPrice(d: Record<string, any>, currency: UserCurrencyInfo): string {
   const raw = d.price ?? d.rate ?? d.pay ?? d.amount ?? d.budget;
-  if (raw === undefined || raw === null || String(raw).trim() === '') return '';
-  const str = String(raw).trim();
-  const currency = typeof d.currency === 'string' && d.currency.trim() ? d.currency.trim() : '$';
-  if (/^[$€£R]|\/hr/i.test(str)) return str;
-  return `${currency}${str}`;
+  return formatGigPrice(raw, currency);
 }
 
 function SmallAvatar({ name, photoURL }: { name: string; photoURL?: string }) {
@@ -108,6 +106,7 @@ function SmallAvatar({ name, photoURL }: { name: string; photoURL?: string }) {
 }
 
 export function NearbyGigsSheet({
+  currency,
   trade,
   userLocation,
   serviceRows,
@@ -201,7 +200,7 @@ export function NearbyGigsSheet({
         title,
         description,
         category,
-        priceLabel: formatPrice(d),
+        priceLabel: formatPrice(d, currency),
         locationLabel,
         lat: coords?.lat,
         lng: coords?.lng,
@@ -230,7 +229,7 @@ export function NearbyGigsSheet({
     });
 
     return list;
-  }, [serviceRows, userRows, trade, userLocation.lat, userLocation.lng]);
+  }, [serviceRows, userRows, trade, userLocation.lat, userLocation.lng, currency]);
 
   const matchingTradeCount = useMemo(() => {
     const keyword = trade.toLowerCase().trim().split(' ')[0];

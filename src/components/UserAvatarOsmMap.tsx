@@ -1,7 +1,38 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Crosshair, Loader2, LocateFixed, MapPin, Minimize2, Pencil, X } from 'lucide-react';
+import {
+  Crosshair,
+  Layers,
+  Loader2,
+  Lock,
+  MapPin,
+  Minimize2,
+  Minus,
+  Navigation,
+  Pencil,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
 import type { SelectedLocation } from './GigTradeLocationPopup';
+
+interface MapSearchSuggestion {
+  placeId: string;
+  title: string;
+  subtitle: string;
+  fullLabel: string;
+  lat: number;
+  lng: number;
+}
+
+export interface NavigationTarget {
+  lat: number;
+  lng: number;
+  label: string;
+  ownerName: string;
+  ownerPhotoURL?: string;
+  gigTitle: string;
+}
 
 interface UserAvatarOsmMapProps {
   trade: string;
@@ -10,11 +41,12 @@ interface UserAvatarOsmMapProps {
   userPhotoURL?: string;
   isMinimized?: boolean;
   onMinimize: () => void;
-  onLocationChange?: (location: SelectedLocation) => void;
-  onChangeSelection: () => void;
+  onChangeTrade: () => void;
   onClose: () => void;
   hideBottomPill?: boolean;
   focusTarget?: { lat: number; lng: number; label: string; nonce: number } | null;
+  navigationTarget?: NavigationTarget | null;
+  onStopNavigation?: () => void;
 }
 
 function isSafeImageUrl(url?: string): string | null {
@@ -36,7 +68,12 @@ function getInitials(name: string): string {
   return (parts[0] || 'U').slice(0, 2).toUpperCase();
 }
 
-function buildUserAvatarMarkerIcon(name: string, rawPhotoUrl?: string): L.DivIcon {
+function buildAvatarMarkerIcon(
+  name: string,
+  rawPhotoUrl: string | undefined,
+  accentColor: string,
+  showPulse: boolean
+): L.DivIcon {
   const safePhoto = isSafeImageUrl(rawPhotoUrl);
   const root = document.createElement('div');
   root.style.position = 'relative';
@@ -46,15 +83,17 @@ function buildUserAvatarMarkerIcon(name: string, rawPhotoUrl?: string): L.DivIco
   root.style.flexDirection = 'column';
   root.style.alignItems = 'center';
 
-  const pulse = document.createElement('span');
-  pulse.className = 'user-pin-pulse';
-  pulse.style.position = 'absolute';
-  pulse.style.top = '6px';
-  pulse.style.width = '36px';
-  pulse.style.height = '36px';
-  pulse.style.borderRadius = '9999px';
-  pulse.style.background = '#10b981';
-  root.appendChild(pulse);
+  if (showPulse) {
+    const pulse = document.createElement('span');
+    pulse.className = 'user-pin-pulse';
+    pulse.style.position = 'absolute';
+    pulse.style.top = '6px';
+    pulse.style.width = '36px';
+    pulse.style.height = '36px';
+    pulse.style.borderRadius = '9999px';
+    pulse.style.background = accentColor;
+    root.appendChild(pulse);
+  }
 
   const circle = document.createElement('div');
   circle.style.position = 'relative';
@@ -62,7 +101,7 @@ function buildUserAvatarMarkerIcon(name: string, rawPhotoUrl?: string): L.DivIco
   circle.style.height = '48px';
   circle.style.borderRadius = '9999px';
   circle.style.overflow = 'hidden';
-  circle.style.border = '3px solid #ffffff';
+  circle.style.border = `3px solid ${accentColor === '#0f172a' ? '#0f172a' : '#ffffff'}`;
   circle.style.boxShadow = '0 6px 16px rgba(15, 23, 42, 0.35)';
   circle.style.background = '#0f172a';
   circle.style.display = 'flex';
@@ -101,7 +140,7 @@ function buildUserAvatarMarkerIcon(name: string, rawPhotoUrl?: string): L.DivIco
   tip.style.marginTop = '-2px';
   tip.style.borderLeft = '7px solid transparent';
   tip.style.borderRight = '7px solid transparent';
-  tip.style.borderTop = '10px solid #ffffff';
+  tip.style.borderTop = `10px solid ${accentColor === '#0f172a' ? '#0f172a' : '#ffffff'}`;
   tip.style.filter = 'drop-shadow(0 2px 3px rgba(0,0,0,0.25))';
   root.appendChild(tip);
 
@@ -113,6 +152,25 @@ function buildUserAvatarMarkerIcon(name: string, rawPhotoUrl?: string): L.DivIco
   });
 }
 
+function formatRouteDistance(meters: number): string {
+  if (!Number.isFinite(meters) || meters <= 0) return '';
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+function formatRouteDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const mins = Math.max(1, Math.round(seconds / 60));
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
+const STREET_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const SATELLITE_TILE_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+
 export function UserAvatarOsmMap({
   trade,
   initialLocation,
@@ -120,75 +178,140 @@ export function UserAvatarOsmMap({
   userPhotoURL,
   isMinimized = false,
   onMinimize,
-  onLocationChange,
-  onChangeSelection,
+  onChangeTrade,
   onClose,
   hideBottomPill = false,
   focusTarget = null,
+  navigationTarget = null,
+  onStopNavigation,
 }: UserAvatarOsmMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const gigMarkerRef = useRef<L.CircleMarker | null>(null);
+  const navMarkerRef = useRef<L.Marker | null>(null);
+  const routeLineRef = useRef<L.Polyline | null>(null);
 
-  const [location, setLocation] = useState<SelectedLocation>(initialLocation);
+  const [mapStyle, setMapStyle] = useState<'street' | 'satellite'>('street');
   const [pillImgFailed, setPillImgFailed] = useState(false);
-  const [autoLocating, setAutoLocating] = useState(false);
-  const [locError, setLocError] = useState('');
+
+  // Navigation route state
+  const [routeSummary, setRouteSummary] = useState<{
+    distanceLabel: string;
+    durationLabel: string;
+  } | null>(null);
+  const [routingBusy, setRoutingBusy] = useState(false);
+
+  // Top map search bar state (browse/pan only — keeps user's locked location unchanged)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<MapSearchSuggestion[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
 
   const userInfoRef = useRef({ name: userName, photoURL: userPhotoURL });
   userInfoRef.current = { name: userName, photoURL: userPhotoURL };
-  const onLocationChangeRef = useRef(onLocationChange);
-  onLocationChangeRef.current = onLocationChange;
+  const lockedLocationRef = useRef(initialLocation);
 
   useEffect(() => {
     setPillImgFailed(false);
   }, [userPhotoURL]);
 
+  // Live place search at top of the map (browse/view only, does not move locked user location)
   useEffect(() => {
-    setLocation(initialLocation);
-    if (mapRef.current && markerRef.current) {
-      markerRef.current.setLatLng([initialLocation.lat, initialLocation.lng]);
-      mapRef.current.setView([initialLocation.lat, initialLocation.lng], mapRef.current.getZoom(), {
-        animate: true,
-      });
+    const clean = searchQuery.trim();
+    if (clean.length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
     }
-  }, [initialLocation.lat, initialLocation.lng, initialLocation.label]);
 
+    const timer = setTimeout(async () => {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      setSearching(true);
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&q=${encodeURIComponent(
+          clean
+        )}`;
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!Array.isArray(data)) {
+          setSearchResults([]);
+          return;
+        }
+        const mapped: MapSearchSuggestion[] = data
+          .map((item: any, idx: number): MapSearchSuggestion | null => {
+            const lat = Number(item?.lat);
+            const lng = Number(item?.lon);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            const display = typeof item?.display_name === 'string' ? item.display_name : '';
+            const parts = display
+              .split(',')
+              .map((s: string) => s.trim())
+              .filter(Boolean);
+            const title = (typeof item?.name === 'string' && item.name.trim()) || parts[0] || clean;
+            const subtitle = parts.slice(1, 4).join(', ');
+            return {
+              placeId: String(item?.place_id || `${lat}_${lng}_${idx}`),
+              title,
+              subtitle,
+              fullLabel: parts.slice(0, 3).join(', ') || display || clean,
+              lat,
+              lng,
+            };
+          })
+          .filter((x: MapSearchSuggestion | null): x is MapSearchSuggestion => x !== null);
+        setSearchResults(mapped);
+      } catch {}
+      finally {
+        setSearching(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    return () => {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+    };
+  }, []);
+
+  // Initialize Leaflet map with user's locked location marker
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
 
+    const startLoc = lockedLocationRef.current;
     const map = L.map(el, {
-      center: [initialLocation.lat, initialLocation.lng],
+      center: [startLoc.lat, startLoc.lng],
       zoom: 15,
       zoomControl: false,
       attributionControl: false,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
+    const tile = L.tileLayer(STREET_TILE_URL, { maxZoom: 19 }).addTo(map);
+    tileLayerRef.current = tile;
+
+    const marker = L.marker([startLoc.lat, startLoc.lng], {
+      icon: buildAvatarMarkerIcon(
+        userInfoRef.current.name,
+        userInfoRef.current.photoURL,
+        '#10b981',
+        true
+      ),
     }).addTo(map);
-
-    L.control.zoom({ position: 'topright' }).addTo(map);
-
-    const marker = L.marker([initialLocation.lat, initialLocation.lng], {
-      icon: buildUserAvatarMarkerIcon(userInfoRef.current.name, userInfoRef.current.photoURL),
-    }).addTo(map);
-    marker.bindTooltip(userInfoRef.current.name || 'You', { direction: 'top', offset: [0, -58] });
-    markerRef.current = marker;
-
-    map.on('click', (e: L.LeafletMouseEvent) => {
-      const next: SelectedLocation = {
-        lat: e.latlng.lat,
-        lng: e.latlng.lng,
-        label: `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`,
-      };
-      setLocation(next);
-      setLocError('');
-      marker.setLatLng([next.lat, next.lng]);
-      onLocationChangeRef.current?.(next);
+    marker.bindTooltip(`${userInfoRef.current.name || 'You'} (Locked)`, {
+      direction: 'top',
+      offset: [0, -58],
     });
+    markerRef.current = marker;
 
     mapRef.current = map;
     const t = setTimeout(() => map.invalidateSize(), 120);
@@ -197,15 +320,129 @@ export function UserAvatarOsmMap({
       clearTimeout(t);
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       markerRef.current = null;
       gigMarkerRef.current = null;
+      navMarkerRef.current = null;
+      routeLineRef.current = null;
     };
   }, []);
 
-  // Pan to a selected gig location without moving the user's avatar pin
+  // Switch between street and satellite tiles
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !focusTarget) return;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+    const nextUrl = mapStyle === 'satellite' ? SATELLITE_TILE_URL : STREET_TILE_URL;
+    tileLayerRef.current = L.tileLayer(nextUrl, { maxZoom: 19 }).addTo(map);
+    tileLayerRef.current.bringToBack();
+  }, [mapStyle]);
+
+  // Draw live road navigation route when gig owner accepts request
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (routeLineRef.current) {
+      routeLineRef.current.remove();
+      routeLineRef.current = null;
+    }
+    if (navMarkerRef.current) {
+      navMarkerRef.current.remove();
+      navMarkerRef.current = null;
+    }
+    setRouteSummary(null);
+
+    if (!navigationTarget) {
+      setRoutingBusy(false);
+      return;
+    }
+
+    let cancelled = false;
+    const startLoc = lockedLocationRef.current;
+
+    const destMarker = L.marker([navigationTarget.lat, navigationTarget.lng], {
+      icon: buildAvatarMarkerIcon(
+        navigationTarget.ownerName,
+        navigationTarget.ownerPhotoURL,
+        '#0f172a',
+        false
+      ),
+    }).addTo(map);
+    destMarker.bindTooltip(`${navigationTarget.ownerName} · ${navigationTarget.label}`, {
+      direction: 'top',
+      offset: [0, -58],
+    });
+    navMarkerRef.current = destMarker;
+
+    const bounds = L.latLngBounds([
+      [startLoc.lat, startLoc.lng],
+      [navigationTarget.lat, navigationTarget.lng],
+    ]);
+    map.fitBounds(bounds, { padding: [70, 90], maxZoom: 16, animate: true });
+
+    const fetchRoute = async () => {
+      setRoutingBusy(true);
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${startLoc.lng},${startLoc.lat};${navigationTarget.lng},${navigationTarget.lat}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('Route fetch failed');
+        const data = await res.json();
+        if (cancelled) return;
+        const route = data?.routes?.[0];
+        const coords = route?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length > 1) {
+          const latLngs: [number, number][] = coords.map((pt: [number, number]) => [pt[1], pt[0]]);
+          const line = L.polyline(latLngs, {
+            color: '#059669',
+            weight: 6,
+            opacity: 0.92,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }).addTo(map);
+          routeLineRef.current = line;
+          map.fitBounds(line.getBounds(), { padding: [70, 90], maxZoom: 16, animate: true });
+          setRouteSummary({
+            distanceLabel: formatRouteDistance(Number(route.distance)),
+            durationLabel: formatRouteDuration(Number(route.duration)),
+          });
+          return;
+        }
+      } catch {}
+
+      if (cancelled) return;
+      // Fallback straight guide line if OSRM is temporarily unreachable
+      const fallbackLine = L.polyline(
+        [
+          [startLoc.lat, startLoc.lng],
+          [navigationTarget.lat, navigationTarget.lng],
+        ],
+        {
+          color: '#059669',
+          weight: 4,
+          dashArray: '8 8',
+          opacity: 0.85,
+        }
+      ).addTo(map);
+      routeLineRef.current = fallbackLine;
+    };
+
+    void fetchRoute().finally(() => {
+      if (!cancelled) setRoutingBusy(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [navigationTarget]);
+
+  // Pan to a selected gig location without moving the user's locked avatar pin
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusTarget || navigationTarget) return;
     if (gigMarkerRef.current) {
       gigMarkerRef.current.remove();
       gigMarkerRef.current = null;
@@ -220,7 +457,7 @@ export function UserAvatarOsmMap({
     dot.bindTooltip(focusTarget.label, { direction: 'top', offset: [0, -10] }).openTooltip();
     gigMarkerRef.current = dot;
     map.setView([focusTarget.lat, focusTarget.lng], 15, { animate: true });
-  }, [focusTarget?.nonce]);
+  }, [focusTarget?.nonce, navigationTarget]);
 
   // Re-invalidate map size when restored from minimized state
   useEffect(() => {
@@ -233,62 +470,39 @@ export function UserAvatarOsmMap({
   // Update avatar icon if photo finishes loading from Supabase
   useEffect(() => {
     if (markerRef.current) {
-      markerRef.current.setIcon(buildUserAvatarMarkerIcon(userName, userPhotoURL));
-      markerRef.current.setTooltipContent(userName || 'You');
+      markerRef.current.setIcon(
+        buildAvatarMarkerIcon(userName, userPhotoURL, '#10b981', true)
+      );
+      markerRef.current.setTooltipContent(`${userName || 'You'} (Locked)`);
     }
   }, [userName, userPhotoURL]);
 
-  // Keep marker synced if user picks a new location
-  useEffect(() => {
-    if (mapRef.current && markerRef.current) {
-      markerRef.current.setLatLng([location.lat, location.lng]);
-    }
-  }, [location]);
-
-  const handleRecenter = () => {
-    mapRef.current?.setView([location.lat, location.lng], 15, { animate: true });
+  // Browse/pan map when searching (never moves user's locked location)
+  const handleSelectSearchResult = (item: MapSearchSuggestion) => {
+    setSearchQuery('');
+    setSearchResults([]);
+    mapRef.current?.setView([item.lat, item.lng], 15, { animate: true });
   };
 
-  const handleAutoLocate = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocError('Auto location is unavailable on this browser.');
-      return;
+  const handleZoomIn = () => {
+    mapRef.current?.zoomIn();
+  };
+
+  const handleZoomOut = () => {
+    mapRef.current?.zoomOut();
+  };
+
+  const handleRecenter = () => {
+    const startLoc = lockedLocationRef.current;
+    if (routeLineRef.current && mapRef.current) {
+      mapRef.current.fitBounds(routeLineRef.current.getBounds(), {
+        padding: [70, 90],
+        maxZoom: 16,
+        animate: true,
+      });
+    } else {
+      mapRef.current?.setView([startLoc.lat, startLoc.lng], 15, { animate: true });
     }
-    setAutoLocating(true);
-    setLocError('');
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        let label = 'Current location';
-        try {
-          const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-            String(lat)
-          )}&lon=${encodeURIComponent(String(lng))}`;
-          const res = await fetch(url, { headers: { Accept: 'application/json' } });
-          if (res.ok) {
-            const data = await res.json();
-            if (typeof data?.display_name === 'string') {
-              const parts = data.display_name
-                .split(',')
-                .map((s: string) => s.trim())
-                .filter(Boolean);
-              if (parts.length > 0) label = parts.slice(0, 3).join(', ');
-            }
-          }
-        } catch {}
-        const next: SelectedLocation = { lat, lng, label };
-        setLocation(next);
-        mapRef.current?.setView([lat, lng], 15, { animate: true });
-        onLocationChangeRef.current?.(next);
-        setAutoLocating(false);
-      },
-      () => {
-        setLocError('Could not detect your location automatically.');
-        setAutoLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
   };
 
   return (
@@ -301,89 +515,176 @@ export function UserAvatarOsmMap({
         isMinimized ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
     >
-      {/* Top Floating Bar */}
-      <header className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 py-2.5 shadow-sm backdrop-blur-md sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black text-white">
-            <MapPin className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-bold text-slate-900">{trade}</p>
-            <p className="truncate text-[11px] text-slate-500">{location.label}</p>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onChangeSelection}
-            className="inline-flex h-8 items-center gap-1 rounded-lg bg-slate-100 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-200"
-          >
-            <Pencil className="h-3 w-3" />
-            <span className="hidden sm:inline">Change</span>
-          </button>
-          <button
-            type="button"
-            onClick={onMinimize}
-            aria-label="Minimize map"
-            title="Minimize map"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-          >
-            <Minimize2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close map"
-            title="Close map"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      </header>
-
-      {/* Map Viewport */}
+      {/* Full-bleed Map Viewport */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <div ref={containerRef} className="h-full w-full" />
 
-        {locError && (
-          <div className="absolute top-3 right-14 left-3 z-[450] flex justify-center">
-            <p className="rounded-xl bg-red-600 px-3 py-1.5 text-[11px] font-medium text-white shadow-md">
-              {locError}
-            </p>
-          </div>
-        )}
+        {/* Top Search Bar & Separated Action Bubbles */}
+        <div className="pointer-events-none absolute top-3 right-3 left-3 z-[460] flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            {/* Search bar bubble (pans map to browse places without unlocking user's location) */}
+            <div className="pointer-events-auto relative min-w-0 flex-1">
+              <div className="flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-3.5 shadow-md backdrop-blur-md">
+                <Search className="h-4 w-4 shrink-0 text-black" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Browse map · ${trade || 'GiGs'}`}
+                  aria-label="Search map area"
+                  className="min-w-0 flex-1 bg-transparent text-xs font-medium text-slate-900 placeholder:text-slate-400 outline-none"
+                />
+                {searching && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-slate-500" />}
+                {searchQuery && !searching && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchResults([]);
+                    }}
+                    aria-label="Clear search"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
 
-        {/* Map Action Controls: Auto-locate + Recenter */}
-        <div className="absolute top-24 right-2.5 z-[450] flex flex-col gap-2">
+              {searchResults.length > 0 && (
+                <div className="mt-1.5 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white/98 shadow-xl backdrop-blur-md">
+                  {searchResults.map((item) => (
+                    <button
+                      key={item.placeId}
+                      type="button"
+                      onClick={() => handleSelectSearchResult(item)}
+                      className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-slate-50"
+                    >
+                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-black" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-slate-900">{item.title}</p>
+                        {item.subtitle && (
+                          <p className="truncate text-[11px] text-slate-500">{item.subtitle}</p>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Separated top action bubbles */}
+            <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={onChangeTrade}
+                aria-label="Change gig trade"
+                title="Change gig trade"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50"
+              >
+                <Pencil className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onMinimize}
+                aria-label="Minimize map"
+                title="Minimize map"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50"
+              >
+                <Minimize2 className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close map"
+                title="Close map"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Separated circular control bubbles on the right side of the map */}
+        <div className="absolute top-20 right-3 z-[450] flex flex-col gap-2.5">
           <button
             type="button"
-            onClick={handleAutoLocate}
-            disabled={autoLocating}
-            aria-label="Set location automatically"
-            title="Set location automatically"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-black shadow-md transition hover:bg-slate-50 disabled:opacity-60"
+            onClick={handleZoomIn}
+            aria-label="Zoom in"
+            title="Zoom in"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
           >
-            {autoLocating ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <LocateFixed className="h-4 w-4" />
-            )}
+            <Plus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            aria-label="Zoom out"
+            title="Zoom out"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMapStyle((prev) => (prev === 'street' ? 'satellite' : 'street'))}
+            aria-label={mapStyle === 'satellite' ? 'Switch to street map' : 'Switch to satellite view'}
+            title={mapStyle === 'satellite' ? 'Switch to street map' : 'Switch to satellite view'}
+            className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition active:scale-95 ${
+              mapStyle === 'satellite'
+                ? 'border-black bg-black text-white hover:bg-slate-800'
+                : 'border-slate-200 bg-white/95 text-black hover:bg-slate-50'
+            }`}
+          >
+            <Layers className="h-4 w-4" />
           </button>
           <button
             type="button"
             onClick={handleRecenter}
             aria-label="Center on my location"
             title="Center on my location"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-black shadow-md transition hover:bg-slate-50"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
           >
             <Crosshair className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Bottom Info Pill (hidden when Nearby Gigs sheet is expanded) */}
-        {!hideBottomPill && (
+        {/* Active Navigation Card (shown after gig owner accepts request) */}
+        {navigationTarget && (
+          <div className="pointer-events-none absolute right-3 bottom-4 left-3 z-[460] flex justify-center pb-[env(safe-area-inset-bottom,0px)]">
+            <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border border-emerald-200 bg-white/98 p-3 shadow-xl backdrop-blur-md">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                {routingBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Navigation className="h-4 w-4" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-slate-900">
+                  Navigating to {navigationTarget.ownerName}
+                </p>
+                <p className="truncate text-[11px] text-slate-600">
+                  {routeSummary
+                    ? `${routeSummary.distanceLabel} · ${routeSummary.durationLabel} · ${navigationTarget.label}`
+                    : navigationTarget.label}
+                </p>
+              </div>
+              {onStopNavigation && (
+                <button
+                  type="button"
+                  onClick={onStopNavigation}
+                  className="shrink-0 rounded-xl bg-black px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                >
+                  End
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Locked Location Info Pill (hidden when Nearby Gigs or Navigation card is visible) */}
+        {!navigationTarget && !hideBottomPill && (
           <div className="pointer-events-none absolute right-3 bottom-4 left-3 z-[450] flex justify-center pb-[env(safe-area-inset-bottom,0px)]">
             <div className="pointer-events-auto flex w-full max-w-sm items-center gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-white">
@@ -403,8 +704,9 @@ export function UserAvatarOsmMap({
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
-                <p className="truncate text-[11px] text-slate-500">
-                  Showing your location
+                <p className="flex items-center gap-1 truncate text-[11px] text-slate-500">
+                  <Lock className="h-3 w-3 shrink-0 text-emerald-600" />
+                  <span className="truncate">{initialLocation.label}</span>
                 </p>
               </div>
             </div>
