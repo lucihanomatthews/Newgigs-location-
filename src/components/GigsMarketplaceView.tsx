@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Calendar,
   Car,
+  Check,
   ClipboardList,
   Dog,
   Hammer,
@@ -12,6 +13,7 @@ import {
   Loader2,
   MapPin,
   MessageSquare,
+  Navigation,
   Package,
   PartyPopper,
   Pencil,
@@ -24,8 +26,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
+import { OsmLocationPicker } from './OsmLocationPicker';
 import { uploadDocumentToStorage } from '../lib/supabase';
-import { formatConversationTimestamp, type BoardPost, type ChatUser } from '../lib/chatTypes';
+import {
+  formatConversationTimestamp,
+  type BoardPost,
+  type ChatUser,
+  type GigRequest,
+} from '../lib/chatTypes';
 
 export const CASUAL_GIG_CATEGORIES = [
   { id: 'Moving & Lifting', label: 'Moving & Lifting', icon: Package },
@@ -59,12 +67,15 @@ interface GigsMarketplaceViewProps {
   currentUser: ChatUser | null;
   isGuest?: boolean;
   posts: BoardPost[];
+  gigRequests: GigRequest[];
   loading: boolean;
   onSaveGig: (
     payload: {
       title: string;
       organization: string;
       location: string;
+      destLat?: number;
+      destLng?: number;
       pay: string;
       whenText: string;
       images: string[];
@@ -75,6 +86,10 @@ interface GigsMarketplaceViewProps {
   ) => Promise<void>;
   onDeleteGig: (postId: string) => Promise<void>;
   onMessagePoster: (post: BoardPost) => void;
+  onRequestGig: (post: BoardPost) => Promise<void>;
+  onCancelGigRequest: (requestId: string) => Promise<void>;
+  onRespondGigRequest: (request: GigRequest, status: 'accepted' | 'declined') => Promise<void>;
+  onOpenNavigation: (request: GigRequest) => void;
   onRequireSignIn?: () => void;
 }
 
@@ -82,10 +97,15 @@ export function GigsMarketplaceView({
   currentUser,
   isGuest = false,
   posts,
+  gigRequests,
   loading,
   onSaveGig,
   onDeleteGig,
   onMessagePoster,
+  onRequestGig,
+  onCancelGigRequest,
+  onRespondGigRequest,
+  onOpenNavigation,
   onRequireSignIn,
 }: GigsMarketplaceViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -104,12 +124,16 @@ export function GigsMarketplaceView({
   const [category, setCategory] = useState<string>('Moving & Lifting');
   const [pay, setPay] = useState('');
   const [location, setLocation] = useState('');
+  const [destLat, setDestLat] = useState<number | undefined>(undefined);
+  const [destLng, setDestLng] = useState<number | undefined>(undefined);
   const [whenText, setWhenText] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<'open' | 'closed'>('open');
   const [images, setImages] = useState<string[]>([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [requestBusyId, setRequestBusyId] = useState<string | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<'form' | BoardPost | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -160,6 +184,8 @@ export function GigsMarketplaceView({
     setCategory('Moving & Lifting');
     setPay('');
     setLocation('');
+    setDestLat(undefined);
+    setDestLng(undefined);
     setWhenText('');
     setDescription('');
     setStatus('open');
@@ -179,6 +205,8 @@ export function GigsMarketplaceView({
     );
     setPay(gig.pay);
     setLocation(gig.location);
+    setDestLat(gig.destLat);
+    setDestLng(gig.destLng);
     setWhenText(gig.whenText || '');
     setDescription(gig.description);
     setStatus(gig.status);
@@ -234,6 +262,8 @@ export function GigsMarketplaceView({
           title: title.trim(),
           organization: category,
           location: location.trim(),
+          destLat,
+          destLng,
           pay: pay.trim(),
           whenText: whenText.trim(),
           images,
@@ -258,6 +288,8 @@ export function GigsMarketplaceView({
         title: gig.title,
         organization: gig.organization,
         location: gig.location,
+        destLat: gig.destLat,
+        destLng: gig.destLng,
         pay: gig.pay,
         whenText: gig.whenText || '',
         images: gig.images || [],
@@ -266,6 +298,37 @@ export function GigsMarketplaceView({
       },
       gig.id
     );
+  };
+
+  const handlePinConfirm = async (coords: { lat: number; lng: number }, pickedLabel: string) => {
+    if (pickerTarget === 'form') {
+      setDestLat(coords.lat);
+      setDestLng(coords.lng);
+      if (!location.trim() && pickedLabel) {
+        setLocation(pickedLabel);
+      }
+      setPickerTarget(null);
+      return;
+    }
+    if (pickerTarget) {
+      const targetGig = pickerTarget;
+      setPickerTarget(null);
+      await onSaveGig(
+        {
+          title: targetGig.title,
+          organization: targetGig.organization,
+          location: targetGig.location || pickedLabel,
+          destLat: coords.lat,
+          destLng: coords.lng,
+          pay: targetGig.pay,
+          whenText: targetGig.whenText || '',
+          images: targetGig.images || [],
+          description: targetGig.description,
+          status: targetGig.status,
+        },
+        targetGig.id
+      );
+    }
   };
 
   return (
@@ -534,6 +597,14 @@ export function GigsMarketplaceView({
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5 xl:grid-cols-4">
               {filteredGigs.map((gig) => {
                 const Icon = getCategoryIcon(gig.organization);
+                const isOwner = currentUser?.id === gig.userId;
+                const pendingCount = isOwner
+                  ? gigRequests.filter((r) => r.gigId === gig.id && r.status === 'pending').length
+                  : 0;
+                const myReq =
+                  !isOwner && currentUser
+                    ? gigRequests.find((r) => r.gigId === gig.id && r.requesterId === currentUser.id)
+                    : undefined;
                 return (
                   <button
                     key={gig.id}
@@ -562,9 +633,30 @@ export function GigsMarketplaceView({
                           </span>
                         </div>
                       )}
-                      {gig.status === 'closed' && (
+                      {pendingCount > 0 ? (
+                        <span className="absolute top-2 left-2 rounded-md bg-black px-2 py-0.5 text-[10px] font-bold text-white shadow-xs tabular-nums">
+                          {pendingCount} {pendingCount === 1 ? 'request' : 'requests'}
+                        </span>
+                      ) : myReq?.status === 'accepted' ? (
+                        <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                          <Navigation className="h-2.5 w-2.5" />
+                          Accepted
+                        </span>
+                      ) : myReq?.status === 'pending' ? (
+                        <span className="absolute top-2 left-2 rounded-md bg-[#1877f2] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                          Requested
+                        </span>
+                      ) : gig.status === 'closed' ? (
                         <span className="absolute top-2 left-2 rounded-md bg-[#1c1e21]/80 px-2 py-0.5 text-[10px] font-semibold text-white">
                           Closed
+                        </span>
+                      ) : null}
+                      {typeof gig.destLat === 'number' && typeof gig.destLng === 'number' && (
+                        <span
+                          title="Pinned on OpenStreetMap"
+                          className="absolute right-2 bottom-2 flex h-6 w-6 items-center justify-center rounded-full bg-white/92 text-black shadow-xs"
+                        >
+                          <MapPin className="h-3.5 w-3.5" />
                         </span>
                       )}
                     </div>
@@ -738,46 +830,232 @@ export function GigsMarketplaceView({
 
               <div className="mt-auto pt-5">
                 {currentUser?.id === selectedGig.userId ? (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(selectedGig)}
-                      className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#e4e6eb] px-3 text-xs font-semibold text-[#1c1e21] hover:bg-[#d8dadf]"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleStatus(selectedGig)}
-                      className="inline-flex h-10 flex-1 items-center justify-center rounded-lg bg-[#e7f3ff] px-3 text-xs font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
-                    >
-                      {selectedGig.status === 'open' ? 'Mark closed' : 'Reopen'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void onDeleteGig(selectedGig.id);
-                        setSelectedGigId(null);
-                      }}
-                      className="inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-red-50 px-3 text-xs font-semibold text-red-600 hover:bg-red-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </button>
+                  <div className="space-y-4">
+                    {/* Incoming Requests for Owner */}
+                    {(() => {
+                      const incoming = gigRequests
+                        .filter((r) => r.gigId === selectedGig.id)
+                        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+                      return (
+                        <div className="rounded-xl border border-slate-200 bg-[#f8f9fb] p-3">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-[#1c1e21]">
+                              Requests ({incoming.length})
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setPickerTarget(selectedGig)}
+                              className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-semibold text-[#1877f2] ring-1 ring-slate-200 hover:bg-[#e7f3ff]"
+                            >
+                              <MapPin className="h-3 w-3" />
+                              {typeof selectedGig.destLat === 'number' ? 'Update pin' : 'Pin destination'}
+                            </button>
+                          </div>
+
+                          {incoming.length === 0 ? (
+                            <p className="text-[11px] text-[#65676b]">
+                              No requests yet. When someone requests this gig, you can accept them here.
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {incoming.map((req) => (
+                                <div
+                                  key={req.id}
+                                  className="flex items-center justify-between gap-2 rounded-lg bg-white p-2 shadow-xs"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <Avatar
+                                      name={req.requesterName}
+                                      src={req.requesterPhotoURL}
+                                      size="sm"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="truncate text-xs font-semibold text-[#1c1e21]">
+                                        {req.requesterName}
+                                      </p>
+                                      <p className="text-[10px] text-[#65676b]">
+                                        {req.status === 'accepted'
+                                          ? 'Accepted'
+                                          : req.status === 'declined'
+                                            ? 'Declined'
+                                            : formatConversationTimestamp(req.createdAt)}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  {req.status === 'pending' ? (
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={requestBusyId === req.id}
+                                        onClick={async () => {
+                                          setRequestBusyId(req.id);
+                                          try {
+                                            await onRespondGigRequest(req, 'accepted');
+                                          } finally {
+                                            setRequestBusyId(null);
+                                          }
+                                        }}
+                                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                      >
+                                        {requestBusyId === req.id ? (
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                        ) : (
+                                          <Check className="h-3 w-3" />
+                                        )}
+                                        Accept
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={requestBusyId === req.id}
+                                        onClick={async () => {
+                                          setRequestBusyId(req.id);
+                                          try {
+                                            await onRespondGigRequest(req, 'declined');
+                                          } finally {
+                                            setRequestBusyId(null);
+                                          }
+                                        }}
+                                        className="inline-flex h-8 items-center rounded-lg bg-[#e4e6eb] px-2 text-[11px] font-semibold text-[#1c1e21] hover:bg-[#d8dadf] disabled:opacity-60"
+                                      >
+                                        Decline
+                                      </button>
+                                    </div>
+                                  ) : req.status === 'accepted' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedGigId(null);
+                                        onOpenNavigation(req);
+                                      }}
+                                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#e7f3ff] px-2.5 text-[11px] font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
+                                    >
+                                      <Navigation className="h-3 w-3" />
+                                      Map
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(selectedGig)}
+                        className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#e4e6eb] px-3 text-xs font-semibold text-[#1c1e21] hover:bg-[#d8dadf]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleStatus(selectedGig)}
+                        className="inline-flex h-10 flex-1 items-center justify-center rounded-lg bg-[#e7f3ff] px-3 text-xs font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
+                      >
+                        {selectedGig.status === 'open' ? 'Mark closed' : 'Reopen'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onDeleteGig(selectedGig.id);
+                          setSelectedGigId(null);
+                        }}
+                        className="inline-flex h-10 items-center justify-center gap-1 rounded-lg bg-red-50 px-3 text-xs font-semibold text-red-600 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedGigId(null);
-                      onMessagePoster(selectedGig);
-                    }}
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1877f2] px-4 text-sm font-semibold text-white transition hover:bg-[#166fe5]"
-                  >
-                    <MessageSquare className="h-4 w-4" />
-                    Message {selectedGig.posterName.split(' ')[0]}
-                  </button>
+                  (() => {
+                    const myReq = currentUser
+                      ? gigRequests.find(
+                          (r) => r.gigId === selectedGig.id && r.requesterId === currentUser.id
+                        )
+                      : undefined;
+                    return (
+                      <div className="space-y-2">
+                        {myReq?.status === 'accepted' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedGigId(null);
+                              onOpenNavigation(myReq);
+                            }}
+                            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700"
+                          >
+                            <Navigation className="h-4 w-4" />
+                            Open directions map
+                          </button>
+                        ) : myReq?.status === 'pending' ? (
+                          <div className="flex items-center gap-2">
+                            <div className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#e7f3ff] px-3 text-sm font-semibold text-[#1877f2]">
+                              <Check className="h-4 w-4" />
+                              Request pending
+                            </div>
+                            <button
+                              type="button"
+                              disabled={requestBusyId === myReq.id}
+                              onClick={async () => {
+                                setRequestBusyId(myReq.id);
+                                try {
+                                  await onCancelGigRequest(myReq.id);
+                                } finally {
+                                  setRequestBusyId(null);
+                                }
+                              }}
+                              className="h-11 rounded-lg bg-[#e4e6eb] px-3.5 text-xs font-semibold text-[#1c1e21] hover:bg-[#d8dadf] disabled:opacity-60"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : selectedGig.status === 'open' ? (
+                          <button
+                            type="button"
+                            disabled={requestBusyId === selectedGig.id}
+                            onClick={async () => {
+                              if (isGuest || !currentUser) {
+                                setSelectedGigId(null);
+                                onRequireSignIn?.();
+                                return;
+                              }
+                              setRequestBusyId(selectedGig.id);
+                              try {
+                                await onRequestGig(selectedGig);
+                              } finally {
+                                setRequestBusyId(null);
+                              }
+                            }}
+                            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1877f2] px-4 text-sm font-semibold text-white transition hover:bg-[#166fe5] disabled:opacity-60"
+                          >
+                            {requestBusyId === selectedGig.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Navigation className="h-4 w-4" />
+                            )}
+                            {myReq?.status === 'declined' ? 'Request again' : 'Request gig'}
+                          </button>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedGigId(null);
+                            onMessagePoster(selectedGig);
+                          }}
+                          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#e4e6eb] px-4 text-sm font-semibold text-[#1c1e21] transition hover:bg-[#d8dadf]"
+                        >
+                          <MessageSquare className="h-4 w-4" />
+                          Message {selectedGig.posterName.split(' ')[0]}
+                        </button>
+                      </div>
+                    );
+                  })()
                 )}
               </div>
             </div>
@@ -907,7 +1185,7 @@ export function GigsMarketplaceView({
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Neighborhood"
+                    placeholder="Address or area"
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#1877f2] focus:ring-2 focus:ring-[#1877f2]/15"
                   />
                 </div>
@@ -921,6 +1199,44 @@ export function GigsMarketplaceView({
                     placeholder="e.g. Today, 4 PM"
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#1877f2] focus:ring-2 focus:ring-[#1877f2]/15"
                   />
+                </div>
+              </div>
+
+              {/* Optional OpenStreetMap pin */}
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-[#f0f2f5] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2 text-xs text-[#4b4f56]">
+                  <MapPin
+                    className={`h-4 w-4 shrink-0 ${
+                      typeof destLat === 'number' ? 'text-emerald-600' : 'text-[#65676b]'
+                    }`}
+                  />
+                  <span className="truncate font-medium">
+                    {typeof destLat === 'number' && typeof destLng === 'number'
+                      ? `Map pin set (${destLat.toFixed(4)}, ${destLng.toFixed(4)})`
+                      : 'Add exact map pin (optional)'}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPickerTarget('form')}
+                    className="h-7 rounded-md bg-white px-2.5 text-[11px] font-semibold text-[#1877f2] shadow-xs hover:bg-[#e7f3ff]"
+                  >
+                    {typeof destLat === 'number' ? 'Change' : 'Pin on map'}
+                  </button>
+                  {typeof destLat === 'number' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDestLat(undefined);
+                        setDestLng(undefined);
+                      }}
+                      aria-label="Clear pin"
+                      className="flex h-7 w-7 items-center justify-center rounded-md bg-white text-[#65676b] shadow-xs hover:text-black"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -952,6 +1268,24 @@ export function GigsMarketplaceView({
             </form>
           </div>
         </div>
+      )}
+
+      {/* OpenStreetMap Destination Picker Modal */}
+      {pickerTarget && (
+        <OsmLocationPicker
+          initialCoords={
+            pickerTarget === 'form'
+              ? typeof destLat === 'number' && typeof destLng === 'number'
+                ? { lat: destLat, lng: destLng }
+                : null
+              : typeof pickerTarget.destLat === 'number' && typeof pickerTarget.destLng === 'number'
+                ? { lat: pickerTarget.destLat, lng: pickerTarget.destLng }
+                : null
+          }
+          initialLabel={pickerTarget === 'form' ? location : pickerTarget.location}
+          onConfirm={(coords, pickedLabel) => void handlePinConfirm(coords, pickedLabel)}
+          onClose={() => setPickerTarget(null)}
+        />
       )}
     </div>
   );

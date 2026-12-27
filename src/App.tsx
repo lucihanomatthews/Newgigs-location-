@@ -22,12 +22,14 @@ import {
   normalizeBoardPost,
   normalizeChatMessage,
   normalizeChatUser,
+  normalizeGigRequest,
   type AppTab,
   type BoardPost,
   type BoardPostKind,
   type ChatMessage,
   type ChatUser,
   type ConversationSummary,
+  type GigRequest,
   type SavedContact,
 } from './lib/chatTypes';
 import { AuthScreen } from './components/AuthScreen';
@@ -36,6 +38,7 @@ import { ChatThreadView } from './components/ChatThreadView';
 import { BoardView } from './components/BoardView';
 import { GigsMarketplaceView } from './components/GigsMarketplaceView';
 import { NotificationsView } from './components/NotificationsView';
+import { OsmNavigationMap } from './components/OsmNavigationMap';
 import { ProfileView } from './components/ProfileView';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 
@@ -68,10 +71,14 @@ export default function App() {
   const [loadingMessages, setLoadingMessages] = useState(true);
   const [boardPosts, setBoardPosts] = useState<BoardPost[]>([]);
   const [loadingBoardPosts, setLoadingBoardPosts] = useState(true);
+  const [gigRequests, setGigRequests] = useState<GigRequest[]>([]);
+  const [activeNavRequest, setActiveNavRequest] = useState<GigRequest | null>(null);
 
   const syncedProfileUidRef = useRef<string | null>(null);
   const pendingSignupNameRef = useRef<string>('');
   const markedReadIdsRef = useRef<Set<string>>(new Set());
+  const prevRequestStatusRef = useRef<Map<string, string>>(new Map());
+  const hydratedRequestsRef = useRef(false);
 
   const verifyConnection = useCallback(async () => {
     setConnStatus('checking');
@@ -119,7 +126,11 @@ export default function App() {
     if (!user) {
       syncedProfileUidRef.current = null;
       markedReadIdsRef.current.clear();
+      prevRequestStatusRef.current.clear();
+      hydratedRequestsRef.current = false;
       setActivePeerId(null);
+      setActiveNavRequest(null);
+      setGigRequests([]);
       setOptimisticMessages([]);
       return;
     }
@@ -178,10 +189,11 @@ export default function App() {
     return () => unsub();
   }, [user]);
 
-  // Subscribe live to chat messages stored in `hire_requests` (`recordType: 'chat_message'`)
+  // Subscribe live to chat messages AND gig requests stored in `hire_requests`
   useEffect(() => {
     if (!user) {
       setMessages([]);
+      setGigRequests([]);
       setLoadingMessages(false);
       return;
     }
@@ -190,17 +202,49 @@ export default function App() {
       collection(db, 'hireRequests'),
       (snap) => {
         const byId = new Map<string, ChatMessage>();
+        const reqsById = new Map<string, GigRequest>();
         for (const d of snap.docs) {
-          const msg = normalizeChatMessage(d.id, d.data());
-          if (!msg) continue;
-          if (msg.senderId === user.uid || msg.recipientId === user.uid) {
+          const data = d.data();
+          const msg = normalizeChatMessage(d.id, data);
+          if (msg && (msg.senderId === user.uid || msg.recipientId === user.uid)) {
             byId.set(msg.id, msg);
+            continue;
+          }
+          const req = normalizeGigRequest(d.id, data);
+          if (req && (req.requesterId === user.uid || req.ownerId === user.uid)) {
+            reqsById.set(req.id, req);
           }
         }
         const sorted = Array.from(byId.values()).sort((a, b) =>
           a.createdAt.localeCompare(b.createdAt)
         );
+        const sortedReqs = Array.from(reqsById.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        );
+
+        // Auto-open OpenStreetMap navigation the moment a gig owner accepts the user's request
+        if (hydratedRequestsRef.current) {
+          for (const req of sortedReqs) {
+            if (req.requesterId === user.uid && req.status === 'accepted') {
+              const prevStatus = prevRequestStatusRef.current.get(req.id);
+              if (prevStatus !== 'accepted') {
+                playSound('success');
+                setActiveNavRequest(req);
+                break;
+              }
+            }
+          }
+        } else {
+          hydratedRequestsRef.current = true;
+        }
+        const nextStatusMap = new Map<string, string>();
+        for (const req of sortedReqs) {
+          nextStatusMap.set(req.id, req.status);
+        }
+        prevRequestStatusRef.current = nextStatusMap;
+
         setMessages(sorted);
+        setGigRequests(sortedReqs);
         setOptimisticMessages((prev) => prev.filter((opt) => !byId.has(opt.id)));
         setLoadingMessages(false);
       },
@@ -328,6 +372,14 @@ export default function App() {
   const totalUnreadCount = useMemo(
     () => conversations.reduce((sum, c) => sum + c.unreadCount, 0),
     [conversations]
+  );
+
+  const pendingIncomingGigRequestsCount = useMemo(
+    () =>
+      user
+        ? gigRequests.filter((r) => r.ownerId === user.uid && r.status === 'pending').length
+        : 0,
+    [gigRequests, user]
   );
 
   const vacancyPosts = useMemo(
@@ -559,6 +611,8 @@ export default function App() {
       title: string;
       organization: string;
       location: string;
+      destLat?: number;
+      destLng?: number;
       pay: string;
       whenText?: string;
       images?: string[];
@@ -587,6 +641,8 @@ export default function App() {
         organization: payload.organization,
         ...(kind === 'gig' ? { category: payload.organization } : {}),
         location: payload.location,
+        destLat: typeof payload.destLat === 'number' ? payload.destLat : null,
+        destLng: typeof payload.destLng === 'number' ? payload.destLng : null,
         pay: payload.pay,
         ...(payload.whenText !== undefined ? { whenText: payload.whenText } : {}),
         ...(payload.images !== undefined ? { images: payload.images } : {}),
@@ -601,6 +657,68 @@ export default function App() {
 
   const handleDeleteBoardPost = async (postId: string) => {
     await deleteDoc(doc(db, 'services', postId));
+  };
+
+  const handleRequestGig = async (post: BoardPost) => {
+    if (!user || !currentProfile) {
+      openSignInScreen('Sign in or create an account to request this gig.');
+      return;
+    }
+    if (!post.userId || post.userId === user.uid) return;
+    const existing = gigRequests.find(
+      (r) => r.gigId === post.id && r.requesterId === user.uid
+    );
+    const reqId = existing ? existing.id : `greq_${post.id}_${user.uid}`;
+    const now = new Date().toISOString();
+    await setDoc(doc(db, 'hireRequests', reqId), {
+      recordType: 'gig_request',
+      serviceId: post.id,
+      serviceProviderId: post.userId,
+      clientId: user.uid,
+      gigTitle: post.title,
+      gigLocation: post.location,
+      gigPay: post.pay,
+      ownerName: post.posterName,
+      ...(post.posterPhotoURL ? { ownerPhotoURL: post.posterPhotoURL } : {}),
+      requesterName: currentProfile.displayName,
+      ...(currentProfile.photoURL ? { requesterPhotoURL: currentProfile.photoURL } : {}),
+      ...(typeof post.destLat === 'number' && typeof post.destLng === 'number'
+        ? { destLat: post.destLat, destLng: post.destLng }
+        : {}),
+      status: 'pending',
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    });
+    playSound('success');
+  };
+
+  const handleCancelGigRequest = async (requestId: string) => {
+    await deleteDoc(doc(db, 'hireRequests', requestId));
+  };
+
+  const handleRespondGigRequest = async (
+    request: GigRequest,
+    status: 'accepted' | 'declined'
+  ) => {
+    const now = new Date().toISOString();
+    const matchingGig = boardPosts.find((p) => p.id === request.gigId);
+    const destLat =
+      typeof matchingGig?.destLat === 'number' ? matchingGig.destLat : request.destLat;
+    const destLng =
+      typeof matchingGig?.destLng === 'number' ? matchingGig.destLng : request.destLng;
+
+    await updateDoc(doc(db, 'hireRequests', request.id), {
+      status,
+      ...(matchingGig?.location ? { gigLocation: matchingGig.location } : {}),
+      ...(typeof destLat === 'number' && typeof destLng === 'number'
+        ? { destLat, destLng }
+        : {}),
+      ...(status === 'accepted' ? { acceptedAt: now } : {}),
+      updatedAt: now,
+    });
+    if (status === 'accepted') {
+      playSound('success');
+    }
   };
 
   const handleMessagePoster = (post: BoardPost) => {
@@ -660,9 +778,9 @@ export default function App() {
   const hideBottomBarOnMobile = activeTab === 'chat' && Boolean(activePeer) && Boolean(user);
 
   const navItems: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
-    { id: 'notifications', label: 'Alerts', icon: Bell, badge: totalUnreadCount },
+    { id: 'notifications', label: 'Alerts', icon: Bell, badge: totalUnreadCount + pendingIncomingGigRequestsCount },
     { id: 'chat', label: 'Chat', icon: MessageSquare, badge: totalUnreadCount },
-    { id: 'gigs', label: 'GiGs', icon: Zap },
+    { id: 'gigs', label: 'GiGs', icon: Zap, badge: pendingIncomingGigRequestsCount },
     { id: 'vacancies', label: 'Vacancies', icon: Building2 },
     { id: 'profile', label: 'Profile', icon: User },
   ];
@@ -716,10 +834,15 @@ export default function App() {
               currentUser={currentProfile}
               isGuest={!user}
               posts={gigPosts}
+              gigRequests={gigRequests}
               loading={loadingBoardPosts}
               onSaveGig={(payload, existingId) => handleSaveBoardPost('gig', payload, existingId)}
               onDeleteGig={handleDeleteBoardPost}
               onMessagePoster={handleMessagePoster}
+              onRequestGig={handleRequestGig}
+              onCancelGigRequest={handleCancelGigRequest}
+              onRespondGigRequest={handleRespondGigRequest}
+              onOpenNavigation={(req) => setActiveNavRequest(req)}
               onRequireSignIn={() =>
                 openSignInScreen('Sign in or create an account to post a casual gig.')
               }
@@ -758,8 +881,10 @@ export default function App() {
         ) : activeTab === 'notifications' ? (
           <main className="min-w-0 flex-1 overflow-hidden">
             <NotificationsView
+              currentUserId={user.uid}
               conversations={conversations}
               boardPosts={boardPosts}
+              gigRequests={gigRequests}
               onOpenChat={(peerId) => {
                 setActivePeerId(peerId);
                 setActiveTab('chat');
@@ -767,6 +892,8 @@ export default function App() {
               onOpenBoard={(kind) => {
                 setActiveTab(kind === 'gig' ? 'gigs' : 'vacancies');
               }}
+              onRespondGigRequest={handleRespondGigRequest}
+              onOpenNavigation={(req) => setActiveNavRequest(req)}
             />
           </main>
         ) : (
@@ -875,6 +1002,34 @@ export default function App() {
         </div>
       </nav>
     </div>
+
+      {/* Automatic OpenStreetMap Road-Directions Navigation Overlay when Gig Request is Accepted */}
+      {activeNavRequest && (() => {
+        const latestGig = boardPosts.find((p) => p.id === activeNavRequest.gigId);
+        const destLat =
+          typeof latestGig?.destLat === 'number' ? latestGig.destLat : activeNavRequest.destLat;
+        const destLng =
+          typeof latestGig?.destLng === 'number' ? latestGig.destLng : activeNavRequest.destLng;
+        const destOverride =
+          typeof destLat === 'number' && typeof destLng === 'number'
+            ? { lat: destLat, lng: destLng }
+            : null;
+        return (
+          <OsmNavigationMap
+            request={activeNavRequest}
+            destinationOverride={destOverride}
+            destinationLabelOverride={latestGig?.location || activeNavRequest.gigLocation}
+            onClose={() => setActiveNavRequest(null)}
+            onMessageOwner={(ownerId) => {
+              setActiveNavRequest(null);
+              if (user && ownerId !== user.uid) {
+                setActivePeerId(ownerId);
+                setActiveTab('chat');
+              }
+            }}
+          />
+        );
+      })()}
     </>
   );
 }

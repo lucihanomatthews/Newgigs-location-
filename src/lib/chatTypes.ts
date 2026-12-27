@@ -183,12 +183,23 @@ export interface BoardPost {
   title: string;
   organization: string;
   location: string;
+  destLat?: number;
+  destLng?: number;
   pay: string;
   whenText?: string;
   images: string[];
   description: string;
   status: 'open' | 'closed';
   createdAt: string;
+}
+
+function toFiniteCoord(val: unknown): number | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const n = Number(val);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
 }
 
 export function normalizeBoardPost(
@@ -244,12 +255,75 @@ export function normalizeBoardPost(
           ? raw.category.trim()
           : '',
     location: typeof raw.location === 'string' ? raw.location.trim() : '',
+    destLat: toFiniteCoord(raw.destLat),
+    destLng: toFiniteCoord(raw.destLng),
     pay,
     whenText: typeof raw.whenText === 'string' ? raw.whenText.trim() : '',
     images,
     description: typeof raw.description === 'string' ? raw.description.trim() : '',
     status: raw.status === 'closed' || raw.status === 'filled' ? 'closed' : 'open',
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+  };
+}
+
+export type GigRequestStatus = 'pending' | 'accepted' | 'declined';
+
+export interface GigRequest {
+  id: string;
+  gigId: string;
+  gigTitle: string;
+  gigLocation: string;
+  gigPay: string;
+  ownerId: string;
+  ownerName: string;
+  ownerPhotoURL?: string;
+  requesterId: string;
+  requesterName: string;
+  requesterPhotoURL?: string;
+  note?: string;
+  status: GigRequestStatus;
+  destLat?: number;
+  destLng?: number;
+  createdAt: string;
+  updatedAt?: string;
+  acceptedAt?: string;
+}
+
+export function normalizeGigRequest(
+  id: string,
+  raw: Record<string, any> | null | undefined
+): GigRequest | null {
+  if (!id || !raw || raw.recordType !== 'gig_request') return null;
+  const gigId = typeof raw.serviceId === 'string' ? raw.serviceId.trim() : '';
+  const ownerId = typeof raw.serviceProviderId === 'string' ? raw.serviceProviderId.trim() : '';
+  const requesterId = typeof raw.clientId === 'string' ? raw.clientId.trim() : '';
+  if (!gigId || !ownerId || !requesterId) return null;
+
+  const rawStatus = String(raw.status || 'pending').toLowerCase();
+  const status: GigRequestStatus =
+    rawStatus === 'accepted' ? 'accepted' : rawStatus === 'declined' ? 'declined' : 'pending';
+
+  return {
+    id,
+    gigId,
+    gigTitle: typeof raw.gigTitle === 'string' && raw.gigTitle.trim() ? raw.gigTitle.trim() : 'Casual gig',
+    gigLocation: typeof raw.gigLocation === 'string' ? raw.gigLocation.trim() : '',
+    gigPay: typeof raw.gigPay === 'string' ? raw.gigPay.trim() : '',
+    ownerId,
+    ownerName: typeof raw.ownerName === 'string' && raw.ownerName.trim() ? raw.ownerName.trim() : 'Gig owner',
+    ownerPhotoURL: typeof raw.ownerPhotoURL === 'string' && raw.ownerPhotoURL ? raw.ownerPhotoURL : undefined,
+    requesterId,
+    requesterName:
+      typeof raw.requesterName === 'string' && raw.requesterName.trim() ? raw.requesterName.trim() : 'Member',
+    requesterPhotoURL:
+      typeof raw.requesterPhotoURL === 'string' && raw.requesterPhotoURL ? raw.requesterPhotoURL : undefined,
+    note: typeof raw.note === 'string' ? raw.note.trim() : '',
+    status,
+    destLat: toFiniteCoord(raw.destLat),
+    destLng: toFiniteCoord(raw.destLng),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+    acceptedAt: typeof raw.acceptedAt === 'string' ? raw.acceptedAt : undefined,
   };
 }
 
