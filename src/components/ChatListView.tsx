@@ -38,6 +38,7 @@ export function ChatListView({
   onRemoveSavedContact,
 }: ChatListViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAllContacts, setShowAllContacts] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -133,24 +134,43 @@ export function ChatListView({
       <div className="shrink-0 space-y-3 border-b border-slate-200/80 px-4 pt-4 pb-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">Chat</h1>
+            <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
+              {showAllContacts ? 'All contacts' : 'Chat'}
+            </h1>
             <p className="text-xs text-slate-600 tabular-nums">
-              {otherUsers.length} {otherUsers.length === 1 ? 'contact' : 'contacts'}
-              {conversations.length > 0 && ` · ${conversations.length} active`}
+              {showAllContacts
+                ? `${otherUsers.length + pendingSavedContacts.length} total`
+                : `${otherUsers.length} ${otherUsers.length === 1 ? 'contact' : 'contacts'}${conversations.length > 0 ? ` · ${conversations.length} active` : ''}`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setShowAddForm((prev) => !prev);
-              setFormMsg(null);
-            }}
-            aria-label="Add contact"
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-700 px-3 text-xs font-semibold text-white transition hover:bg-teal-800 whitespace-nowrap shrink-0"
-          >
-            {showAddForm ? <X className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-            {showAddForm ? 'Close' : 'Add contact'}
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowAllContacts((prev) => !prev)}
+              aria-label="Show all contacts"
+              aria-pressed={showAllContacts}
+              title={showAllContacts ? 'Back to Chat view' : 'Show all contacts'}
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition ${
+                showAllContacts
+                  ? 'border-slate-400 bg-slate-200/90 text-black'
+                  : 'border-slate-200/90 bg-white/90 text-black hover:bg-slate-100'
+              }`}
+            >
+              <Users className="h-[18px] w-[18px] text-black" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddForm((prev) => !prev);
+                setFormMsg(null);
+              }}
+              aria-label={showAddForm ? 'Close add contact' : 'Add contact'}
+              title={showAddForm ? 'Close' : 'Add contact'}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-white transition hover:bg-teal-800"
+            >
+              {showAddForm ? <X className="h-[18px] w-[18px]" /> : <UserPlus className="h-[18px] w-[18px]" />}
+            </button>
+          </div>
         </div>
 
         <label className="relative block">
@@ -224,8 +244,17 @@ export function ChatListView({
       <div className="flex-1 overflow-y-auto">
         {/* 1. Contacts list FIRST */}
         <section>
-          <div className="px-4 pt-3 pb-1.5 text-xs font-semibold text-slate-500">
-            Contacts
+          <div className="flex items-center justify-between px-4 pt-3 pb-1.5 text-xs font-semibold text-slate-500">
+            <span>{showAllContacts ? 'All contacts' : 'Contacts'}</span>
+            {showAllContacts && (
+              <button
+                type="button"
+                onClick={() => setShowAllContacts(false)}
+                className="font-medium text-teal-700 hover:underline"
+              >
+                Show recent
+              </button>
+            )}
           </div>
 
           {loadingUsers && otherUsers.length === 0 ? (
@@ -317,7 +346,8 @@ export function ChatListView({
         </section>
 
         {/* 2. Recent Chats below contacts */}
-        {(filteredConversations.length > 0 || (loadingMessages && conversations.length > 0)) && (
+        {!showAllContacts &&
+          (filteredConversations.length > 0 || (loadingMessages && conversations.length > 0)) && (
           <section className="mt-2 border-t border-slate-200/70">
             <div className="px-4 pt-3 pb-1.5 text-xs font-semibold text-slate-500">
               Recent chats
