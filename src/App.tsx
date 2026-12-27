@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, Briefcase, Check, Eye, EyeOff, Loader2, LogOut, MapPin, Maximize2, Plus, ShieldCheck, X, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, Briefcase, Building2, Check, Eye, EyeOff, Loader2, LogOut, Maximize2, MessageSquare, Plus, Search, Settings, ShieldCheck, User, X, Zap } from 'lucide-react';
 import {
   addDoc,
   collection,
@@ -28,8 +28,64 @@ import { ToolsWallpaper } from './components/ToolsWallpaper';
 import {
   currencyFromCountryCode,
   detectUserCurrency,
+  formatGigPrice,
   type UserCurrencyInfo,
 } from './lib/currency';
+import { playTapSound } from './lib/sound';
+
+type ProfileType = 'seeker' | 'business';
+
+const PROFILE_TYPE_KEY = 'casually_profile_type';
+function loadProfileType(): ProfileType | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_TYPE_KEY);
+    if (raw === 'seeker' || raw === 'business') return raw;
+  } catch {}
+  return null;
+}
+function saveProfileType(val: ProfileType) {
+  try {
+    localStorage.setItem(PROFILE_TYPE_KEY, val);
+  } catch {}
+}
+function clearProfileType() {
+  try {
+    localStorage.removeItem(PROFILE_TYPE_KEY);
+  } catch {}
+}
+
+function extractGigCoords(d: Record<string, any>): { lat: number; lng: number } | null {
+  const pairs: Array<[any, any]> = [
+    [d.lat, d.lng],
+    [d.latitude, d.longitude],
+    [d.locationLat, d.locationLng],
+    [d.coords?.lat, d.coords?.lng],
+    [d.coordinates?.lat, d.coordinates?.lng],
+    [d.location?.lat, d.location?.lng],
+  ];
+  for (const [rawLat, rawLng] of pairs) {
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+      return { lat, lng };
+    }
+  }
+  return null;
+}
+
+const SOUND_ENABLED_KEY = 'casually_sound_enabled';
+function loadSoundEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(SOUND_ENABLED_KEY);
+    if (raw !== null) return JSON.parse(raw);
+  } catch {}
+  return true;
+}
+function saveSoundEnabled(val: boolean) {
+  try {
+    localStorage.setItem(SOUND_ENABLED_KEY, JSON.stringify(val));
+  } catch {}
+}
 
 const LOCKED_LOCATION_KEY = 'newgigs_locked_location';
 
@@ -133,6 +189,14 @@ function OwnerAvatar({ owner }: { owner: GigOwnerAvatar }) {
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowSplash(false);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, []);
+
   const [user, setUser] = useState<AppAuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [adminBypass, setAdminBypass] = useState(false);
@@ -155,7 +219,6 @@ export default function App() {
     loadLockedLocation()
   );
   const [mapOpen, setMapOpen] = useState(false);
-  const [mapMinimized, setMapMinimized] = useState(false);
   const [gigsOpen, setGigsOpen] = useState(false);
   const [gigsMinimized, setGigsMinimized] = useState(false);
   const [focusTarget, setFocusTarget] = useState<{
@@ -177,6 +240,32 @@ export default function App() {
   const [incomingOpen, setIncomingOpen] = useState(false);
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'chat' | 'notifications' | 'gigs' | 'settings' | 'profile'>('gigs');
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
+  const [profileType, setProfileType] = useState<ProfileType | null>(() => loadProfileType());
+  const [profileTypePromptOpen, setProfileTypePromptOpen] = useState(true);
+  const [geocodedGigCoords, setGeocodedGigCoords] = useState<Record<string, { lat: number; lng: number }>>({});
+  const attemptedGeocodeRef = useRef<Set<string>>(new Set());
+  const [activeChatContact, setActiveChatContact] = useState<GigOwnerAvatar | null>(null);
+  const [chatMessages, setChatMessages] = useState<Array<{ id: string; contactId: string; text: string; sender: 'me' | 'them'; time: string }>>([
+    { id: '1', contactId: 'sample', text: 'Hello! Welcome to Casually chat. How can I help you?', sender: 'them', time: '10:00 AM' }
+  ]);
+  const [chatInput, setChatInput] = useState('');
+  const [clearedNotificationIds, setClearedNotificationIds] = useState<string[]>([]);
+
+  const handleSelectProfileType = (chosen: ProfileType) => {
+    playTapSound(soundEnabled);
+    setProfileType(chosen);
+    saveProfileType(chosen);
+    setProfileTypePromptOpen(false);
+  };
+
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    saveSoundEnabled(next);
+    playTapSound(next);
+  };
 
   useEffect(() => {
     const unsub = onAuthStateChanged(null, (nextUser) => {
@@ -300,6 +389,127 @@ export default function App() {
     return { name, photoURL };
   }, [user, userRows]);
 
+  // Geocode any gigs that have a locationLabel without numeric coordinates so they appear at exact map location
+  useEffect(() => {
+    let cancelled = false;
+    const missing = serviceRows.filter((row) => {
+      const d = row.data || {};
+      const rt = String(d.recordType || '').toLowerCase();
+      if (rt === 'vacancy' || rt === 'chat_message') return false;
+      if (extractGigCoords(d)) return false;
+      if (geocodedGigCoords[row.id] || attemptedGeocodeRef.current.has(row.id)) return false;
+      const lbl =
+        (typeof d.locationLabel === 'string' && d.locationLabel.trim()) ||
+        (typeof d.locationName === 'string' && d.locationName.trim()) ||
+        (typeof d.address === 'string' && d.address.trim()) ||
+        (typeof d.city === 'string' && d.city.trim()) ||
+        '';
+      return lbl.length >= 2;
+    });
+
+    if (missing.length === 0) return;
+
+    const run = async () => {
+      for (const row of missing.slice(0, 6)) {
+        if (cancelled) break;
+        attemptedGeocodeRef.current.add(row.id);
+        const d = row.data || {};
+        const lbl =
+          (typeof d.locationLabel === 'string' && d.locationLabel.trim()) ||
+          (typeof d.locationName === 'string' && d.locationName.trim()) ||
+          (typeof d.address === 'string' && d.address.trim()) ||
+          (typeof d.city === 'string' && d.city.trim()) ||
+          '';
+        if (!lbl) continue;
+        try {
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(lbl)}`,
+            { headers: { Accept: 'application/json' } }
+          );
+          if (!res.ok) continue;
+          const items = await res.json();
+          if (Array.isArray(items) && items[0]) {
+            const lat = Number(items[0].lat);
+            const lng = Number(items[0].lon);
+            if (!cancelled && Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+              setGeocodedGigCoords((prev) => ({ ...prev, [row.id]: { lat, lng } }));
+            }
+          }
+        } catch {}
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [serviceRows, geocodedGigCoords]);
+
+  const casualGigsList = useMemo(() => {
+    const profileMap = new Map<string, { name: string; photoURL?: string }>();
+    for (const row of userRows) {
+      const d = row.data || {};
+      const name =
+        (typeof d.displayName === 'string' && d.displayName.trim()) ||
+        (typeof d.email === 'string' && d.email.split('@')[0]) ||
+        'Gig Provider';
+      const photoURL =
+        typeof d.photoURL === 'string' && d.photoURL.trim() ? d.photoURL.trim() : undefined;
+      profileMap.set(row.id, { name, photoURL });
+    }
+
+    return serviceRows
+      .map((row) => {
+        const d = row.data || {};
+        const rt = String(d.recordType || '').toLowerCase();
+        if (rt === 'vacancy' || rt === 'chat_message') return null;
+        const status = String(d.status || '').toLowerCase();
+        if (
+          status === 'closed' ||
+          status === 'completed' ||
+          status === 'unavailable' ||
+          status === 'filled' ||
+          d.available === false
+        ) {
+          return null;
+        }
+        const coords = extractGigCoords(d) || geocodedGigCoords[row.id];
+        if (!coords) return null;
+        const ownerId =
+          (typeof d.userId === 'string' && d.userId.trim()) ||
+          (typeof d.ownerId === 'string' && d.ownerId.trim()) ||
+          '';
+        const profile = ownerId ? profileMap.get(ownerId) : undefined;
+        const rawPrice = d.price ?? d.rate ?? d.pay ?? d.amount ?? d.budget;
+        const priceLabel = formatGigPrice(rawPrice, userCurrency);
+        return {
+          id: row.id,
+          title:
+            (typeof d.title === 'string' && d.title.trim()) ||
+            (typeof d.serviceName === 'string' && d.serviceName.trim()) ||
+            (typeof d.name === 'string' && d.name.trim()) ||
+            'Casual Gig',
+          priceLabel,
+          lat: coords.lat,
+          lng: coords.lng,
+          ownerName:
+            profile?.name ||
+            (typeof d.posterName === 'string' && d.posterName.trim()) ||
+            'Gig Provider',
+          ownerPhotoURL:
+            profile?.photoURL ||
+            (typeof d.posterPhotoURL === 'string' && d.posterPhotoURL.trim()
+              ? d.posterPhotoURL.trim()
+              : undefined),
+          category:
+            (typeof d.category === 'string' && d.category.trim()) ||
+            (typeof d.trade === 'string' && d.trade.trim()) ||
+            'General',
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [serviceRows, userRows, userCurrency, geocodedGigCoords]);
+
   const handleUpdateAvatar = async (newPhotoURL: string) => {
     const uid = user?.uid || 'guest_admin';
     const emailStr = user?.email || 'admin@newgigs.app';
@@ -331,15 +541,6 @@ export default function App() {
     }
     return ids;
   }, [applicationRows, currentApplicantId]);
-
-  const availableGigCount = useMemo(() => {
-    let count = 0;
-    for (const row of serviceRows) {
-      const rt = String(row.data?.recordType || '').toLowerCase();
-      if (rt !== 'vacancy' && rt !== 'chat_message') count++;
-    }
-    return count;
-  }, [serviceRows]);
 
   const incomingRequests = useMemo(() => {
     return applicationRows.filter((row) => {
@@ -423,7 +624,6 @@ export default function App() {
           gigTitle: app.gigTitle,
         });
         setMapOpen(true);
-        setMapMinimized(false);
         setGigNotice(`${app.ownerName} accepted! Navigating to destination.`);
         setTimeout(() => setGigNotice(null), 4000);
       };
@@ -582,7 +782,6 @@ export default function App() {
       setAdminBypass(false);
       setPopupOpen(false);
       setMapOpen(false);
-      setMapMinimized(false);
       setGigsOpen(false);
       setGigsMinimized(false);
       setFocusTarget(null);
@@ -592,10 +791,14 @@ export default function App() {
       setIncomingOpen(false);
       setAvatarModalOpen(false);
       setCreateGigOpen(false);
+      setActiveTab('gigs');
       setGigNotice(null);
       setSelectedTrade('');
       setSelectedLocation(null);
       clearLockedLocation();
+      setProfileType(null);
+      clearProfileType();
+      setProfileTypePromptOpen(true);
       setEmail('');
       setPassword('');
       setMode('signup');
@@ -605,6 +808,25 @@ export default function App() {
       setBusy(false);
     }
   };
+
+  if (showSplash) {
+    return (
+      <div className="relative flex h-dvh flex-col items-center justify-center bg-slate-950 text-white">
+        <ToolsWallpaper />
+        <div className="relative z-10 flex flex-col items-center justify-center p-6 text-center">
+          <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-3xl bg-white/10 backdrop-blur-md border border-white/20 shadow-2xl">
+            <Zap className="h-12 w-12 text-white animate-pulse" />
+          </div>
+          <h1 className="font-display text-4xl font-extrabold tracking-tight text-white drop-shadow-md">
+            Casually
+          </h1>
+          <p className="mt-2 text-xs font-medium text-slate-300">
+            Local marketplace &amp; trade services
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (!authReady) {
     return (
@@ -617,102 +839,161 @@ export default function App() {
 
   if (!isEntered) {
     return (
-      <div className="relative flex min-h-dvh items-center justify-center bg-slate-100 p-4">
+      <div className="relative flex h-dvh flex-col bg-slate-100 text-slate-900">
         <ToolsWallpaper />
-        <div className="relative z-10 w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
-          <form onSubmit={handleSubmit} className="space-y-2.5">
-            <h1 className="font-display text-center text-base font-bold tracking-tight text-slate-900">
-              {mode === 'signup' ? 'Create account' : 'Sign in'}
-            </h1>
+        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
+          <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
+            <form onSubmit={handleSubmit} className="space-y-2.5">
+              <h1 className="font-display text-center text-base font-bold tracking-tight text-slate-900">
+                {mode === 'signup' ? 'Create account' : 'Sign in'}
+              </h1>
 
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-            />
-
-            <div className="relative">
               <input
-                type={showPassword ? 'text' : 'password'}
+                type="email"
                 required
-                minLength={6}
-                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
               />
+
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+
+              {notice && (
+                <p
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                    notice.type === 'ok'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {notice.text}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+              >
+                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {mode === 'signup' ? 'Sign up' : 'Sign in'}
+              </button>
+
               <button
                 type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                disabled={busy}
+                onClick={() => void handleGoogle()}
+                className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
               >
-                {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                Continue with Google
               </button>
-            </div>
 
-            {notice && (
-              <p
-                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
-                  notice.type === 'ok'
-                    ? 'bg-emerald-50 text-emerald-800'
-                    : 'bg-red-50 text-red-700'
-                }`}
-              >
-                {notice.text}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-            >
-              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {mode === 'signup' ? 'Sign up' : 'Sign in'}
-            </button>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleGoogle()}
-              className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
-            >
-              Continue with Google
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAdminBypass(true);
-                setNotice(null);
-              }}
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 text-[11px] font-semibold text-white transition hover:bg-black"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Admin bypass
-            </button>
-
-            <p className="pt-0.5 text-center text-[11px] text-slate-500">
-              {mode === 'signup' ? 'Already have an account?' : "Don't have an account?"}{' '}
               <button
                 type="button"
                 onClick={() => {
-                  setMode(mode === 'signup' ? 'signin' : 'signup');
+                  setAdminBypass(true);
                   setNotice(null);
                 }}
-                className="font-semibold text-emerald-700 hover:underline"
+                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 text-[11px] font-semibold text-white transition hover:bg-black"
               >
-                {mode === 'signup' ? 'Sign in' : 'Sign up'}
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Admin bypass
               </button>
-            </p>
-          </form>
-        </div>
+
+              <p className="pt-0.5 text-center text-[11px] text-slate-500">
+                {mode === 'signup' ? 'Already have an account?' : "Don't have an account?"}{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode(mode === 'signup' ? 'signin' : 'signup');
+                    setNotice(null);
+                  }}
+                  className="font-semibold text-emerald-700 hover:underline"
+                >
+                  {mode === 'signup' ? 'Sign in' : 'Sign up'}
+                </button>
+              </p>
+            </form>
+          </div>
+        </main>
+        {/* Bottom Menu Bar with nothing in */}
+        <nav
+          aria-label="Bottom navigation"
+          className="relative z-10 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
+        >
+          <div className="mx-auto flex h-16 max-w-md items-center justify-center px-4" />
+        </nav>
+
+        {/* Startup pop-up after 5s name display: choose Seeker or Business profile */}
+        {profileTypePromptOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Choose profile type"
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          >
+            <div className="w-full max-w-[340px] rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+              <div className="mb-4 text-center">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Welcome to Casually
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Choose the type of profile you want to create
+                </p>
+              </div>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelectProfileType('seeker')}
+                  className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-left transition hover:border-black hover:bg-white active:scale-[0.99]"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black text-white">
+                    <Search className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-slate-900">Create seeker profile</p>
+                    <p className="text-[11px] text-slate-500">Find and apply for casual gigs near you</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectProfileType('business')}
+                  className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-left transition hover:border-black hover:bg-white active:scale-[0.99]"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                    <Building2 className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-slate-900">Create business profile</p>
+                    <p className="text-[11px] text-slate-500">Post gigs &amp; customize your backcover</p>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -722,7 +1003,7 @@ export default function App() {
   return (
     <div className="relative flex h-dvh flex-col bg-slate-100 text-slate-900">
       <ToolsWallpaper />
-      {/* Discreet top bar: incoming requests bubble (left) + profile avatar & sign out/exit (right) */}
+      {/* Discreet top bar: incoming requests bubble (left only) */}
       <div className="relative z-10 flex shrink-0 items-center justify-between px-4 pt-3">
         <div>
           {incomingRequests.length > 0 && (
@@ -739,104 +1020,356 @@ export default function App() {
             </button>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setAvatarModalOpen(true)}
-            aria-label="Change profile picture"
-            title="Change profile picture"
-            className="flex h-9 w-9 overflow-hidden rounded-full border-2 border-white bg-slate-900 shadow-sm transition hover:scale-105"
-          >
-            {currentUserProfile.photoURL ? (
-              <img
-                src={currentUserProfile.photoURL}
-                alt={currentUserProfile.name}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center text-xs font-bold text-white">
-                {getInitials(currentUserProfile.name)}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleExit()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 text-[11px] font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
-          >
-            <LogOut className="h-3.5 w-3.5 text-black" />
-            {user ? 'Sign out' : 'Exit admin'}
-          </button>
-        </div>
+        <div />
       </div>
 
-      {/* GiGs Circle Loader with all real Gig Owners' profile picture logos */}
-      <main className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-hidden p-6">
-        <div className="relative flex h-[280px] w-[280px] items-center justify-center">
-          {/* Outer subtle track ring */}
-          <div className="pointer-events-none absolute inset-[28px] rounded-full border border-dashed border-slate-300" />
-
-          {/* Smooth circular loading arc */}
-          <div className="pointer-events-none absolute inset-[54px] rounded-full border-[3px] border-slate-200 border-t-black animate-spin" />
-
-          {/* Orbiting ring of gig owners' profile picture logos */}
-          {gigOwners.length > 0 && (
-            <div className="orbit-ring absolute inset-0">
-              {gigOwners.map((owner, idx) => {
-                const angle = (idx / gigOwners.length) * 2 * Math.PI - Math.PI / 2;
-                const x = Math.cos(angle) * ringRadius;
-                const y = Math.sin(angle) * ringRadius;
-                return (
-                  <div
-                    key={owner.id}
-                    title={owner.name}
-                    style={{
-                      left: `calc(50% + ${x}px)`,
-                      top: `calc(50% + ${y}px)`,
+      {/* Main content based on activeTab */}
+      {activeTab === 'chat' ? (
+        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
+          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <div className="flex items-center gap-2">
+                {activeChatContact && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound(soundEnabled);
+                      setActiveChatContact(null);
                     }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2"
+                    className="mr-1 text-xs font-semibold text-slate-700 hover:text-black"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setPopupOpen(true)}
-                      aria-label={`Select gig trade near ${owner.name}`}
-                      className="orbit-item block h-12 w-12 overflow-hidden rounded-full border-2 border-white bg-white shadow-md ring-1 ring-slate-200 transition hover:scale-110 hover:ring-2 hover:ring-black focus:outline-none focus:ring-2 focus:ring-black"
-                    >
-                      <OwnerAvatar owner={owner} />
-                    </button>
-                  </div>
-                );
-              })}
+                    &larr; Back
+                  </button>
+                )}
+                <MessageSquare className="h-5 w-5 text-black" />
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  {activeChatContact ? activeChatContact.name : 'Chat Contacts'}
+                </h2>
+              </div>
             </div>
-          )}
 
-          {/* Clickable Center GiGs bubble */}
-          <button
-            type="button"
-            onClick={() => setPopupOpen(true)}
-            aria-label="Choose gig trade and location"
-            className="relative z-10 flex h-24 w-24 cursor-pointer flex-col items-center justify-center rounded-full bg-white shadow-md ring-1 ring-slate-200 transition duration-200 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-black active:scale-95 focus:outline-none focus:ring-2 focus:ring-black"
-          >
-            <Zap className="h-7 w-7 fill-black text-black" />
-            <span className="mt-1 font-display text-xs font-bold tracking-tight text-black">
-              GiGs
-            </span>
-          </button>
-        </div>
+            {!activeChatContact ? (
+              <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto p-2">
+                {gigOwners.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    No contacts available yet. Post or apply to a gig to chat!
+                  </p>
+                ) : (
+                  gigOwners.map((owner) => (
+                    <button
+                      key={owner.id}
+                      type="button"
+                      onClick={() => {
+                        playTapSound(soundEnabled);
+                        setActiveChatContact(owner);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:bg-slate-50"
+                    >
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-slate-900">
+                        <OwnerAvatar owner={owner} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-slate-900">{owner.name}</p>
+                        <p className="truncate text-[11px] text-slate-500">Tap to start conversation</p>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col h-[340px]">
+                <div className="flex-1 space-y-2.5 overflow-y-auto p-3 bg-slate-50/60">
+                  {chatMessages
+                    .filter((m) => m.contactId === activeChatContact.id || m.contactId === 'sample')
+                    .map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`flex flex-col ${msg.sender === 'me' ? 'items-end' : 'items-start'}`}
+                      >
+                        <div
+                          className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs shadow-xs ${
+                            msg.sender === 'me'
+                              ? 'bg-black text-white rounded-br-xs'
+                              : 'bg-white text-slate-900 border border-slate-200 rounded-bl-xs'
+                          }`}
+                        >
+                          {msg.text}
+                        </div>
+                        <span className="mt-0.5 text-[9px] text-slate-400 px-1">{msg.time}</span>
+                      </div>
+                    ))}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!chatInput.trim()) return;
+                    playTapSound(soundEnabled);
+                    const newMsg = {
+                      id: String(Date.now()),
+                      contactId: activeChatContact.id,
+                      text: chatInput.trim(),
+                      sender: 'me' as const,
+                      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                    };
+                    setChatMessages((prev) => [...prev, newMsg]);
+                    setChatInput('');
+                  }}
+                  className="flex items-center gap-2 border-t border-slate-100 bg-white p-2.5"
+                >
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder="Type a message..."
+                    className="h-9 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none focus:border-black focus:bg-white"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex h-9 items-center justify-center rounded-lg bg-black px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    Send
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+        </main>
+      ) : activeTab === 'notifications' ? (
+        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
+          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Bell className="h-5 w-5 text-black" />
+                <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
+              </div>
+              {incomingRequests.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound(soundEnabled);
+                    setClearedNotificationIds((prev) => [...prev, ...incomingRequests.map((r) => r.id)]);
+                  }}
+                  className="text-[11px] font-semibold text-slate-600 hover:text-black"
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+            <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto p-2">
+              {incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length === 0 && !waitingApp ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  No new notification alerts right now.
+                </p>
+              ) : (
+                <>
+                  {incomingRequests
+                    .filter((r) => !clearedNotificationIds.includes(r.id))
+                    .map((req) => {
+                      const d = req.data || {};
+                      return (
+                        <div key={req.id} className="flex items-center justify-between gap-2 p-2.5">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-slate-900">
+                              Gig Request from {d.clientName || 'Applicant'}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500">{d.serviceTitle || d.note || 'Review pending'}</p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTapSound(soundEnabled);
+                                setIncomingOpen(true);
+                              }}
+                              className="rounded-lg bg-black px-2.5 py-1 text-[10px] font-semibold text-white"
+                            >
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTapSound(soundEnabled);
+                                setClearedNotificationIds((prev) => [...prev, req.id]);
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  {waitingApp && (
+                    <div className="flex items-center justify-between gap-2 p-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-slate-900">
+                          Waiting for {waitingApp.ownerName}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500">{waitingApp.gigTitle}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTapSound(soundEnabled);
+                          setWaitingApp(null);
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </main>
+      ) : activeTab === 'settings' ? (
+        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
+          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
+            <div className="border-b border-slate-100 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Settings className="h-5 w-5 text-black" />
+                <h2 className="font-display text-sm font-bold text-slate-900">Settings</h2>
+              </div>
+            </div>
+            <div className="space-y-4 p-4">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Sound effects</p>
+                  <p className="text-[11px] text-slate-500">Play click sound on interaction</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleSound();
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    soundEnabled ? 'bg-black' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                      soundEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
 
-        <p className="mt-5 text-xs font-medium text-slate-600 tabular-nums">
-          {loadingOwners
-            ? 'Loading gig owners...'
-            : gigOwners.length > 0
-              ? `${gigOwners.length} ${gigOwners.length === 1 ? 'gig owner' : 'gig owners'}`
-              : 'Waiting for gig owners'}
-        </p>
-        <p className="mt-1 text-[11px] text-slate-500">
-          Tap the bubble to pick a gig trade &amp; location
-        </p>
-      </main>
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Profile type</p>
+                  <p className="text-[11px] text-slate-500 capitalize">
+                    {profileType === 'business' ? 'Business profile (with backcover)' : 'Seeker profile'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSelectProfileType(profileType === 'business' ? 'seeker' : 'business')
+                  }
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  Switch
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  playTapSound(soundEnabled);
+                  void handleExit();
+                }}
+                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-red-600 text-xs font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-60"
+              >
+                <LogOut className="h-4 w-4" />
+                {user ? 'Sign out' : 'Exit admin'}
+              </button>
+            </div>
+          </div>
+        </main>
+      ) : activeTab === 'profile' ? (
+        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
+          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
+            {/* Backcover Banner ONLY in business profile */}
+            {profileType === 'business' && (
+              <div className="relative h-28 w-full overflow-hidden bg-slate-900">
+                <ToolsWallpaper />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
+                <span className="absolute bottom-2 left-3 text-[10px] font-semibold text-white/90">
+                  Business backcover
+                </span>
+              </div>
+            )}
+
+            <div
+              className={`relative flex flex-col items-center px-6 pb-6 text-center ${
+                profileType === 'business' ? 'pt-0' : 'pt-6'
+              }`}
+            >
+              <div
+                className={`${
+                  profileType === 'business' ? '-mt-10' : 'mt-0'
+                } relative mb-3 flex h-20 w-20 overflow-hidden rounded-full border-4 border-white bg-slate-900 shadow-lg`}
+              >
+                {currentUserProfile.photoURL ? (
+                  <img
+                    src={currentUserProfile.photoURL}
+                    alt={currentUserProfile.name}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-full w-full items-center justify-center text-xl font-bold text-white">
+                    {getInitials(currentUserProfile.name)}
+                  </span>
+                )}
+              </div>
+              <h2 className="text-sm font-bold text-slate-900">{currentUserProfile.name}</h2>
+              <p className="mt-0.5 text-[11px] font-semibold text-emerald-700 capitalize">
+                {profileType === 'business' ? 'Business profile' : 'Seeker profile'}
+              </p>
+              <p className="mt-0.5 max-w-[220px] truncate text-[11px] text-slate-500">
+                {user?.email || 'Admin session'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  playTapSound(soundEnabled);
+                  setAvatarModalOpen(true);
+                }}
+                className="mt-4 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 shadow-xs transition hover:bg-slate-50"
+              >
+                Change profile picture logo
+              </button>
+            </div>
+          </div>
+        </main>
+      ) : (
+        <main className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-hidden p-6">
+          <div className="relative flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound(soundEnabled);
+                setPopupOpen(true);
+              }}
+              aria-label="Choose gig trade and location"
+              className="relative z-10 flex h-28 w-28 cursor-pointer flex-col items-center justify-center rounded-full bg-white shadow-md ring-1 ring-slate-200 transition duration-200 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-black active:scale-95 focus:outline-none focus:ring-2 focus:ring-black"
+            >
+              <Briefcase className="h-8 w-8 text-black" />
+              <span className="mt-1 font-display text-xs font-bold tracking-tight text-black">
+                Explore
+              </span>
+            </button>
+          </div>
+
+          <p className="mt-5 text-xs font-medium text-slate-600">
+            Tap the bubble to pick a gig trade &amp; location
+          </p>
+        </main>
+      )}
 
       {/* Subtle toast after posting a gig */}
       {gigNotice && (
@@ -847,11 +1380,14 @@ export default function App() {
         </div>
       )}
 
-      {/* Centered Create Gig icon sitting right on top of the bottom menu bar */}
-      <div className="pointer-events-none relative z-20 flex shrink-0 justify-center">
+      {/* Centered Create Gig icon sitting right on top of the bottom area */}
+      <div className="pointer-events-none relative z-[45] flex shrink-0 justify-center">
         <button
           type="button"
-          onClick={() => setCreateGigOpen(true)}
+          onClick={() => {
+            playTapSound(soundEnabled);
+            setCreateGigOpen(true);
+          }}
           aria-label="Create a gig post"
           title="Create a gig post"
           className="pointer-events-auto -mb-3 flex h-12 w-12 items-center justify-center rounded-full border-4 border-slate-100 bg-black text-white shadow-lg transition hover:scale-105 hover:bg-slate-800 active:scale-95 focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2"
@@ -860,22 +1396,100 @@ export default function App() {
         </button>
       </div>
 
-      {/* Bottom Menu Bar — GiGs icon strictly centered, Supabase & Profile removed */}
+      {/* Bottom Menu Bar with Chat, Notifications, GiGs (middle), Settings, and Profile icons (all icons black) */}
       <nav
         aria-label="Bottom navigation"
-        className="relative z-10 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
+        className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
       >
-        <div className="mx-auto flex h-16 max-w-md items-center justify-center px-4">
+        <div className="mx-auto flex h-16 max-w-md items-center justify-around px-2">
           <button
             type="button"
-            aria-current="page"
-            className="flex min-h-[48px] min-w-[76px] flex-col items-center justify-center gap-1 rounded-xl bg-slate-100 text-black"
+            onClick={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('chat');
+              setActiveChatContact(null);
+            }}
+            aria-label="Chat"
+            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+              activeTab === 'chat' ? 'font-bold' : ''
+            }`}
           >
-            <Zap className="h-5 w-5 stroke-[2.4] text-black" />
-            <span className="text-[11px] font-bold leading-none text-black">GiGs</span>
+            <MessageSquare className="h-5 w-5 text-black" />
+            <span className="text-[10px] leading-none text-black">Chat</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('notifications');
+            }}
+            aria-label="Notifications"
+            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+              activeTab === 'notifications' ? 'font-bold' : ''
+            }`}
+          >
+            <Bell className="h-5 w-5 text-black" />
+            <span className="text-[10px] leading-none text-black">Alerts</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('gigs');
+              setMapOpen(true);
+              setGigsOpen(true);
+              setGigsMinimized(false);
+              if (!selectedLocation) {
+                const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
+                setSelectedLocation(defaultLoc);
+                saveLockedLocation(defaultLoc);
+              }
+            }}
+            aria-label="GiGs"
+            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+              activeTab === 'gigs' ? 'font-bold' : ''
+            }`}
+          >
+            <Zap className="h-5 w-5 text-black" />
+            <span className="text-[10px] leading-none text-black">GiGs</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('settings');
+            }}
+            aria-label="Settings"
+            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+              activeTab === 'settings' ? 'font-bold' : ''
+            }`}
+          >
+            <Settings className="h-5 w-5 text-black" />
+            <span className="text-[10px] leading-none text-black">Settings</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('profile');
+            }}
+            aria-label="Profile"
+            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+              activeTab === 'profile' ? 'font-bold' : ''
+            }`}
+          >
+            <User className="h-5 w-5 text-black" />
+            <span className="text-[10px] leading-none text-black">Profile</span>
           </button>
         </div>
       </nav>
+
+
+
 
       {popupOpen && (
         <GigTradeLocationPopup
@@ -894,7 +1508,6 @@ export default function App() {
             }
             setPopupOpen(false);
             setMapOpen(true);
-            setMapMinimized(false);
             setGigsOpen(true);
             setGigsMinimized(false);
           }}
@@ -908,113 +1521,97 @@ export default function App() {
           initialLocation={selectedLocation}
           userName={currentUserProfile.name}
           userPhotoURL={currentUserProfile.photoURL}
-          isMinimized={mapMinimized}
+          isMinimized={activeTab !== 'gigs'}
           hideBottomPill={gigsOpen || Boolean(navigationTarget)}
           focusTarget={focusTarget}
           navigationTarget={navigationTarget}
+          casualGigs={casualGigsList}
+          onSelectGig={(gig) => {
+            setFocusTarget({ lat: gig.lat, lng: gig.lng, label: gig.title, nonce: Date.now() });
+            setGigsOpen(true);
+            setGigsMinimized(false);
+          }}
           onStopNavigation={() => setNavigationTarget(null)}
-          onMinimize={() => setMapMinimized(true)}
           onChangeTrade={() => {
             setMapOpen(false);
-            setMapMinimized(false);
             setGigsOpen(false);
             setGigsMinimized(false);
             setPopupOpen(true);
           }}
-          onClose={() => {
-            setMapOpen(false);
-            setMapMinimized(false);
-            setFocusTarget(null);
-          }}
         />
       )}
 
-      {gigsOpen && !gigsMinimized && selectedLocation && (
+      {activeTab === 'gigs' && gigsOpen && selectedLocation && (
         <NearbyGigsSheet
           currency={userCurrency}
           trade={selectedTrade}
           userLocation={selectedLocation}
           serviceRows={serviceRows}
           userRows={userRows}
+          geocodedCoords={geocodedGigCoords}
           appliedServiceIds={appliedServiceIds}
           onApply={handleApplyToGig}
-          onMinimize={() => setGigsMinimized(true)}
-          onClose={() => {
-            setGigsOpen(false);
-            setGigsMinimized(false);
-          }}
+          isOpen={!gigsMinimized}
+          onToggleOpen={(open) => setGigsMinimized(!open)}
+          onPlaySound={() => playTapSound(soundEnabled)}
           onFocusLocation={(loc) => {
+            setActiveTab('gigs');
             setMapOpen(true);
-            setMapMinimized(false);
+            setGigsMinimized(true);
             setFocusTarget({ ...loc, nonce: Date.now() });
           }}
         />
       )}
 
-      {/* Minimized dock pills for Map and/or Available Nearby Gigs */}
-      {((mapOpen && mapMinimized) || (gigsOpen && gigsMinimized)) &&
-        selectedLocation && (
-          <div
-            className={`pointer-events-none fixed right-3 left-3 z-50 flex flex-wrap items-center gap-2 pb-[env(safe-area-inset-bottom,0px)] ${
-              mapOpen && mapMinimized && gigsOpen && !gigsMinimized
-                ? 'top-3 justify-start pr-28'
-                : mapOpen && !mapMinimized
-                  ? 'bottom-4 justify-center'
-                  : 'bottom-[116px] justify-center'
-            }`}
-          >
-            {mapOpen && mapMinimized && (
-              <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-200 bg-white py-1.5 pr-1.5 pl-3 shadow-lg">
-                <MapPin className="h-3.5 w-3.5 shrink-0 text-black" />
-                <button
-                  type="button"
-                  onClick={() => setMapMinimized(false)}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-900"
-                >
-                  <span className="max-w-[120px] truncate">{selectedLocation.label}</span>
-                  <Maximize2 className="h-3.5 w-3.5 text-black" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMapOpen(false);
-                    setMapMinimized(false);
-                    setFocusTarget(null);
-                  }}
-                  aria-label="Close map"
-                  className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            )}
+      {/* Startup pop-up after 5s name display: choose Seeker or Business profile */}
+      {profileTypePromptOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose profile type"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-[340px] rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <div className="mb-4 text-center">
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Welcome to Casually
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Choose the type of profile you want to create
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => handleSelectProfileType('seeker')}
+                className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-left transition hover:border-black hover:bg-white active:scale-[0.99]"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black text-white">
+                  <Search className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-900">Create seeker profile</p>
+                  <p className="text-[11px] text-slate-500">Find and apply for casual gigs near you</p>
+                </div>
+              </button>
 
-            {gigsOpen && gigsMinimized && (
-              <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-200 bg-white py-1.5 pr-1.5 pl-3 shadow-lg">
-                <Briefcase className="h-3.5 w-3.5 shrink-0 text-black" />
-                <button
-                  type="button"
-                  onClick={() => setGigsMinimized(false)}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-900"
-                >
-                  <span className="tabular-nums">Nearby gigs ({availableGigCount})</span>
-                  <Maximize2 className="h-3.5 w-3.5 text-black" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGigsOpen(false);
-                    setGigsMinimized(false);
-                  }}
-                  aria-label="Close nearby gigs"
-                  className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            )}
+              <button
+                type="button"
+                onClick={() => handleSelectProfileType('business')}
+                className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-left transition hover:border-black hover:bg-white active:scale-[0.99]"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                  <Building2 className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-900">Create business profile</p>
+                  <p className="text-[11px] text-slate-500">Post gigs &amp; customize your backcover</p>
+                </div>
+              </button>
+            </div>
           </div>
-        )}
+        </div>
+      )}
       {createGigOpen && (
         <CreateGigModal
           currency={userCurrency}

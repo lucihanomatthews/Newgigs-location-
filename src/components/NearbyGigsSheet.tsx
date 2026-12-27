@@ -1,13 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
   ChevronLeft,
   Loader2,
   MapPin,
-  Minimize2,
   Send,
-  X,
 } from 'lucide-react';
 import type { SelectedLocation } from './GigTradeLocationPopup';
 import { formatGigPrice, type UserCurrencyInfo } from '../lib/currency';
@@ -33,11 +31,13 @@ interface NearbyGigsSheetProps {
   userLocation: SelectedLocation;
   serviceRows: Array<{ id: string; data: Record<string, any> }>;
   userRows: Array<{ id: string; data: Record<string, any> }>;
+  geocodedCoords?: Record<string, { lat: number; lng: number }>;
   appliedServiceIds: Set<string>;
   onApply: (gig: NearbyGigItem, note: string) => Promise<void>;
-  onMinimize: () => void;
-  onClose: () => void;
+  isOpen: boolean;
+  onToggleOpen: (open: boolean) => void;
   onFocusLocation?: (loc: { lat: number; lng: number; label: string }) => void;
+  onPlaySound?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -111,17 +111,24 @@ export function NearbyGigsSheet({
   userLocation,
   serviceRows,
   userRows,
+  geocodedCoords,
   appliedServiceIds,
   onApply,
-  onMinimize,
-  onClose,
+  isOpen,
+  onToggleOpen,
   onFocusLocation,
+  onPlaySound,
 }: NearbyGigsSheetProps) {
   const [filterMode, setFilterMode] = useState<'all' | 'trade'>('all');
   const [activeGigId, setActiveGigId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [locatingGigId, setLocatingGigId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartYRef = useRef<number | null>(null);
+  const didDragRef = useRef(false);
 
   const gigs = useMemo<NearbyGigItem[]>(() => {
     const profileMap = new Map<string, { name: string; photoURL?: string }>();
@@ -141,6 +148,16 @@ export function NearbyGigsSheet({
       const d = row.data || {};
       const rt = String(d.recordType || '').toLowerCase();
       if (rt === 'vacancy' || rt === 'chat_message') continue;
+      const status = String(d.status || '').toLowerCase();
+      if (
+        status === 'closed' ||
+        status === 'completed' ||
+        status === 'unavailable' ||
+        status === 'filled' ||
+        d.available === false
+      ) {
+        continue;
+      }
 
       const ownerId =
         (typeof d.userId === 'string' && d.userId.trim()) ||
@@ -187,7 +204,7 @@ export function NearbyGigsSheet({
         (typeof d.location === 'string' && d.location.trim()) ||
         '';
 
-      const coords = extractCoords(d);
+      const coords = extractCoords(d) || geocodedCoords?.[row.id] || null;
       const distanceKm = coords
         ? haversineKm(userLocation.lat, userLocation.lng, coords.lat, coords.lng)
         : undefined;
@@ -229,7 +246,7 @@ export function NearbyGigsSheet({
     });
 
     return list;
-  }, [serviceRows, userRows, trade, userLocation.lat, userLocation.lng, currency]);
+  }, [serviceRows, userRows, geocodedCoords, trade, userLocation.lat, userLocation.lng, currency]);
 
   const matchingTradeCount = useMemo(() => {
     const keyword = trade.toLowerCase().trim().split(' ')[0];
@@ -271,71 +288,175 @@ export function NearbyGigsSheet({
     }
   };
 
-  return (
-    <section
-      role="dialog"
-      aria-label="Available nearby gigs"
-      className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[56dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border-t border-x border-slate-200 bg-white shadow-2xl pb-[env(safe-area-inset-bottom,0px)]"
-    >
-      {/* Drag indicator bar */}
-      <div className="flex justify-center pt-2">
-        <span className="h-1 w-10 rounded-full bg-slate-200" />
-      </div>
+  const handleViewGigOnMap = async (gig: NearbyGigItem) => {
+    if (!onFocusLocation) return;
+    onPlaySound?.();
+    const label = gig.locationLabel ? `${gig.title} · ${gig.locationLabel}` : gig.title;
+    if (
+      typeof gig.lat === 'number' &&
+      typeof gig.lng === 'number' &&
+      Number.isFinite(gig.lat) &&
+      Number.isFinite(gig.lng) &&
+      (gig.lat !== 0 || gig.lng !== 0)
+    ) {
+      onFocusLocation({ lat: gig.lat, lng: gig.lng, label });
+      return;
+    }
 
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          {activeGig ? (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveGigId(null);
-                setFeedback(null);
-                setNote('');
-              }}
-              aria-label="Back to gigs list"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-          ) : (
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black text-white">
-              <Briefcase className="h-3.5 w-3.5" />
-            </span>
-          )}
-          <div className="min-w-0">
-            <h2 className="truncate font-display text-sm font-bold text-slate-900">
-              {activeGig ? activeGig.title : 'Available nearby gigs'}
-            </h2>
-            <p className="truncate text-[11px] text-slate-500">
-              {activeGig
-                ? activeGig.ownerName
-                : `${visibleGigs.length} ${visibleGigs.length === 1 ? 'gig' : 'gigs'} near ${userLocation.label}`}
-            </p>
+    if (gig.locationLabel.trim()) {
+      setLocatingGigId(gig.id);
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(
+            gig.locationLabel.trim()
+          )}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (res.ok) {
+          const items = await res.json();
+          if (Array.isArray(items) && items[0]) {
+            const lat = Number(items[0].lat);
+            const lng = Number(items[0].lon);
+            if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+              onFocusLocation({ lat, lng, label });
+              return;
+            }
+          }
+        }
+      } catch {}
+      finally {
+        setLocatingGigId(null);
+      }
+    }
+
+    onFocusLocation({
+      lat: userLocation.lat,
+      lng: userLocation.lng,
+      label,
+    });
+  };
+
+  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    dragStartYRef.current = e.clientY;
+    didDragRef.current = false;
+    setIsDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartYRef.current === null) return;
+    const delta = e.clientY - dragStartYRef.current;
+    if (Math.abs(delta) > 6) {
+      didDragRef.current = true;
+    }
+    if (isOpen) {
+      setDragOffsetY(Math.max(0, Math.min(delta, 360)));
+    } else {
+      setDragOffsetY(Math.min(0, Math.max(delta, -260)));
+    }
+  };
+
+  const handleDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartYRef.current === null) return;
+    const delta = e.clientY - dragStartYRef.current;
+    dragStartYRef.current = null;
+    setIsDragging(false);
+    setDragOffsetY(0);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+
+    if (isOpen) {
+      if (delta > 50 || !didDragRef.current) {
+        onToggleOpen(false);
+      }
+    } else {
+      if (delta < -35 || !didDragRef.current) {
+        onToggleOpen(true);
+      }
+    }
+  };
+
+  return (
+    <div
+      onClick={() => {
+        if (isOpen) onToggleOpen(false);
+      }}
+      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-[35] flex items-end justify-center transition-all duration-300 ${
+        isOpen
+          ? 'pointer-events-auto bg-slate-950/25 backdrop-blur-md'
+          : 'pointer-events-none bg-transparent backdrop-blur-none'
+      }`}
+    >
+      <section
+        role="dialog"
+        aria-label="Available nearby gigs"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          transform: `translateY(${dragOffsetY}px)`,
+        }}
+        className={`pointer-events-auto mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-x border-white/60 bg-white/85 shadow-2xl backdrop-blur-xl ${
+          isDragging ? '' : 'transition-all duration-300 ease-out'
+        } ${isOpen ? 'max-h-[58dvh] pb-4' : 'max-h-[72px] pb-5'}`}
+      >
+        {/* Slide handle + header */}
+        <div
+          onPointerDown={handleDragStart}
+          onPointerMove={handleDragMove}
+          onPointerUp={handleDragEnd}
+          onPointerCancel={handleDragEnd}
+          className="cursor-grab touch-none select-none active:cursor-grabbing"
+        >
+          {/* Drag indicator bar */}
+          <div className="flex justify-center pt-2.5 pb-1">
+            <span className="h-1.5 w-12 rounded-full bg-slate-400/70" />
+          </div>
+
+          {/* Header */}
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 px-4 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {isOpen && activeGig ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveGigId(null);
+                    setFeedback(null);
+                    setNote('');
+                  }}
+                  aria-label="Back to gigs list"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              ) : (
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black text-white">
+                  <Briefcase className="h-3.5 w-3.5" />
+                </span>
+              )}
+              <div className="min-w-0">
+                <h2 className="truncate font-display text-sm font-bold text-slate-900">
+                  {isOpen && activeGig ? activeGig.title : 'Available nearby gigs'}
+                </h2>
+                {isOpen && (
+                  <p className="truncate text-[11px] text-slate-500">
+                    {activeGig
+                      ? activeGig.ownerName
+                      : `${visibleGigs.length} ${visibleGigs.length === 1 ? 'gig' : 'gigs'} near ${userLocation.label}`}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {!isOpen && (
+              <span className="shrink-0 rounded-full bg-slate-900/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 tabular-nums">
+                {visibleGigs.length}
+              </span>
+            )}
           </div>
         </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onMinimize}
-            aria-label="Minimize nearby gigs"
-            title="Minimize nearby gigs"
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-          >
-            <Minimize2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close nearby gigs"
-            title="Close nearby gigs"
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
 
       {/* Filter tabs when browsing list */}
       {!activeGig && matchingTradeCount > 0 && (
@@ -395,19 +516,21 @@ export function NearbyGigsSheet({
                       : ''}
                   </span>
                 </span>
-                {activeGig.lat !== undefined && activeGig.lng !== undefined && onFocusLocation && (
+                {onFocusLocation && (
                   <button
                     type="button"
-                    onClick={() =>
-                      onFocusLocation({
-                        lat: activeGig.lat!,
-                        lng: activeGig.lng!,
-                        label: activeGig.locationLabel || activeGig.title,
-                      })
-                    }
-                    className="font-semibold text-black underline underline-offset-2"
+                    disabled={locatingGigId === activeGig.id}
+                    onClick={() => void handleViewGigOnMap(activeGig)}
+                    aria-label="View gig post on map at exact location"
+                    title="View on map"
+                    className="inline-flex h-7 items-center gap-1 rounded-full bg-black px-2.5 text-[11px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
                   >
-                    Show on map
+                    {locatingGigId === activeGig.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <MapPin className="h-3 w-3" />
+                    )}
+                    <span>Map</span>
                   </button>
                 )}
               </div>
@@ -478,7 +601,7 @@ export function NearbyGigsSheet({
               return (
                 <div
                   key={gig.id}
-                  className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 transition hover:border-slate-300 hover:bg-white"
+                  className="flex items-start gap-3 rounded-xl border border-white/70 bg-white/75 p-3 shadow-xs backdrop-blur-sm transition hover:border-slate-300 hover:bg-white/95"
                 >
                   <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-white">
                     <SmallAvatar name={gig.ownerName} photoURL={gig.ownerPhotoURL} />
@@ -550,6 +673,22 @@ export function NearbyGigsSheet({
                           Apply
                         </button>
                       )}
+                      {onFocusLocation && (
+                        <button
+                          type="button"
+                          disabled={locatingGigId === gig.id}
+                          onClick={() => void handleViewGigOnMap(gig)}
+                          aria-label={`View ${gig.title} on map`}
+                          title="View gig on map"
+                          className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-black shadow-xs transition hover:border-black hover:bg-slate-50 active:scale-95 disabled:opacity-60"
+                        >
+                          {locatingGigId === gig.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <MapPin className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -558,6 +697,7 @@ export function NearbyGigsSheet({
           </div>
         )}
       </div>
-    </section>
+      </section>
+    </div>
   );
 }

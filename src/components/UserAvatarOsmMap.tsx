@@ -6,7 +6,6 @@ import {
   Loader2,
   Lock,
   MapPin,
-  Minimize2,
   Minus,
   Navigation,
   Pencil,
@@ -34,19 +33,34 @@ export interface NavigationTarget {
   gigTitle: string;
 }
 
+export interface CasualGigMarkerItem {
+  id: string;
+  title: string;
+  price?: number;
+  currency?: string;
+  priceLabel?: string;
+  lat: number;
+  lng: number;
+  ownerName: string;
+  ownerPhotoURL?: string;
+  category: string;
+}
+
 interface UserAvatarOsmMapProps {
   trade: string;
   initialLocation: SelectedLocation;
   userName: string;
   userPhotoURL?: string;
   isMinimized?: boolean;
-  onMinimize: () => void;
+  onMinimize?: () => void;
   onChangeTrade: () => void;
-  onClose: () => void;
+  onClose?: () => void;
   hideBottomPill?: boolean;
   focusTarget?: { lat: number; lng: number; label: string; nonce: number } | null;
   navigationTarget?: NavigationTarget | null;
   onStopNavigation?: () => void;
+  casualGigs?: CasualGigMarkerItem[];
+  onSelectGig?: (gig: CasualGigMarkerItem) => void;
 }
 
 function isSafeImageUrl(url?: string): string | null {
@@ -60,6 +74,15 @@ function isSafeImageUrl(url?: string): string | null {
   } catch {
     return null;
   }
+}
+
+function escapeHtml(text: string): string {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function getInitials(name: string): string {
@@ -177,13 +200,13 @@ export function UserAvatarOsmMap({
   userName,
   userPhotoURL,
   isMinimized = false,
-  onMinimize,
   onChangeTrade,
-  onClose,
   hideBottomPill = false,
   focusTarget = null,
   navigationTarget = null,
   onStopNavigation,
+  casualGigs = [],
+  onSelectGig,
 }: UserAvatarOsmMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -192,6 +215,9 @@ export function UserAvatarOsmMap({
   const gigMarkerRef = useRef<L.CircleMarker | null>(null);
   const navMarkerRef = useRef<L.Marker | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
+  const gigMarkersGroupRef = useRef<L.LayerGroup | null>(null);
+  const onSelectGigRef = useRef(onSelectGig);
+  onSelectGigRef.current = onSelectGig;
 
   const [mapStyle, setMapStyle] = useState<'street' | 'satellite'>('street');
   const [pillImgFailed, setPillImgFailed] = useState(false);
@@ -439,7 +465,7 @@ export function UserAvatarOsmMap({
     };
   }, [navigationTarget]);
 
-  // Pan to a selected gig location without moving the user's locked avatar pin
+  // Pan & zoom to a selected gig location without moving the user's locked avatar pin
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusTarget || navigationTarget) return;
@@ -448,16 +474,66 @@ export function UserAvatarOsmMap({
       gigMarkerRef.current = null;
     }
     const dot = L.circleMarker([focusTarget.lat, focusTarget.lng], {
-      radius: 9,
-      color: '#ffffff',
+      radius: 13,
+      color: '#10b981',
       weight: 3,
-      fillColor: '#0f172a',
-      fillOpacity: 1,
+      fillColor: '#10b981',
+      fillOpacity: 0.22,
     }).addTo(map);
-    dot.bindTooltip(focusTarget.label, { direction: 'top', offset: [0, -10] }).openTooltip();
+    dot.bindTooltip(focusTarget.label, { direction: 'bottom', offset: [0, 12] }).openTooltip();
     gigMarkerRef.current = dot;
-    map.setView([focusTarget.lat, focusTarget.lng], 15, { animate: true });
+    map.invalidateSize();
+    map.setView([focusTarget.lat, focusTarget.lng], 16, { animate: true });
   }, [focusTarget?.nonce, navigationTarget]);
+
+  // Render available casual gigs at their exact coordinates on the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (gigMarkersGroupRef.current) {
+      gigMarkersGroupRef.current.remove();
+      gigMarkersGroupRef.current = null;
+    }
+    if (!Array.isArray(casualGigs) || casualGigs.length === 0) return;
+
+    const group = L.layerGroup();
+    for (const gig of casualGigs) {
+      if (!Number.isFinite(gig.lat) || !Number.isFinite(gig.lng) || (gig.lat === 0 && gig.lng === 0)) continue;
+      const priceStr = gig.priceLabel || (gig.price ? `${gig.currency || '$'}${gig.price}` : '');
+      const labelHtml = priceStr ? `${escapeHtml(priceStr)} · ${escapeHtml(gig.title)}` : escapeHtml(gig.title);
+      const html = `
+        <div style="position:relative; transform:translate(-50%, -100%); display:inline-flex; flex-direction:column; align-items:center; pointer-events:auto; cursor:pointer;">
+          <div style="background:#ffffff; color:#0f172a; border:1.5px solid #0f172a; padding:4px 10px; border-radius:9999px; font-weight:700; font-size:11px; box-shadow:0 4px 14px rgba(15,23,42,0.22); white-space:nowrap; display:flex; align-items:center; gap:6px;">
+            <span style="width:7px; height:7px; border-radius:50%; background:#10b981; display:inline-block; flex-shrink:0;"></span>
+            <span>${labelHtml}</span>
+          </div>
+          <div style="width:0; height:0; border-left:5px solid transparent; border-right:5px solid transparent; border-top:6px solid #0f172a; margin-top:-1px;"></div>
+          <div style="width:8px; height:8px; border-radius:50%; background:#10b981; border:2px solid #ffffff; box-shadow:0 1px 4px rgba(0,0,0,0.35); margin-top:-2px;"></div>
+        </div>
+      `;
+      const icon = L.divIcon({
+        className: '',
+        html,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+      const m = L.marker([gig.lat, gig.lng], { icon });
+      m.bindTooltip(priceStr ? `${gig.title} (${priceStr}) by ${gig.ownerName}` : `${gig.title} by ${gig.ownerName}`, { direction: 'top', offset: [0, -34] });
+      m.on('click', () => {
+        if (onSelectGigRef.current) onSelectGigRef.current(gig);
+      });
+      group.addLayer(m);
+    }
+    group.addTo(map);
+    gigMarkersGroupRef.current = group;
+
+    return () => {
+      if (gigMarkersGroupRef.current) {
+        gigMarkersGroupRef.current.remove();
+        gigMarkersGroupRef.current = null;
+      }
+    };
+  }, [casualGigs]);
 
   // Re-invalidate map size when restored from minimized state
   useEffect(() => {
@@ -511,7 +587,7 @@ export function UserAvatarOsmMap({
       aria-modal={!isMinimized}
       aria-hidden={isMinimized}
       aria-label="Location map view"
-      className={`fixed inset-0 z-40 flex flex-col bg-slate-200 transition-opacity ${
+      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-col bg-slate-200 transition-opacity ${
         isMinimized ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
     >
@@ -519,94 +595,69 @@ export function UserAvatarOsmMap({
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <div ref={containerRef} className="h-full w-full" />
 
-        {/* Top Search Bar & Separated Action Bubbles */}
-        <div className="pointer-events-none absolute top-3 right-3 left-3 z-[460] flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            {/* Search bar bubble (pans map to browse places without unlocking user's location) */}
-            <div className="pointer-events-auto relative min-w-0 flex-1">
-              <div className="flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-3.5 shadow-md backdrop-blur-md">
-                <Search className="h-4 w-4 shrink-0 text-black" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={`Browse map · ${trade || 'GiGs'}`}
-                  aria-label="Search map area"
-                  className="min-w-0 flex-1 bg-transparent text-xs font-medium text-slate-900 placeholder:text-slate-400 outline-none"
-                />
-                {searching && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-slate-500" />}
-                {searchQuery && !searching && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSearchResults([]);
-                    }}
-                    aria-label="Clear search"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-
-              {searchResults.length > 0 && (
-                <div className="mt-1.5 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white/98 shadow-xl backdrop-blur-md">
-                  {searchResults.map((item) => (
-                    <button
-                      key={item.placeId}
-                      type="button"
-                      onClick={() => handleSelectSearchResult(item)}
-                      className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-slate-50"
-                    >
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-black" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-slate-900">{item.title}</p>
-                        {item.subtitle && (
-                          <p className="truncate text-[11px] text-slate-500">{item.subtitle}</p>
-                        )}
-                      </div>
-                    </button>
-                  ))}
-                </div>
+        {/* Centered Search Bar at top of the map */}
+        <div className="pointer-events-none absolute top-3 right-3 left-3 z-[460] flex justify-center">
+          <div className="pointer-events-auto relative w-full max-w-md">
+            <div className="flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 shadow-md backdrop-blur-md">
+              <Search className="h-4 w-4 shrink-0 text-black" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={`Browse map · ${trade || 'GiGs'}`}
+                aria-label="Search map area"
+                className="min-w-0 flex-1 bg-transparent text-xs font-medium text-slate-900 placeholder:text-slate-400 outline-none"
+              />
+              {searching && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-slate-500" />}
+              {searchQuery && !searching && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                  }}
+                  aria-label="Clear search"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
               )}
             </div>
 
-            {/* Separated top action bubbles */}
-            <div className="pointer-events-auto flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={onChangeTrade}
-                aria-label="Change gig trade"
-                title="Change gig trade"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50"
-              >
-                <Pencil className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onMinimize}
-                aria-label="Minimize map"
-                title="Minimize map"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50"
-              >
-                <Minimize2 className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close map"
-                title="Close map"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            {searchResults.length > 0 && (
+              <div className="mt-1.5 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white/98 shadow-xl backdrop-blur-md">
+                {searchResults.map((item) => (
+                  <button
+                    key={item.placeId}
+                    type="button"
+                    onClick={() => handleSelectSearchResult(item)}
+                    className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-slate-50"
+                  >
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-black" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-slate-900">{item.title}</p>
+                      {item.subtitle && (
+                        <p className="truncate text-[11px] text-slate-500">{item.subtitle}</p>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Separated circular control bubbles on the right side of the map */}
         <div className="absolute top-20 right-3 z-[450] flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={onChangeTrade}
+            aria-label="Change gig trade"
+            title="Change gig trade"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={handleZoomIn}
@@ -651,7 +702,7 @@ export function UserAvatarOsmMap({
 
         {/* Active Navigation Card (shown after gig owner accepts request) */}
         {navigationTarget && (
-          <div className="pointer-events-none absolute right-3 bottom-4 left-3 z-[460] flex justify-center pb-[env(safe-area-inset-bottom,0px)]">
+          <div className="pointer-events-none absolute right-3 bottom-8 left-3 z-[460] flex justify-center">
             <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border border-emerald-200 bg-white/98 p-3 shadow-xl backdrop-blur-md">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
                 {routingBusy ? (
@@ -685,7 +736,7 @@ export function UserAvatarOsmMap({
 
         {/* Bottom Locked Location Info Pill (hidden when Nearby Gigs or Navigation card is visible) */}
         {!navigationTarget && !hideBottomPill && (
-          <div className="pointer-events-none absolute right-3 bottom-4 left-3 z-[450] flex justify-center pb-[env(safe-area-inset-bottom,0px)]">
+          <div className="pointer-events-none absolute right-3 bottom-8 left-3 z-[450] flex justify-center">
             <div className="pointer-events-auto flex w-full max-w-sm items-center gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-white">
                 {isSafeImageUrl(userPhotoURL) && !pillImgFailed ? (

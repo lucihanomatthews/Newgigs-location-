@@ -1,6 +1,7 @@
 {
-  "name": "NewGiGs",
-  "description": "Local marketplace powered by Supabase for buying, selling, and discovering everyday goods and services.",
+  "name": "Casually",
+  "description": "Casually local marketplace powered by Supabase for buying, selling, and discovering everyday goods and services.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }
+
