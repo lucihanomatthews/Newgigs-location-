@@ -23,6 +23,7 @@ import { UserAvatarOsmMap, type NavigationTarget } from './components/UserAvatar
 import { NearbyGigsSheet, type NearbyGigItem } from './components/NearbyGigsSheet';
 import { CreateGigModal, type NewGigPayload } from './components/CreateGigModal';
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
+import { AvatarPickerModal } from './components/AvatarPickerModal';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 import {
   currencyFromCountryCode,
@@ -175,6 +176,7 @@ export default function App() {
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
   const [incomingOpen, setIncomingOpen] = useState(false);
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(null, (nextUser) => {
@@ -297,6 +299,23 @@ export default function App() {
       undefined;
     return { name, photoURL };
   }, [user, userRows]);
+
+  const handleUpdateAvatar = async (newPhotoURL: string) => {
+    const uid = user?.uid || 'guest_admin';
+    const emailStr = user?.email || 'admin@newgigs.app';
+    const nameStr = currentUserProfile.name;
+    const existing = userRows.find((r) => r.id === uid)?.data || {};
+    await addDoc(collection(db, 'users'), {
+      ...existing,
+      id: uid,
+      email: emailStr,
+      displayName: nameStr,
+      photoURL: newPhotoURL,
+      updatedAt: new Date().toISOString(),
+    });
+    setGigNotice('Profile picture logo updated successfully.');
+    setTimeout(() => setGigNotice(null), 3000);
+  };
 
   const currentApplicantId = user?.uid || 'guest_admin';
 
@@ -571,6 +590,7 @@ export default function App() {
       setWaitingMinimized(false);
       setNavigationTarget(null);
       setIncomingOpen(false);
+      setAvatarModalOpen(false);
       setCreateGigOpen(false);
       setGigNotice(null);
       setSelectedTrade('');
@@ -702,7 +722,7 @@ export default function App() {
   return (
     <div className="relative flex h-dvh flex-col bg-slate-100 text-slate-900">
       <ToolsWallpaper />
-      {/* Discreet top bar: incoming requests bubble (left) + sign out/exit (right) */}
+      {/* Discreet top bar: incoming requests bubble (left) + profile avatar & sign out/exit (right) */}
       <div className="relative z-10 flex shrink-0 items-center justify-between px-4 pt-3">
         <div>
           {incomingRequests.length > 0 && (
@@ -719,15 +739,37 @@ export default function App() {
             </button>
           )}
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleExit()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 text-[11px] font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
-        >
-          <LogOut className="h-3.5 w-3.5 text-black" />
-          {user ? 'Sign out' : 'Exit admin'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAvatarModalOpen(true)}
+            aria-label="Change profile picture"
+            title="Change profile picture"
+            className="flex h-9 w-9 overflow-hidden rounded-full border-2 border-white bg-slate-900 shadow-sm transition hover:scale-105"
+          >
+            {currentUserProfile.photoURL ? (
+              <img
+                src={currentUserProfile.photoURL}
+                alt={currentUserProfile.name}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="flex h-full w-full items-center justify-center text-xs font-bold text-white">
+                {getInitials(currentUserProfile.name)}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleExit()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 text-[11px] font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+          >
+            <LogOut className="h-3.5 w-3.5 text-black" />
+            {user ? 'Sign out' : 'Exit admin'}
+          </button>
+        </div>
       </div>
 
       {/* GiGs Circle Loader with all real Gig Owners' profile picture logos */}
@@ -980,6 +1022,14 @@ export default function App() {
           defaultLocation={selectedLocation}
           onCreate={handleCreateGig}
           onClose={() => setCreateGigOpen(false)}
+        />
+      )}
+
+      {avatarModalOpen && (
+        <AvatarPickerModal
+          currentPhotoURL={currentUserProfile.photoURL}
+          onSave={handleUpdateAvatar}
+          onClose={() => setAvatarModalOpen(false)}
         />
       )}
 
