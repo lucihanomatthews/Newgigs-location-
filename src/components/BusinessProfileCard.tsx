@@ -1,0 +1,556 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Briefcase,
+  Building2,
+  Check,
+  ExternalLink,
+  ImageUp,
+  Lock,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import { GIG_TRADES } from './GigTradeLocationPopup';
+import { ToolsWallpaper } from './ToolsWallpaper';
+import { createEmptySocialLink, type SeekerSocialLink } from './SeekerProfileCard';
+
+export interface BusinessProfileData {
+  businessName: string;
+  logoURL: string;
+  backcoverURL: string;
+  phone: string;
+  email: string;
+  address: string;
+  socialLinks: SeekerSocialLink[];
+  workTrade: string;
+  isLocked: boolean;
+  updatedAt?: string;
+}
+
+interface BusinessProfileCardProps {
+  initialProfile: BusinessProfileData;
+  onSaveProfile: (profile: BusinessProfileData) => Promise<void> | void;
+  onPlaySound?: () => void;
+}
+
+function getInitials(name: string): string {
+  const parts = (name || '').trim().split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return (parts[0] || 'B').slice(0, 2).toUpperCase();
+}
+
+function sanitizeHref(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProto);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function readAndResizeImage(
+  file: File,
+  maxDimension: number,
+  onDone: (dataUrl: string) => void,
+  onError: (msg: string) => void
+) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const result = typeof reader.result === 'string' ? reader.result : '';
+    if (!result) {
+      onError('Could not read the selected image.');
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDimension / Math.max(img.naturalWidth, img.naturalHeight, 1));
+      const width = Math.max(1, Math.round(img.naturalWidth * scale));
+      const height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        onDone(result);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      onDone(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => onError('Invalid image file.');
+    img.src = result;
+  };
+  reader.onerror = () => onError('Could not read the selected image.');
+  reader.readAsDataURL(file);
+}
+
+export function BusinessProfileCard({
+  initialProfile,
+  onSaveProfile,
+  onPlaySound,
+}: BusinessProfileCardProps) {
+  const [businessName, setBusinessName] = useState(initialProfile.businessName);
+  const [logoURL, setLogoURL] = useState(initialProfile.logoURL);
+  const [backcoverURL, setBackcoverURL] = useState(initialProfile.backcoverURL);
+  const [phone, setPhone] = useState(initialProfile.phone);
+  const [email, setEmail] = useState(initialProfile.email);
+  const [address, setAddress] = useState(initialProfile.address);
+  const [socialLinks, setSocialLinks] = useState<SeekerSocialLink[]>(
+    initialProfile.socialLinks.length > 0 ? initialProfile.socialLinks : [createEmptySocialLink()]
+  );
+  const [workTrade, setWorkTrade] = useState(initialProfile.workTrade);
+  const [isLocked, setIsLocked] = useState<boolean>(initialProfile.isLocked);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const backcoverInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setBusinessName(initialProfile.businessName);
+    setLogoURL(initialProfile.logoURL);
+    setBackcoverURL(initialProfile.backcoverURL);
+    setPhone(initialProfile.phone);
+    setEmail(initialProfile.email);
+    setAddress(initialProfile.address);
+    setSocialLinks(
+      initialProfile.socialLinks.length > 0
+        ? initialProfile.socialLinks
+        : [createEmptySocialLink()]
+    );
+    setWorkTrade(initialProfile.workTrade);
+    setIsLocked(initialProfile.isLocked);
+  }, [initialProfile]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    onPlaySound?.();
+    setError('');
+
+    const cleanName = businessName.trim();
+    const cleanPhone = phone.trim();
+    const cleanEmail = email.trim();
+    const cleanAddress = address.trim();
+    const cleanTrade = workTrade.trim();
+
+    if (!cleanName) {
+      setError('Please enter your business name.');
+      return;
+    }
+    if (!cleanPhone && !cleanEmail) {
+      setError('Please enter contact information (phone number or email).');
+      return;
+    }
+    if (!cleanTrade) {
+      setError('Please choose your work trade.');
+      return;
+    }
+
+    const cleanLinks = socialLinks
+      .map((l) => ({
+        ...l,
+        platform: l.platform.trim(),
+        url: l.url.trim(),
+      }))
+      .filter((l) => l.url || l.platform);
+
+    const payload: BusinessProfileData = {
+      businessName: cleanName,
+      logoURL: logoURL.trim(),
+      backcoverURL: backcoverURL.trim(),
+      phone: cleanPhone,
+      email: cleanEmail,
+      address: cleanAddress,
+      socialLinks: cleanLinks,
+      workTrade: cleanTrade,
+      isLocked: true,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setSaving(true);
+    try {
+      await onSaveProfile(payload);
+      setIsLocked(true);
+    } catch (err: any) {
+      setError(err?.message || 'Could not save business profile right now.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUnlockToEdit = () => {
+    onPlaySound?.();
+    setError('');
+    if (socialLinks.length === 0) setSocialLinks([createEmptySocialLink()]);
+    setIsLocked(false);
+  };
+
+  if (isLocked) {
+    const savedLinks = socialLinks.filter((l) => l.url.trim());
+    return (
+      <div className="flex max-h-[calc(100dvh-10rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white/95 shadow-lg backdrop-blur-md">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+            <Lock className="h-3 w-3" />
+            Business Profile Locked
+          </span>
+          <button
+            type="button"
+            onClick={handleUnlockToEdit}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 shadow-xs transition hover:bg-slate-50"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Edit profile
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {/* Backcover Banner ONLY in business profile */}
+          <div className="relative h-32 w-full overflow-hidden bg-slate-900">
+            {backcoverURL ? (
+              <img
+                src={backcoverURL}
+                alt={`${businessName} backcover`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <ToolsWallpaper />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
+          </div>
+
+          <div className="relative space-y-4 px-5 pb-5">
+            {/* Overlapping Business Logo + Name */}
+            <div className="-mt-10 flex items-end gap-3.5">
+              <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-slate-900 text-white shadow-lg">
+                {logoURL ? (
+                  <img
+                    src={logoURL}
+                    alt={businessName}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="text-xl font-bold">{getInitials(businessName)}</span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 pt-10">
+                <h2 className="truncate font-display text-base font-bold text-slate-900">
+                  {businessName}
+                </h2>
+                <p className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-800">
+                  <Briefcase className="h-3 w-3 text-black" />
+                  {workTrade}
+                </p>
+              </div>
+            </div>
+
+            {/* Contact information */}
+            <div className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+              <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                Contact Information
+              </p>
+              {phone && (
+                <p className="flex items-center gap-2 text-xs text-slate-800">
+                  <Phone className="h-3.5 w-3.5 shrink-0 text-black" />
+                  <span>{phone}</span>
+                </p>
+              )}
+              {email && (
+                <p className="flex items-center gap-2 text-xs text-slate-800">
+                  <Mail className="h-3.5 w-3.5 shrink-0 text-black" />
+                  <span className="truncate">{email}</span>
+                </p>
+              )}
+              {address && (
+                <p className="flex items-center gap-2 text-xs text-slate-800">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-black" />
+                  <span>{address}</span>
+                </p>
+              )}
+            </div>
+
+            {/* Optional social media links */}
+            {savedLinks.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                  Social Media Links
+                </p>
+                <div className="space-y-1">
+                  {savedLinks.map((link) => {
+                    const safeUrl = sanitizeHref(link.url);
+                    return (
+                      <div key={link.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-700">
+                          {link.platform || 'Link'}
+                        </span>
+                        {safeUrl ? (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex max-w-[200px] items-center gap-1 truncate text-emerald-700 hover:underline"
+                          >
+                            <span className="truncate">{link.url}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <span className="truncate text-slate-600">{link.url}</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex max-h-[calc(100dvh-10rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white/95 shadow-lg backdrop-blur-md">
+      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+        <div>
+          <h2 className="font-display text-sm font-bold text-slate-900">Business Profile</h2>
+          <p className="text-[11px] text-slate-500">
+            Upload your logo &amp; backcover, add details &amp; save to lock
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto pb-5">
+        {/* Backcover Banner Upload (ONLY in business profile) */}
+        <input
+          ref={backcoverInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setError('');
+            readAndResizeImage(file, 960, (url) => setBackcoverURL(url), setError);
+          }}
+          className="hidden"
+        />
+        <input
+          ref={logoInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setError('');
+            readAndResizeImage(file, 360, (url) => setLogoURL(url), setError);
+          }}
+          className="hidden"
+        />
+
+        <div className="relative h-32 w-full overflow-hidden bg-slate-900">
+          {backcoverURL ? (
+            <img
+              src={backcoverURL}
+              alt="Business backcover preview"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <ToolsWallpaper />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent" />
+          <div className="absolute right-3 bottom-2.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onPlaySound?.();
+                backcoverInputRef.current?.click();
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-full bg-white/95 px-2.5 text-[11px] font-semibold text-black shadow-sm transition hover:bg-white"
+            >
+              <ImageUp className="h-3 w-3" />
+              {backcoverURL ? 'Change backcover' : 'Upload backcover'}
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-4 px-5">
+          {/* Overlapping Business Logo Upload */}
+          <div className="-mt-12 flex items-end gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                onPlaySound?.();
+                logoInputRef.current?.click();
+              }}
+              className="group relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-slate-900 text-white shadow-lg"
+            >
+              {logoURL ? (
+                <img
+                  src={logoURL}
+                  alt={businessName || 'Business logo'}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Building2 className="h-7 w-7 text-white" />
+              )}
+              <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition group-hover:opacity-100">
+                <ImageUp className="h-4 w-4 text-white" />
+              </span>
+            </button>
+            <div className="pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onPlaySound?.();
+                  logoInputRef.current?.click();
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-900 shadow-xs transition hover:border-black hover:bg-slate-50"
+              >
+                <ImageUp className="h-3 w-3 text-black" />
+                {logoURL ? 'Change business logo' : 'Upload business logo'}
+              </button>
+            </div>
+          </div>
+
+          {/* Contact Information */}
+          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <p className="text-[11px] font-bold text-slate-800">Business &amp; Contact Information</p>
+            <input
+              type="text"
+              required
+              value={businessName}
+              onChange={(e) => setBusinessName(e.target.value)}
+              placeholder="Business name *"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
+            />
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Phone number"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
+              />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Business email"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
+              />
+            </div>
+            <input
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="Business address or area (optional)"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
+            />
+          </div>
+
+          {/* Social Media Links (Optional, add more) */}
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-bold text-slate-800">
+                Social Media Links <span className="font-normal text-slate-500">(optional)</span>
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onPlaySound?.();
+                  setSocialLinks((prev) => [...prev, createEmptySocialLink()]);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-black hover:underline"
+              >
+                <Plus className="h-3 w-3" />
+                Add link
+              </button>
+            </div>
+
+            {socialLinks.map((link, idx) => (
+              <div key={link.id} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={link.platform}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSocialLinks((prev) =>
+                      prev.map((item) => (item.id === link.id ? { ...item, platform: val } : item))
+                    );
+                  }}
+                  placeholder="Platform"
+                  className="h-8 w-24 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] text-slate-900 outline-none focus:border-black"
+                />
+                <input
+                  type="text"
+                  value={link.url}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSocialLinks((prev) =>
+                      prev.map((item) => (item.id === link.id ? { ...item, url: val } : item))
+                    );
+                  }}
+                  placeholder="https://..."
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] text-slate-900 outline-none focus:border-black"
+                />
+                {socialLinks.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Remove social link ${idx + 1}`}
+                    onClick={() =>
+                      setSocialLinks((prev) => prev.filter((item) => item.id !== link.id))
+                    }
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-red-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Choose Work Trade */}
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <p className="text-[11px] font-bold text-slate-800">Work Trade *</p>
+            <select
+              required
+              value={workTrade}
+              onChange={(e) => setWorkTrade(e.target.value)}
+              aria-label="Choose business work trade"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 outline-none focus:border-black"
+            >
+              <option value="">Select your business work trade...</option>
+              {GIG_TRADES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.id}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {error && (
+            <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-black text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-60"
+          >
+            <Check className="h-4 w-4" />
+            {saving ? 'Saving...' : 'Save & lock profile'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

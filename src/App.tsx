@@ -24,6 +24,17 @@ import { NearbyGigsSheet, type NearbyGigItem } from './components/NearbyGigsShee
 import { CreateGigModal, type NewGigPayload } from './components/CreateGigModal';
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
 import { AvatarPickerModal } from './components/AvatarPickerModal';
+import {
+  SeekerProfileCard,
+  type SeekerProfileData,
+  createEmptyExperience,
+  createEmptyReference,
+  createEmptySocialLink,
+} from './components/SeekerProfileCard';
+import {
+  BusinessProfileCard,
+  type BusinessProfileData,
+} from './components/BusinessProfileCard';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 import {
   currencyFromCountryCode,
@@ -51,6 +62,38 @@ function saveProfileType(val: ProfileType) {
 function clearProfileType() {
   try {
     localStorage.removeItem(PROFILE_TYPE_KEY);
+  } catch {}
+}
+
+const SEEKER_PROFILE_PREFIX = 'casually_seeker_profile_';
+function loadLocalSeekerProfile(uid: string): SeekerProfileData | null {
+  try {
+    const raw = localStorage.getItem(`${SEEKER_PROFILE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed as SeekerProfileData;
+  } catch {}
+  return null;
+}
+function saveLocalSeekerProfile(uid: string, profile: SeekerProfileData) {
+  try {
+    localStorage.setItem(`${SEEKER_PROFILE_PREFIX}${uid}`, JSON.stringify(profile));
+  } catch {}
+}
+
+const BUSINESS_PROFILE_PREFIX = 'casually_business_profile_';
+function loadLocalBusinessProfile(uid: string): BusinessProfileData | null {
+  try {
+    const raw = localStorage.getItem(`${BUSINESS_PROFILE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed as BusinessProfileData;
+  } catch {}
+  return null;
+}
+function saveLocalBusinessProfile(uid: string, profile: BusinessProfileData) {
+  try {
+    localStorage.setItem(`${BUSINESS_PROFILE_PREFIX}${uid}`, JSON.stringify(profile));
   } catch {}
 }
 
@@ -252,12 +295,22 @@ export default function App() {
   ]);
   const [chatInput, setChatInput] = useState('');
   const [clearedNotificationIds, setClearedNotificationIds] = useState<string[]>([]);
+  const [savedSeekerProfile, setSavedSeekerProfile] = useState<SeekerProfileData | null>(() =>
+    loadLocalSeekerProfile('guest_admin')
+  );
+  const [savedBusinessProfile, setSavedBusinessProfile] = useState<BusinessProfileData | null>(() =>
+    loadLocalBusinessProfile('guest_admin')
+  );
 
   const handleSelectProfileType = (chosen: ProfileType) => {
     playTapSound(soundEnabled);
     setProfileType(chosen);
     saveProfileType(chosen);
     setProfileTypePromptOpen(false);
+    setActiveTab('profile');
+    setMapOpen(false);
+    setGigsOpen(false);
+    setPopupOpen(false);
   };
 
   const toggleSound = () => {
@@ -528,6 +581,136 @@ export default function App() {
   };
 
   const currentApplicantId = user?.uid || 'guest_admin';
+
+  useEffect(() => {
+    const localSeeker = loadLocalSeekerProfile(currentApplicantId);
+    if (localSeeker) {
+      setSavedSeekerProfile(localSeeker);
+    } else {
+      const remoteSeeker = userRows.find((r) => r.id === currentApplicantId)?.data?.seekerProfile;
+      if (remoteSeeker && typeof remoteSeeker === 'object') {
+        setSavedSeekerProfile(remoteSeeker as SeekerProfileData);
+      } else {
+        setSavedSeekerProfile(null);
+      }
+    }
+
+    const localBusiness = loadLocalBusinessProfile(currentApplicantId);
+    if (localBusiness) {
+      setSavedBusinessProfile(localBusiness);
+    } else {
+      const remoteBusiness = userRows.find((r) => r.id === currentApplicantId)?.data?.businessProfile;
+      if (remoteBusiness && typeof remoteBusiness === 'object') {
+        setSavedBusinessProfile(remoteBusiness as BusinessProfileData);
+      } else {
+        setSavedBusinessProfile(null);
+      }
+    }
+  }, [currentApplicantId, userRows]);
+
+  const resolvedSeekerProfile = useMemo<SeekerProfileData>(() => {
+    if (savedSeekerProfile) {
+      return {
+        fullName: savedSeekerProfile.fullName || currentUserProfile.name,
+        photoURL: savedSeekerProfile.photoURL || currentUserProfile.photoURL || '',
+        phone: savedSeekerProfile.phone || '',
+        email: savedSeekerProfile.email || user?.email || '',
+        city: savedSeekerProfile.city || '',
+        socialLinks: Array.isArray(savedSeekerProfile.socialLinks)
+          ? savedSeekerProfile.socialLinks
+          : [createEmptySocialLink()],
+        workTrade: savedSeekerProfile.workTrade || selectedTrade || '',
+        experiences:
+          Array.isArray(savedSeekerProfile.experiences) && savedSeekerProfile.experiences.length > 0
+            ? savedSeekerProfile.experiences
+            : [createEmptyExperience()],
+        references:
+          Array.isArray(savedSeekerProfile.references) && savedSeekerProfile.references.length > 0
+            ? savedSeekerProfile.references
+            : [createEmptyReference()],
+        isLocked: Boolean(savedSeekerProfile.isLocked),
+        updatedAt: savedSeekerProfile.updatedAt,
+      };
+    }
+    return {
+      fullName: currentUserProfile.name === 'Admin' ? '' : currentUserProfile.name,
+      photoURL: currentUserProfile.photoURL || '',
+      phone: '',
+      email: user?.email || '',
+      city: selectedLocation?.label || '',
+      socialLinks: [createEmptySocialLink()],
+      workTrade: selectedTrade || '',
+      experiences: [createEmptyExperience()],
+      references: [createEmptyReference()],
+      isLocked: false,
+    };
+  }, [savedSeekerProfile, currentUserProfile.name, currentUserProfile.photoURL, user?.email, selectedTrade, selectedLocation?.label]);
+
+  const resolvedBusinessProfile = useMemo<BusinessProfileData>(() => {
+    if (savedBusinessProfile) {
+      return {
+        businessName: savedBusinessProfile.businessName || currentUserProfile.name,
+        logoURL: savedBusinessProfile.logoURL || currentUserProfile.photoURL || '',
+        backcoverURL: savedBusinessProfile.backcoverURL || '',
+        phone: savedBusinessProfile.phone || '',
+        email: savedBusinessProfile.email || user?.email || '',
+        address: savedBusinessProfile.address || '',
+        socialLinks: Array.isArray(savedBusinessProfile.socialLinks)
+          ? savedBusinessProfile.socialLinks
+          : [createEmptySocialLink()],
+        workTrade: savedBusinessProfile.workTrade || selectedTrade || '',
+        isLocked: Boolean(savedBusinessProfile.isLocked),
+        updatedAt: savedBusinessProfile.updatedAt,
+      };
+    }
+    return {
+      businessName: currentUserProfile.name === 'Admin' ? '' : currentUserProfile.name,
+      logoURL: currentUserProfile.photoURL || '',
+      backcoverURL: '',
+      phone: '',
+      email: user?.email || '',
+      address: selectedLocation?.label || '',
+      socialLinks: [createEmptySocialLink()],
+      workTrade: selectedTrade || '',
+      isLocked: false,
+    };
+  }, [savedBusinessProfile, currentUserProfile.name, currentUserProfile.photoURL, user?.email, selectedTrade, selectedLocation?.label]);
+
+  const handleSaveSeekerProfile = async (profile: SeekerProfileData) => {
+    const uid = currentApplicantId;
+    saveLocalSeekerProfile(uid, profile);
+    setSavedSeekerProfile(profile);
+    const existing = userRows.find((r) => r.id === uid)?.data || {};
+    await addDoc(collection(db, 'users'), {
+      ...existing,
+      id: uid,
+      email: profile.email || user?.email || 'admin@newgigs.app',
+      displayName: profile.fullName || currentUserProfile.name,
+      photoURL: profile.photoURL || existing.photoURL || null,
+      seekerProfile: profile,
+      updatedAt: new Date().toISOString(),
+    });
+    setGigNotice('Seeker profile saved & locked.');
+    setTimeout(() => setGigNotice(null), 3500);
+  };
+
+  const handleSaveBusinessProfile = async (profile: BusinessProfileData) => {
+    const uid = currentApplicantId;
+    saveLocalBusinessProfile(uid, profile);
+    setSavedBusinessProfile(profile);
+    const existing = userRows.find((r) => r.id === uid)?.data || {};
+    await addDoc(collection(db, 'users'), {
+      ...existing,
+      id: uid,
+      email: profile.email || user?.email || 'admin@newgigs.app',
+      displayName: profile.businessName || currentUserProfile.name,
+      photoURL: profile.logoURL || existing.photoURL || null,
+      businessProfile: profile,
+      updatedAt: new Date().toISOString(),
+    });
+    setGigNotice('Business profile saved & locked.');
+    setTimeout(() => setGigNotice(null), 3500);
+  };
 
   const appliedServiceIds = useMemo(() => {
     const ids = new Set<string>();
@@ -811,16 +994,13 @@ export default function App() {
 
   if (showSplash) {
     return (
-      <div className="relative flex h-dvh flex-col items-center justify-center bg-slate-950 text-white">
+      <div className="relative flex h-dvh flex-col items-center justify-center bg-slate-100">
         <ToolsWallpaper />
         <div className="relative z-10 flex flex-col items-center justify-center p-6 text-center">
-          <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-3xl bg-white/10 backdrop-blur-md border border-white/20 shadow-2xl">
-            <Zap className="h-12 w-12 text-white animate-pulse" />
-          </div>
-          <h1 className="font-display text-4xl font-extrabold tracking-tight text-white drop-shadow-md">
+          <h1 className="font-display text-5xl font-extrabold tracking-tight text-[#4a0404] drop-shadow-xs">
             Casually
           </h1>
-          <p className="mt-2 text-xs font-medium text-slate-300">
+          <p className="mt-2 text-xs font-medium text-slate-600">
             Local marketplace &amp; trade services
           </p>
         </div>
@@ -1291,60 +1471,19 @@ export default function App() {
         </main>
       ) : activeTab === 'profile' ? (
         <main className="relative z-10 flex flex-1 items-center justify-center p-4">
-          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
-            {/* Backcover Banner ONLY in business profile */}
-            {profileType === 'business' && (
-              <div className="relative h-28 w-full overflow-hidden bg-slate-900">
-                <ToolsWallpaper />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
-                <span className="absolute bottom-2 left-3 text-[10px] font-semibold text-white/90">
-                  Business backcover
-                </span>
-              </div>
-            )}
-
-            <div
-              className={`relative flex flex-col items-center px-6 pb-6 text-center ${
-                profileType === 'business' ? 'pt-0' : 'pt-6'
-              }`}
-            >
-              <div
-                className={`${
-                  profileType === 'business' ? '-mt-10' : 'mt-0'
-                } relative mb-3 flex h-20 w-20 overflow-hidden rounded-full border-4 border-white bg-slate-900 shadow-lg`}
-              >
-                {currentUserProfile.photoURL ? (
-                  <img
-                    src={currentUserProfile.photoURL}
-                    alt={currentUserProfile.name}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <span className="flex h-full w-full items-center justify-center text-xl font-bold text-white">
-                    {getInitials(currentUserProfile.name)}
-                  </span>
-                )}
-              </div>
-              <h2 className="text-sm font-bold text-slate-900">{currentUserProfile.name}</h2>
-              <p className="mt-0.5 text-[11px] font-semibold text-emerald-700 capitalize">
-                {profileType === 'business' ? 'Business profile' : 'Seeker profile'}
-              </p>
-              <p className="mt-0.5 max-w-[220px] truncate text-[11px] text-slate-500">
-                {user?.email || 'Admin session'}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  playTapSound(soundEnabled);
-                  setAvatarModalOpen(true);
-                }}
-                className="mt-4 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 shadow-xs transition hover:bg-slate-50"
-              >
-                Change profile picture logo
-              </button>
-            </div>
-          </div>
+          {profileType === 'seeker' ? (
+            <SeekerProfileCard
+              initialProfile={resolvedSeekerProfile}
+              onSaveProfile={handleSaveSeekerProfile}
+              onPlaySound={() => playTapSound(soundEnabled)}
+            />
+          ) : (
+            <BusinessProfileCard
+              initialProfile={resolvedBusinessProfile}
+              onSaveProfile={handleSaveBusinessProfile}
+              onPlaySound={() => playTapSound(soundEnabled)}
+            />
+          )}
         </main>
       ) : (
         <main className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-hidden p-6">
