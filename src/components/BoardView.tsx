@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   Building2,
+  Download,
+  ExternalLink,
   Loader2,
   MapPin,
   MessageSquare,
@@ -12,6 +14,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
+import { ImportVacanciesModal } from './ImportVacanciesModal';
+import type { ImportableVacancy } from '../lib/vacancyImport';
 import {
   formatConversationTimestamp,
   type BoardPost,
@@ -38,6 +42,7 @@ interface BoardViewProps {
   ) => Promise<void>;
   onDeletePost: (postId: string) => Promise<void>;
   onMessagePoster: (post: BoardPost) => void;
+  onImportVacancies?: (items: ImportableVacancy[]) => Promise<number>;
   onRequireSignIn?: () => void;
 }
 
@@ -50,6 +55,7 @@ export function BoardView({
   onSavePost,
   onDeletePost,
   onMessagePoster,
+  onImportVacancies,
   onRequireSignIn,
 }: BoardViewProps) {
   const isVacancy = kind === 'vacancy';
@@ -68,6 +74,7 @@ export function BoardView({
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<'open' | 'closed'>('open');
   const [saving, setSaving] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -162,26 +169,44 @@ export function BoardView({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (isGuest) {
-                  onRequireSignIn?.();
-                  return;
-                }
-                if (formOpen) {
-                  resetForm();
-                } else {
-                  setEditingId(null);
-                  setNotice(null);
-                  setFormOpen(true);
-                }
-              }}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-xs font-semibold text-white transition hover:bg-teal-800 whitespace-nowrap shrink-0"
-            >
-              {formOpen ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-              {formOpen ? 'Close' : `Post ${singular}`}
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {isVacancy && onImportVacancies && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isGuest) {
+                      onRequireSignIn?.();
+                      return;
+                    }
+                    setImportOpen(true);
+                  }}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 transition hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4 text-black" />
+                  Import
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isGuest) {
+                    onRequireSignIn?.();
+                    return;
+                  }
+                  if (formOpen) {
+                    resetForm();
+                  } else {
+                    setEditingId(null);
+                    setNotice(null);
+                    setFormOpen(true);
+                  }
+                }}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-xs font-semibold text-white transition hover:bg-teal-800 whitespace-nowrap shrink-0"
+              >
+                {formOpen ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                {formOpen ? 'Close' : `Post ${singular}`}
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -384,21 +409,39 @@ export function BoardView({
                   : `Post a ${singular} so people in the chat can reach out directly.`}
               </p>
               {!normalizedQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isGuest) {
-                      onRequireSignIn?.();
-                      return;
-                    }
-                    setEditingId(null);
-                    setFormOpen(true);
-                  }}
-                  className="mt-5 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-800"
-                >
-                  <Plus className="h-4 w-4" />
-                  Post {singular}
-                </button>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  {isVacancy && onImportVacancies && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isGuest) {
+                          onRequireSignIn?.();
+                          return;
+                        }
+                        setImportOpen(true);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+                    >
+                      <Download className="h-4 w-4" />
+                      Import vacancies
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isGuest) {
+                        onRequireSignIn?.();
+                        return;
+                      }
+                      setEditingId(null);
+                      setFormOpen(true);
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-800"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Post {singular}
+                  </button>
+                </div>
               )}
             </div>
           ) : (
@@ -416,7 +459,7 @@ export function BoardView({
                           {post.title}
                         </h3>
                         <p className="mt-0.5 truncate text-xs text-slate-500">
-                          {[post.organization, post.status === 'closed' ? 'Closed' : 'Open']
+                          {[post.organization, post.source, post.status === 'closed' ? 'Closed' : 'Open']
                             .filter(Boolean)
                             .join(' · ')}
                         </p>
@@ -458,35 +501,48 @@ export function BoardView({
                         </div>
                       </div>
 
-                      {isMine ? (
-                        <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {post.applyUrl && (
+                          <a
+                            href={post.applyUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-teal-700 px-3 text-xs font-semibold text-white transition hover:bg-teal-800 whitespace-nowrap"
+                          >
+                            Apply
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                        {isMine ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(post)}
+                              aria-label={`Edit ${post.title}`}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-black"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDeletePost(post.id)}
+                              aria-label={`Delete ${post.title}`}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => openEditForm(post)}
-                            aria-label={`Edit ${post.title}`}
-                            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-black"
+                            onClick={() => onMessagePoster(post)}
+                            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 text-xs font-semibold text-slate-900 transition hover:bg-slate-200 whitespace-nowrap"
                           >
-                            <Pencil className="h-4 w-4" />
+                            <MessageSquare className="h-3.5 w-3.5 text-black" />
+                            Message
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void onDeletePost(post.id)}
-                            aria-label={`Delete ${post.title}`}
-                            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onMessagePoster(post)}
-                          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 text-xs font-semibold text-slate-900 transition hover:bg-slate-200 whitespace-nowrap"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5 text-black" />
-                          Message
-                        </button>
-                      )}
+                        )}
+                      </div>
                     </div>
                   </article>
                 );
@@ -495,6 +551,21 @@ export function BoardView({
           )}
         </div>
       </div>
+
+      {importOpen && onImportVacancies && (
+        <ImportVacanciesModal
+          existingPosts={posts}
+          onImport={async (items) => {
+            const count = await onImportVacancies(items);
+            setNotice({
+              type: 'ok',
+              text: `Imported ${count} ${count === 1 ? 'vacancy' : 'vacancies'}.`,
+            });
+            return count;
+          }}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </div>
   );
 }

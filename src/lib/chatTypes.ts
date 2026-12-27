@@ -189,8 +189,22 @@ export interface BoardPost {
   whenText?: string;
   images: string[];
   description: string;
+  applyUrl?: string;
+  source?: string;
+  externalId?: string;
   status: 'open' | 'closed';
   createdAt: string;
+}
+
+function toSafeHttpUrl(val: unknown): string | undefined {
+  if (typeof val !== 'string' || !val.trim()) return undefined;
+  try {
+    const parsed = new URL(val.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
 }
 
 function toFiniteCoord(val: unknown): number | undefined {
@@ -261,6 +275,10 @@ export function normalizeBoardPost(
     whenText: typeof raw.whenText === 'string' ? raw.whenText.trim() : '',
     images,
     description: typeof raw.description === 'string' ? raw.description.trim() : '',
+    applyUrl: toSafeHttpUrl(raw.applyUrl),
+    source: typeof raw.source === 'string' && raw.source.trim() ? raw.source.trim() : undefined,
+    externalId:
+      typeof raw.externalId === 'string' && raw.externalId.trim() ? raw.externalId.trim() : undefined,
     status: raw.status === 'closed' || raw.status === 'filled' ? 'closed' : 'open',
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
   };

@@ -44,6 +44,7 @@ import { NotificationsView } from './components/NotificationsView';
 import { OsmNavigationMap } from './components/OsmNavigationMap';
 import { ProfileView } from './components/ProfileView';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
+import type { ImportableVacancy } from './lib/vacancyImport';
 
 export default function App() {
   // Supabase connection check
@@ -698,6 +699,48 @@ export default function App() {
     await deleteDoc(doc(db, 'services', postId));
   };
 
+  const handleImportVacancies = async (items: ImportableVacancy[]): Promise<number> => {
+    if (!user || !currentProfile) {
+      openSignInScreen('Sign in or create an account to import vacancies.');
+      return 0;
+    }
+    const now = new Date().toISOString();
+    let count = 0;
+
+    for (const item of items) {
+      const safeKey = item.externalId
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .slice(0, 72);
+      const docId = safeKey
+        ? `imp_vac_${safeKey}`
+        : `imp_vac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+      await setDoc(doc(db, 'services', docId), {
+        recordType: 'vacancy',
+        userId: user.uid,
+        posterName: currentProfile.displayName,
+        posterEmail: currentProfile.email,
+        ...(currentProfile.photoURL ? { posterPhotoURL: currentProfile.photoURL } : {}),
+        title: item.title,
+        organization: item.organization,
+        location: item.location,
+        pay: item.pay,
+        description: item.description,
+        ...(item.applyUrl ? { applyUrl: item.applyUrl } : {}),
+        source: item.source,
+        externalId: item.externalId,
+        status: item.status === 'closed' ? 'closed' : 'open',
+        createdAt: item.createdAt || now,
+        updatedAt: now,
+      });
+      count++;
+    }
+
+    playSound('success');
+    return count;
+  };
+
   const handleRequestGig = async (post: BoardPost) => {
     if (!user || !currentProfile) {
       openSignInScreen('Sign in or create an account to request this gig.');
@@ -942,6 +985,7 @@ export default function App() {
               onSavePost={(payload, existingId) => handleSaveBoardPost('vacancy', payload, existingId)}
               onDeletePost={handleDeleteBoardPost}
               onMessagePoster={handleMessagePoster}
+              onImportVacancies={handleImportVacancies}
               onRequireSignIn={() =>
                 openSignInScreen('Sign in or create an account to post a vacancy.')
               }
