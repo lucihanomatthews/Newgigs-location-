@@ -17,6 +17,7 @@ interface AuthScreenProps {
   onPasswordChange: (val: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   onGoogleSignIn: () => void;
+  onSkip: () => void;
 }
 
 export function AuthScreen({
@@ -35,6 +36,7 @@ export function AuthScreen({
   onPasswordChange,
   onSubmit,
   onGoogleSignIn,
+  onSkip,
 }: AuthScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
 
@@ -235,6 +237,15 @@ export function AuthScreen({
                 />
               </svg>
               Continue with Google
+            </button>
+
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={onSkip}
+              className="mt-3 inline-flex h-11 w-full items-center justify-center rounded-xl text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60"
+            >
+              Skip for now
             </button>
 
             {authMessage && (

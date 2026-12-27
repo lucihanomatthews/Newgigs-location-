@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, MessageSquare, User, Users, Zap } from 'lucide-react';
+import { Building2, MessageSquare, User, Users, Zap } from 'lucide-react';
 import { checkSupabaseConnection } from './lib/supabase';
+import { playSound } from './lib/sound';
 import {
   collection,
   db,
@@ -45,6 +46,7 @@ export default function App() {
   // Auth state
   const [user, setUser] = useState<AppAuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [skippedAuth, setSkippedAuth] = useState(false);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup');
   const [signupName, setSignupName] = useState('');
   const [email, setEmail] = useState('');
@@ -91,6 +93,24 @@ export default function App() {
     });
     return () => unsub();
   }, [verifyConnection]);
+
+  // Play a crisp subtle sound when clicking any interactive icon, button, or feature
+  useEffect(() => {
+    const handleGlobalClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      const interactive = target.closest(
+        'button, a, [role="button"], select, summary, input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"]'
+      ) as HTMLElement | null;
+      if (!interactive) return;
+      if ((interactive as HTMLButtonElement).disabled) return;
+      if (interactive.dataset.sound === 'none') return;
+      const variant = interactive.dataset.sound === 'nav' ? 'nav' : 'tap';
+      playSound(variant);
+    };
+    document.addEventListener('click', handleGlobalClick, true);
+    return () => document.removeEventListener('click', handleGlobalClick, true);
+  }, []);
 
   // Ensure the signed-in user has a profile record in `public.users`
   useEffect(() => {
@@ -189,9 +209,9 @@ export default function App() {
     return () => unsub();
   }, [user]);
 
-  // Subscribe live to `services` table for Vacancies & GiGs
+  // Subscribe live to `services` table for Vacancies & GiGs (readable by guests too)
   useEffect(() => {
-    if (!user) {
+    if (!user && !skippedAuth) {
       setBoardPosts([]);
       setLoadingBoardPosts(false);
       return;
@@ -219,7 +239,7 @@ export default function App() {
       }
     );
     return () => unsub();
-  }, [user]);
+  }, [user, skippedAuth]);
 
   // Combine confirmed server messages + pending optimistic messages idempotently
   const allMessages = useMemo(() => {
@@ -414,11 +434,20 @@ export default function App() {
       setSignupName('');
       setActivePeerId(null);
       setActiveTab('chat');
+      setSkippedAuth(false);
       setAuthMode('signup');
     } catch (err: any) {
       setAuthMessage({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const openSignInScreen = (reason?: string) => {
+    setSkippedAuth(false);
+    setAuthMode('signup');
+    if (reason) {
+      setAuthMessage({ type: 'err', text: reason });
     }
   };
 
@@ -450,6 +479,7 @@ export default function App() {
     };
 
     setOptimisticMessages((prev) => [...prev, optimistic]);
+    playSound('send');
     try {
       await setDoc(doc(db, 'hireRequests', id), {
         recordType: 'chat_message',
@@ -567,7 +597,11 @@ export default function App() {
   };
 
   const handleMessagePoster = (post: BoardPost) => {
-    if (!post.userId || post.userId === user?.uid) return;
+    if (!user) {
+      openSignInScreen('Sign in or create an account to message this poster.');
+      return;
+    }
+    if (!post.userId || post.userId === user.uid) return;
     setActivePeerId(post.userId);
     setActiveTab('chat');
   };
@@ -580,7 +614,7 @@ export default function App() {
     );
   }
 
-  if (!user || !currentProfile) {
+  if ((!user || !currentProfile) && !skippedAuth) {
     return (
       <AuthScreen
         authMode={authMode}
@@ -601,20 +635,41 @@ export default function App() {
         onPasswordChange={setPassword}
         onSubmit={handleAuthSubmit}
         onGoogleSignIn={() => void handleGoogleSignIn()}
+        onSkip={() => {
+          setSkippedAuth(true);
+          setActiveTab('gigs');
+        }}
       />
     );
   }
 
   // On mobile, hide bottom menu bar while actively inside a chat thread so the composer owns the thumb zone.
-  const hideBottomBarOnMobile = activeTab === 'chat' && Boolean(activePeer);
+  const hideBottomBarOnMobile = activeTab === 'chat' && Boolean(activePeer) && Boolean(user);
 
   const navItems: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'contacts', label: 'Contacts', icon: Users },
     { id: 'chat', label: 'Chat', icon: MessageSquare, badge: totalUnreadCount },
-    { id: 'vacancies', label: 'Vacancies', icon: Briefcase },
     { id: 'gigs', label: 'GiGs', icon: Zap },
+    { id: 'vacancies', label: 'Vacancies', icon: Building2 },
     { id: 'profile', label: 'Profile', icon: User },
   ];
+
+  const renderGuestGate = (title: string, description: string, Icon: React.ComponentType<{ className?: string }>) => (
+    <div className="flex h-full flex-col items-center justify-center bg-[#f6f7f9] px-6 text-center">
+      <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white border border-slate-200 text-black">
+        <Icon className="h-7 w-7" />
+      </span>
+      <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">{title}</h2>
+      <p className="mt-1.5 max-w-xs text-sm text-slate-500">{description}</p>
+      <button
+        type="button"
+        onClick={() => openSignInScreen()}
+        className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-teal-700 px-6 text-sm font-semibold text-white transition hover:bg-teal-800"
+      >
+        Sign up or sign in
+      </button>
+    </div>
+  );
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#f6f7f9]">
@@ -622,19 +677,28 @@ export default function App() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {activeTab === 'profile' ? (
           <main className="min-w-0 flex-1 overflow-hidden">
-            <ProfileView
-              authUser={user}
-              profile={currentProfile}
-              authBusy={authBusy}
-              onSaveProfile={handleSaveProfile}
-              onSignOut={() => void handleSignOut()}
-            />
+            {user && currentProfile ? (
+              <ProfileView
+                authUser={user}
+                profile={currentProfile}
+                authBusy={authBusy}
+                onSaveProfile={handleSaveProfile}
+                onSignOut={() => void handleSignOut()}
+              />
+            ) : (
+              renderGuestGate(
+                'Your profile',
+                'Create an account or sign in to personalize your profile and upload a photo.',
+                User
+              )
+            )}
           </main>
         ) : activeTab === 'vacancies' || activeTab === 'gigs' ? (
           <main className="min-w-0 flex-1 overflow-hidden">
             <BoardView
               kind={activeTab === 'vacancies' ? 'vacancy' : 'gig'}
               currentUser={currentProfile}
+              isGuest={!user}
               posts={activeTab === 'vacancies' ? vacancyPosts : gigPosts}
               loading={loadingBoardPosts}
               onSavePost={(payload, existingId) =>
@@ -642,7 +706,26 @@ export default function App() {
               }
               onDeletePost={handleDeleteBoardPost}
               onMessagePoster={handleMessagePoster}
+              onRequireSignIn={() =>
+                openSignInScreen(
+                  `Sign in or create an account to post a ${activeTab === 'vacancies' ? 'vacancy' : 'gig'}.`
+                )
+              }
             />
+          </main>
+        ) : !user || !currentProfile ? (
+          <main className="min-w-0 flex-1 overflow-hidden">
+            {activeTab === 'contacts'
+              ? renderGuestGate(
+                  'Contacts',
+                  'Sign in or create an account to view registered members and add contacts.',
+                  Users
+                )
+              : renderGuestGate(
+                  'Chat',
+                  'Sign in or create an account to send and receive live messages.',
+                  MessageSquare
+                )}
           </main>
         ) : (
           <>
@@ -729,6 +812,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
+                data-sound="nav"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-colors text-black ${

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Briefcase,
+  Building2,
   Loader2,
   MapPin,
   MessageSquare,
@@ -21,7 +21,8 @@ import {
 
 interface BoardViewProps {
   kind: BoardPostKind;
-  currentUser: ChatUser;
+  currentUser: ChatUser | null;
+  isGuest?: boolean;
   posts: BoardPost[];
   loading: boolean;
   onSavePost: (
@@ -37,21 +38,24 @@ interface BoardViewProps {
   ) => Promise<void>;
   onDeletePost: (postId: string) => Promise<void>;
   onMessagePoster: (post: BoardPost) => void;
+  onRequireSignIn?: () => void;
 }
 
 export function BoardView({
   kind,
   currentUser,
+  isGuest = false,
   posts,
   loading,
   onSavePost,
   onDeletePost,
   onMessagePoster,
+  onRequireSignIn,
 }: BoardViewProps) {
   const isVacancy = kind === 'vacancy';
   const heading = isVacancy ? 'Vacancies' : 'GiGs';
   const singular = isVacancy ? 'vacancy' : 'gig';
-  const EmptyIcon = isVacancy ? Briefcase : Zap;
+  const EmptyIcon = isVacancy ? Building2 : Zap;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'open'>('all');
@@ -161,6 +165,10 @@ export function BoardView({
             <button
               type="button"
               onClick={() => {
+                if (isGuest) {
+                  onRequireSignIn?.();
+                  return;
+                }
                 if (formOpen) {
                   resetForm();
                 } else {
@@ -379,6 +387,10 @@ export function BoardView({
                 <button
                   type="button"
                   onClick={() => {
+                    if (isGuest) {
+                      onRequireSignIn?.();
+                      return;
+                    }
                     setEditingId(null);
                     setFormOpen(true);
                   }}
@@ -392,7 +404,7 @@ export function BoardView({
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {filteredPosts.map((post) => {
-                const isMine = post.userId === currentUser.id;
+                const isMine = Boolean(currentUser && post.userId === currentUser.id);
                 return (
                   <article
                     key={post.id}
