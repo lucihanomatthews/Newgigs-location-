@@ -34,6 +34,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ChatListView } from './components/ChatListView';
 import { ChatThreadView } from './components/ChatThreadView';
 import { BoardView } from './components/BoardView';
+import { GigsMarketplaceView } from './components/GigsMarketplaceView';
 import { NotificationsView } from './components/NotificationsView';
 import { ProfileView } from './components/ProfileView';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
@@ -559,6 +560,8 @@ export default function App() {
       organization: string;
       location: string;
       pay: string;
+      whenText?: string;
+      images?: string[];
       description: string;
       status: 'open' | 'closed';
     },
@@ -575,15 +578,18 @@ export default function App() {
     await setDoc(
       doc(db, 'services', docId),
       {
-        recordType: kind,
+        recordType: kind === 'gig' ? 'casual_gig' : 'vacancy',
         userId: user.uid,
         posterName: currentProfile.displayName,
         posterEmail: currentProfile.email,
         ...(currentProfile.photoURL ? { posterPhotoURL: currentProfile.photoURL } : {}),
         title: payload.title,
         organization: payload.organization,
+        ...(kind === 'gig' ? { category: payload.organization } : {}),
         location: payload.location,
         pay: payload.pay,
+        ...(payload.whenText !== undefined ? { whenText: payload.whenText } : {}),
+        ...(payload.images !== undefined ? { images: payload.images } : {}),
         description: payload.description,
         status: payload.status,
         ...(existingId ? {} : { createdAt: now }),
@@ -704,23 +710,34 @@ export default function App() {
               )
             )}
           </main>
-        ) : activeTab === 'vacancies' || activeTab === 'gigs' ? (
+        ) : activeTab === 'gigs' ? (
           <main className="min-w-0 flex-1 overflow-hidden">
-            <BoardView
-              kind={activeTab === 'vacancies' ? 'vacancy' : 'gig'}
+            <GigsMarketplaceView
               currentUser={currentProfile}
               isGuest={!user}
-              posts={activeTab === 'vacancies' ? vacancyPosts : gigPosts}
+              posts={gigPosts}
               loading={loadingBoardPosts}
-              onSavePost={(payload, existingId) =>
-                handleSaveBoardPost(activeTab === 'vacancies' ? 'vacancy' : 'gig', payload, existingId)
+              onSaveGig={(payload, existingId) => handleSaveBoardPost('gig', payload, existingId)}
+              onDeleteGig={handleDeleteBoardPost}
+              onMessagePoster={handleMessagePoster}
+              onRequireSignIn={() =>
+                openSignInScreen('Sign in or create an account to post a casual gig.')
               }
+            />
+          </main>
+        ) : activeTab === 'vacancies' ? (
+          <main className="min-w-0 flex-1 overflow-hidden">
+            <BoardView
+              kind="vacancy"
+              currentUser={currentProfile}
+              isGuest={!user}
+              posts={vacancyPosts}
+              loading={loadingBoardPosts}
+              onSavePost={(payload, existingId) => handleSaveBoardPost('vacancy', payload, existingId)}
               onDeletePost={handleDeleteBoardPost}
               onMessagePoster={handleMessagePoster}
               onRequireSignIn={() =>
-                openSignInScreen(
-                  `Sign in or create an account to post a ${activeTab === 'vacancies' ? 'vacancy' : 'gig'}.`
-                )
+                openSignInScreen('Sign in or create an account to post a vacancy.')
               }
             />
           </main>

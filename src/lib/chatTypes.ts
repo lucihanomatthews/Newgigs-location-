@@ -184,6 +184,8 @@ export interface BoardPost {
   organization: string;
   location: string;
   pay: string;
+  whenText?: string;
+  images: string[];
   description: string;
   status: 'open' | 'closed';
   createdAt: string;
@@ -206,13 +208,22 @@ export function normalizeBoardPost(
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   if (!title) return null;
 
-  const userId = typeof raw.userId === 'string' ? raw.userId : '';
+  const userId = typeof raw.userId === 'string' ? raw.userId.trim() : '';
+  // Casual gigs must belong to a real user who created them
+  if (kind === 'gig' && !userId) return null;
+
   const pay =
     typeof raw.pay === 'string' && raw.pay.trim()
       ? raw.pay.trim()
       : typeof raw.payLabel === 'string' && raw.payLabel.trim()
         ? raw.payLabel.trim()
-        : '';
+        : typeof raw.payAmount === 'number' && Number.isFinite(raw.payAmount) && raw.payAmount > 0
+          ? `$${raw.payAmount}`
+          : '';
+
+  const images: string[] = Array.isArray(raw.images)
+    ? raw.images.filter((url: unknown): url is string => typeof url === 'string' && url.trim().length > 0)
+    : [];
 
   return {
     id,
@@ -234,6 +245,8 @@ export function normalizeBoardPost(
           : '',
     location: typeof raw.location === 'string' ? raw.location.trim() : '',
     pay,
+    whenText: typeof raw.whenText === 'string' ? raw.whenText.trim() : '',
+    images,
     description: typeof raw.description === 'string' ? raw.description.trim() : '',
     status: raw.status === 'closed' || raw.status === 'filled' ? 'closed' : 'open',
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
