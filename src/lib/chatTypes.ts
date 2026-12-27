@@ -266,7 +266,7 @@ export function normalizeBoardPost(
   };
 }
 
-export type GigRequestStatus = 'pending' | 'accepted' | 'declined';
+export type GigRequestStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
 
 export interface GigRequest {
   id: string;
@@ -284,6 +284,10 @@ export interface GigRequest {
   status: GigRequestStatus;
   destLat?: number;
   destLng?: number;
+  cancelledBy?: string;
+  cancelledByName?: string;
+  cancelReason?: string;
+  cancelledAt?: string;
   createdAt: string;
   updatedAt?: string;
   acceptedAt?: string;
@@ -301,7 +305,13 @@ export function normalizeGigRequest(
 
   const rawStatus = String(raw.status || 'pending').toLowerCase();
   const status: GigRequestStatus =
-    rawStatus === 'accepted' ? 'accepted' : rawStatus === 'declined' ? 'declined' : 'pending';
+    rawStatus === 'accepted'
+      ? 'accepted'
+      : rawStatus === 'declined'
+        ? 'declined'
+        : rawStatus === 'cancelled' || rawStatus === 'canceled'
+          ? 'cancelled'
+          : 'pending';
 
   return {
     id,
@@ -321,6 +331,16 @@ export function normalizeGigRequest(
     status,
     destLat: toFiniteCoord(raw.destLat),
     destLng: toFiniteCoord(raw.destLng),
+    cancelledBy: typeof raw.cancelledBy === 'string' && raw.cancelledBy ? raw.cancelledBy : undefined,
+    cancelledByName:
+      typeof raw.cancelledByName === 'string' && raw.cancelledByName.trim()
+        ? raw.cancelledByName.trim()
+        : undefined,
+    cancelReason:
+      typeof raw.cancelReason === 'string' && raw.cancelReason.trim()
+        ? raw.cancelReason.trim()
+        : undefined,
+    cancelledAt: typeof raw.cancelledAt === 'string' ? raw.cancelledAt : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
     acceptedAt: typeof raw.acceptedAt === 'string' ? raw.acceptedAt : undefined,

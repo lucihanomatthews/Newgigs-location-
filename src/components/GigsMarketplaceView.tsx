@@ -90,6 +90,7 @@ interface GigsMarketplaceViewProps {
   onCancelGigRequest: (requestId: string) => Promise<void>;
   onRespondGigRequest: (request: GigRequest, status: 'accepted' | 'declined') => Promise<void>;
   onOpenNavigation: (request: GigRequest) => void;
+  onRequestCancel: (request: GigRequest) => void;
   onRequireSignIn?: () => void;
 }
 
@@ -106,6 +107,7 @@ export function GigsMarketplaceView({
   onCancelGigRequest,
   onRespondGigRequest,
   onOpenNavigation,
+  onRequestCancel,
   onRequireSignIn,
 }: GigsMarketplaceViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -876,9 +878,11 @@ export function GigsMarketplaceView({
                                       <p className="text-[10px] text-[#65676b]">
                                         {req.status === 'accepted'
                                           ? 'Accepted'
-                                          : req.status === 'declined'
-                                            ? 'Declined'
-                                            : formatConversationTimestamp(req.createdAt)}
+                                          : req.status === 'cancelled'
+                                            ? `Cancelled${req.cancelReason ? `: ${req.cancelReason}` : ''}`
+                                            : req.status === 'declined'
+                                              ? 'Declined'
+                                              : formatConversationTimestamp(req.createdAt)}
                                       </p>
                                     </div>
                                   </div>
@@ -922,17 +926,26 @@ export function GigsMarketplaceView({
                                       </button>
                                     </div>
                                   ) : req.status === 'accepted' ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSelectedGigId(null);
-                                        onOpenNavigation(req);
-                                      }}
-                                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#e7f3ff] px-2.5 text-[11px] font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
-                                    >
-                                      <Navigation className="h-3 w-3" />
-                                      Map
-                                    </button>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedGigId(null);
+                                          onOpenNavigation(req);
+                                        }}
+                                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#e7f3ff] px-2.5 text-[11px] font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
+                                      >
+                                        <Navigation className="h-3 w-3" />
+                                        Map
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onRequestCancel(req)}
+                                        className="inline-flex h-8 items-center rounded-lg bg-red-50 px-2 text-[11px] font-semibold text-red-600 hover:bg-red-100"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
                                   ) : null}
                                 </div>
                               ))}
@@ -981,17 +994,57 @@ export function GigsMarketplaceView({
                     return (
                       <div className="space-y-2">
                         {myReq?.status === 'accepted' ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedGigId(null);
-                              onOpenNavigation(myReq);
-                            }}
-                            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700"
-                          >
-                            <Navigation className="h-4 w-4" />
-                            Open directions map
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedGigId(null);
+                                onOpenNavigation(myReq);
+                              }}
+                              className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700"
+                            >
+                              <Navigation className="h-4 w-4" />
+                              Open directions map
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRequestCancel(myReq)}
+                              className="h-11 shrink-0 rounded-lg bg-red-50 px-3.5 text-xs font-semibold text-red-600 hover:bg-red-100"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : myReq?.status === 'cancelled' ? (
+                          <div className="space-y-2">
+                            <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+                              <span className="font-semibold">
+                                Cancelled by {myReq.cancelledBy === currentUser?.id ? 'you' : myReq.cancelledByName || 'owner'}
+                              </span>
+                              {myReq.cancelReason ? ` · ${myReq.cancelReason}` : ''}
+                            </div>
+                            {selectedGig.status === 'open' && (
+                              <button
+                                type="button"
+                                disabled={requestBusyId === selectedGig.id}
+                                onClick={async () => {
+                                  setRequestBusyId(selectedGig.id);
+                                  try {
+                                    await onRequestGig(selectedGig);
+                                  } finally {
+                                    setRequestBusyId(null);
+                                  }
+                                }}
+                                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#1877f2] px-4 text-xs font-semibold text-white transition hover:bg-[#166fe5] disabled:opacity-60"
+                              >
+                                {requestBusyId === selectedGig.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Navigation className="h-3.5 w-3.5" />
+                                )}
+                                Request again
+                              </button>
+                            )}
+                          </div>
                         ) : myReq?.status === 'pending' ? (
                           <div className="flex items-center gap-2">
                             <div className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#e7f3ff] px-3 text-sm font-semibold text-[#1877f2]">

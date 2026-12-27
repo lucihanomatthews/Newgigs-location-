@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, Building2, Check, Loader2, MessageSquare, Navigation, Zap } from 'lucide-react';
+import {
+  AlertCircle,
+  Bell,
+  Building2,
+  Check,
+  Loader2,
+  MessageSquare,
+  Navigation,
+  Zap,
+} from 'lucide-react';
 import {
   formatConversationTimestamp,
   type BoardPost,
@@ -16,6 +25,7 @@ interface NotificationsViewProps {
   onOpenBoard: (kind: 'vacancy' | 'gig') => void;
   onRespondGigRequest: (request: GigRequest, status: 'accepted' | 'declined') => Promise<void>;
   onOpenNavigation: (request: GigRequest) => void;
+  onRequestCancel: (request: GigRequest) => void;
 }
 
 interface NotificationItem {
@@ -37,6 +47,7 @@ export function NotificationsView({
   onOpenBoard,
   onRespondGigRequest,
   onOpenNavigation,
+  onRequestCancel,
 }: NotificationsViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -51,8 +62,25 @@ export function NotificationsView({
   const acceptedMine = useMemo(
     () =>
       gigRequests
-        .filter((r) => r.requesterId === currentUserId && r.status === 'accepted')
+        .filter(
+          (r) =>
+            (r.requesterId === currentUserId || r.ownerId === currentUserId) &&
+            r.status === 'accepted'
+        )
         .sort((a, b) => (b.acceptedAt || b.createdAt).localeCompare(a.acceptedAt || a.createdAt)),
+    [gigRequests, currentUserId]
+  );
+
+  const cancelledRecent = useMemo(
+    () =>
+      gigRequests
+        .filter(
+          (r) =>
+            (r.requesterId === currentUserId || r.ownerId === currentUserId) &&
+            r.status === 'cancelled'
+        )
+        .sort((a, b) => (b.cancelledAt || b.createdAt).localeCompare(a.cancelledAt || a.createdAt))
+        .slice(0, 8),
     [gigRequests, currentUserId]
   );
 
@@ -88,7 +116,8 @@ export function NotificationsView({
     return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [conversations, boardPosts, onOpenChat, onOpenBoard]);
 
-  const totalCount = pendingIncoming.length + acceptedMine.length + items.length;
+  const totalCount =
+    pendingIncoming.length + acceptedMine.length + cancelledRecent.length + items.length;
 
   return (
     <div className="flex h-full flex-col bg-transparent">
@@ -110,33 +139,78 @@ export function NotificationsView({
             <section className="space-y-2">
               <p className="px-1 text-xs font-semibold text-slate-700">Accepted gigs</p>
               <div className="divide-y divide-slate-200/70 overflow-hidden rounded-2xl border border-emerald-200/80 bg-white/92 backdrop-blur-md">
-                {acceptedMine.map((req) => (
-                  <div
-                    key={req.id}
-                    className="flex items-center justify-between gap-3 bg-emerald-50/55 px-4 py-3"
-                  >
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                        <Navigation className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {req.ownerName} accepted you
-                        </p>
-                        <p className="truncate text-xs text-slate-600">
-                          {req.gigTitle}
-                          {req.gigLocation ? ` · ${req.gigLocation}` : ''}
-                        </p>
+                {acceptedMine.map((req) => {
+                  const isOwner = req.ownerId === currentUserId;
+                  return (
+                    <div
+                      key={req.id}
+                      className="flex flex-wrap items-center justify-between gap-2.5 bg-emerald-50/55 px-4 py-3"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                          <Navigation className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {isOwner ? `Accepted ${req.requesterName}` : `${req.ownerName} accepted you`}
+                          </p>
+                          <p className="truncate text-xs text-slate-600">
+                            {req.gigTitle}
+                            {req.gigLocation ? ` · ${req.gigLocation}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onOpenNavigation(req)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                          {isOwner ? 'Map' : 'Navigate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRequestCancel(req)}
+                          className="inline-flex h-8 items-center rounded-lg bg-red-50 px-2.5 text-xs font-semibold text-red-600 hover:bg-red-100"
+                        >
+                          Cancel
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenNavigation(req)}
-                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      <Navigation className="h-3.5 w-3.5" />
-                      Navigate
-                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Cancelled Navigations with Reason */}
+          {cancelledRecent.length > 0 && (
+            <section className="space-y-2">
+              <p className="px-1 text-xs font-semibold text-slate-700">Cancelled</p>
+              <div className="divide-y divide-slate-200/70 overflow-hidden rounded-2xl border border-red-200/80 bg-white/92 backdrop-blur-md">
+                {cancelledRecent.map((req) => (
+                  <div key={req.id} className="flex items-start gap-3 bg-red-50/40 px-4 py-3">
+                    <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-600">
+                      <AlertCircle className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {req.cancelledBy === currentUserId
+                            ? `You cancelled ${req.gigTitle}`
+                            : `${req.cancelledByName || 'Member'} cancelled ${req.gigTitle}`}
+                        </p>
+                        <span className="shrink-0 text-[11px] text-slate-500 tabular-nums">
+                          {formatConversationTimestamp(req.cancelledAt || req.updatedAt)}
+                        </span>
+                      </div>
+                      {req.cancelReason && (
+                        <p className="mt-0.5 text-xs text-slate-700">
+                          Reason: {req.cancelReason}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -211,7 +285,10 @@ export function NotificationsView({
             </section>
           )}
 
-          {items.length === 0 && pendingIncoming.length === 0 && acceptedMine.length === 0 ? (
+          {items.length === 0 &&
+          pendingIncoming.length === 0 &&
+          acceptedMine.length === 0 &&
+          cancelledRecent.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-white/70 bg-white/82 px-6 py-16 text-center backdrop-blur-md">
               <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-black">
                 <Bell className="h-6 w-6" />

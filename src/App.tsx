@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Building2, MessageSquare, User, Zap } from 'lucide-react';
+import { AlertCircle, Bell, Building2, MessageSquare, User, Zap } from 'lucide-react';
 import { checkSupabaseConnection } from './lib/supabase';
 import { playSound } from './lib/sound';
+import { stopLadyVoice } from './lib/voice';
 import {
   collection,
   db,
@@ -37,6 +38,8 @@ import { ChatListView } from './components/ChatListView';
 import { ChatThreadView } from './components/ChatThreadView';
 import { BoardView } from './components/BoardView';
 import { GigsMarketplaceView } from './components/GigsMarketplaceView';
+import { GigRequestPopup } from './components/GigRequestPopup';
+import { CancelNavModal } from './components/CancelNavModal';
 import { NotificationsView } from './components/NotificationsView';
 import { OsmNavigationMap } from './components/OsmNavigationMap';
 import { ProfileView } from './components/ProfileView';
@@ -73,12 +76,21 @@ export default function App() {
   const [loadingBoardPosts, setLoadingBoardPosts] = useState(true);
   const [gigRequests, setGigRequests] = useState<GigRequest[]>([]);
   const [activeNavRequest, setActiveNavRequest] = useState<GigRequest | null>(null);
+  const [isMapMinimized, setIsMapMinimized] = useState(false);
+  const [cancelTargetRequest, setCancelTargetRequest] = useState<GigRequest | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<GigRequest | null>(null);
+  const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>([]);
 
   const syncedProfileUidRef = useRef<string | null>(null);
   const pendingSignupNameRef = useRef<string>('');
   const markedReadIdsRef = useRef<Set<string>>(new Set());
   const prevRequestStatusRef = useRef<Map<string, string>>(new Map());
   const hydratedRequestsRef = useRef(false);
+  const activeNavRequestIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeNavRequestIdRef.current = activeNavRequest?.id || null;
+  }, [activeNavRequest]);
 
   const verifyConnection = useCallback(async () => {
     setConnStatus('checking');
@@ -130,6 +142,10 @@ export default function App() {
       hydratedRequestsRef.current = false;
       setActivePeerId(null);
       setActiveNavRequest(null);
+      setIsMapMinimized(false);
+      setCancelTargetRequest(null);
+      setCancelNotice(null);
+      setDismissedPopupIds([]);
       setGigRequests([]);
       setOptimisticMessages([]);
       return;
@@ -222,16 +238,31 @@ export default function App() {
           b.createdAt.localeCompare(a.createdAt)
         );
 
-        // Auto-open OpenStreetMap navigation the moment a gig owner accepts the user's request
+        // Auto-open OpenStreetMap navigation when accepted, and notify + close when cancelled by the other party
         if (hydratedRequestsRef.current) {
           for (const req of sortedReqs) {
-            if (req.requesterId === user.uid && req.status === 'accepted') {
-              const prevStatus = prevRequestStatusRef.current.get(req.id);
-              if (prevStatus !== 'accepted') {
-                playSound('success');
-                setActiveNavRequest(req);
-                break;
+            const prevStatus = prevRequestStatusRef.current.get(req.id);
+            if (
+              req.requesterId === user.uid &&
+              req.status === 'accepted' &&
+              prevStatus !== 'accepted'
+            ) {
+              playSound('success');
+              setIsMapMinimized(false);
+              setActiveNavRequest(req);
+            } else if (
+              req.status === 'cancelled' &&
+              prevStatus === 'accepted' &&
+              req.cancelledBy &&
+              req.cancelledBy !== user.uid
+            ) {
+              if (activeNavRequestIdRef.current === req.id) {
+                stopLadyVoice();
+                setActiveNavRequest(null);
+                setIsMapMinimized(false);
               }
+              playSound('tap');
+              setCancelNotice(req);
             }
           }
         } else {
@@ -374,12 +405,20 @@ export default function App() {
     [conversations]
   );
 
-  const pendingIncomingGigRequestsCount = useMemo(
+  const pendingIncomingGigRequests = useMemo(
     () =>
       user
-        ? gigRequests.filter((r) => r.ownerId === user.uid && r.status === 'pending').length
-        : 0,
+        ? gigRequests.filter((r) => r.ownerId === user.uid && r.status === 'pending')
+        : [],
     [gigRequests, user]
+  );
+
+  const pendingIncomingGigRequestsCount = pendingIncomingGigRequests.length;
+
+  const popupGigRequest = useMemo(
+    () =>
+      pendingIncomingGigRequests.find((r) => !dismissedPopupIds.includes(r.id)) || null,
+    [pendingIncomingGigRequests, dismissedPopupIds]
   );
 
   const vacancyPosts = useMemo(
@@ -721,6 +760,46 @@ export default function App() {
     }
   };
 
+  const handleCancelNavigation = async (request: GigRequest, reason: string) => {
+    if (!user || !currentProfile) return;
+    const now = new Date().toISOString();
+    const otherPeerId = user.uid === request.ownerId ? request.requesterId : request.ownerId;
+    const cleanReason = reason.trim();
+
+    await updateDoc(doc(db, 'hireRequests', request.id), {
+      status: 'cancelled',
+      cancelledBy: user.uid,
+      cancelledByName: currentProfile.displayName,
+      cancelReason: cleanReason,
+      cancelledAt: now,
+      updatedAt: now,
+    });
+
+    // Also deliver the cancellation reason directly to the other party's chat thread
+    const msgId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    const conversationId = getConversationId(user.uid, otherPeerId);
+    await setDoc(doc(db, 'hireRequests', msgId), {
+      recordType: 'chat_message',
+      serviceId: conversationId,
+      clientId: user.uid,
+      serviceProviderId: otherPeerId,
+      senderName: currentProfile.displayName,
+      ...(currentProfile.photoURL ? { senderPhotoURL: currentProfile.photoURL } : {}),
+      text: `Cancelled navigation for "${request.gigTitle}". Reason: ${cleanReason}`,
+      status: 'sent',
+      createdAt: now,
+    });
+
+    if (activeNavRequest?.id === request.id) {
+      stopLadyVoice();
+      setActiveNavRequest(null);
+      setIsMapMinimized(false);
+    }
+  };
+
   const handleMessagePoster = (post: BoardPost) => {
     if (!user) {
       openSignInScreen('Sign in or create an account to message this poster.');
@@ -842,7 +921,11 @@ export default function App() {
               onRequestGig={handleRequestGig}
               onCancelGigRequest={handleCancelGigRequest}
               onRespondGigRequest={handleRespondGigRequest}
-              onOpenNavigation={(req) => setActiveNavRequest(req)}
+              onOpenNavigation={(req) => {
+                setIsMapMinimized(false);
+                setActiveNavRequest(req);
+              }}
+              onRequestCancel={(req) => setCancelTargetRequest(req)}
               onRequireSignIn={() =>
                 openSignInScreen('Sign in or create an account to post a casual gig.')
               }
@@ -893,7 +976,11 @@ export default function App() {
                 setActiveTab(kind === 'gig' ? 'gigs' : 'vacancies');
               }}
               onRespondGigRequest={handleRespondGigRequest}
-              onOpenNavigation={(req) => setActiveNavRequest(req)}
+              onOpenNavigation={(req) => {
+                setIsMapMinimized(false);
+                setActiveNavRequest(req);
+              }}
+              onRequestCancel={(req) => setCancelTargetRequest(req)}
             />
           </main>
         ) : (
@@ -1003,8 +1090,25 @@ export default function App() {
       </nav>
     </div>
 
-      {/* Automatic OpenStreetMap Road-Directions Navigation Overlay when Gig Request is Accepted */}
-      {activeNavRequest && (() => {
+      {/* Centered Gig Request Popup for Gig Owners */}
+      {popupGigRequest && (
+        <GigRequestPopup
+          request={popupGigRequest}
+          pendingCount={pendingIncomingGigRequests.length}
+          onAccept={async (req) => {
+            await handleRespondGigRequest(req, 'accepted');
+            setDismissedPopupIds((prev) => [...prev, req.id]);
+          }}
+          onDecline={async (req) => {
+            await handleRespondGigRequest(req, 'declined');
+            setDismissedPopupIds((prev) => [...prev, req.id]);
+          }}
+          onDismiss={() => setDismissedPopupIds((prev) => [...prev, popupGigRequest.id])}
+        />
+      )}
+
+      {/* Automatic OpenStreetMap Road-Directions Navigation Overlay (supports minimize) */}
+      {activeNavRequest && user && (() => {
         const latestGig = boardPosts.find((p) => p.id === activeNavRequest.gigId);
         const destLat =
           typeof latestGig?.destLat === 'number' ? latestGig.destLat : activeNavRequest.destLat;
@@ -1017,19 +1121,74 @@ export default function App() {
         return (
           <OsmNavigationMap
             request={activeNavRequest}
+            currentUserId={user.uid}
+            isMinimized={isMapMinimized}
             destinationOverride={destOverride}
             destinationLabelOverride={latestGig?.location || activeNavRequest.gigLocation}
-            onClose={() => setActiveNavRequest(null)}
-            onMessageOwner={(ownerId) => {
-              setActiveNavRequest(null);
-              if (user && ownerId !== user.uid) {
-                setActivePeerId(ownerId);
+            onToggleMinimize={setIsMapMinimized}
+            onRequestCancel={(req) => setCancelTargetRequest(req)}
+            onMessagePeer={(peerId) => {
+              if (peerId !== user.uid) {
+                setActivePeerId(peerId);
                 setActiveTab('chat');
               }
             }}
           />
         );
       })()}
+
+      {/* Cancel Navigation Reason Modal */}
+      {cancelTargetRequest && user && (
+        <CancelNavModal
+          request={cancelTargetRequest}
+          otherPartyName={
+            user.uid === cancelTargetRequest.ownerId
+              ? cancelTargetRequest.requesterName
+              : cancelTargetRequest.ownerName
+          }
+          onConfirm={(reason) => handleCancelNavigation(cancelTargetRequest, reason)}
+          onClose={() => setCancelTargetRequest(null)}
+        />
+      )}
+
+      {/* Centered Notice when the Other Party Cancels Navigation */}
+      {cancelNotice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation cancelled"
+          className="fixed inset-0 z-[96] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => setCancelNotice(null)}
+        >
+          <div
+            className="w-full max-w-[340px] rounded-2xl bg-white p-5 text-center shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-red-100 text-red-600">
+              <AlertCircle className="h-5 w-5" />
+            </span>
+            <h3 className="text-base font-bold text-[#1c1e21]">Navigation cancelled</h3>
+            <p className="mt-1 text-xs text-[#65676b]">
+              <span className="font-semibold text-[#1c1e21]">
+                {cancelNotice.cancelledByName || 'The other member'}
+              </span>{' '}
+              cancelled <span className="font-semibold text-[#1c1e21]">{cancelNotice.gigTitle}</span>.
+            </p>
+            {cancelNotice.cancelReason && (
+              <div className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-left text-xs font-medium text-red-700">
+                Reason: {cancelNotice.cancelReason}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setCancelNotice(null)}
+              className="mt-4 h-10 w-full rounded-xl bg-black text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

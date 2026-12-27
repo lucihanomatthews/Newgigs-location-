@@ -14,11 +14,15 @@ import {
   Loader2,
   LocateFixed,
   MapPin,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Navigation,
   RefreshCw,
   RotateCcw,
   Search,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -31,14 +35,18 @@ import {
   type RouteStep,
   type TravelMode,
 } from '../lib/osm';
+import { speakLadyCue, stopLadyVoice } from '../lib/voice';
 import type { GigRequest } from '../lib/chatTypes';
 
 interface OsmNavigationMapProps {
   request: GigRequest;
+  currentUserId: string;
+  isMinimized: boolean;
   destinationOverride?: LatLng | null;
   destinationLabelOverride?: string;
-  onClose: () => void;
-  onMessageOwner: (ownerId: string) => void;
+  onToggleMinimize: (minimized: boolean) => void;
+  onRequestCancel: (request: GigRequest) => void;
+  onMessagePeer: (peerId: string) => void;
 }
 
 function haversineMeters(a: LatLng, b: LatLng): number {
@@ -93,10 +101,13 @@ function createDestinationMarkerIcon(): L.DivIcon {
 
 export function OsmNavigationMap({
   request,
+  currentUserId,
+  isMinimized,
   destinationOverride,
   destinationLabelOverride,
-  onClose,
-  onMessageOwner,
+  onToggleMinimize,
+  onRequestCancel,
+  onMessagePeer,
 }: OsmNavigationMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -105,6 +116,12 @@ export function OsmNavigationMap({
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const lastRoutedOriginRef = useRef<LatLng | null>(null);
   const hasFitBoundsRef = useRef(false);
+  const spokenStartRef = useRef(false);
+  const spokenArrivedRef = useRef(false);
+
+  const isOwner = currentUserId === request.ownerId;
+  const otherPeerId = isOwner ? request.requesterId : request.ownerId;
+  const otherPeerName = isOwner ? request.requesterName : request.ownerName;
 
   const initialDest = useMemo<LatLng | null>(() => {
     if (destinationOverride && Number.isFinite(destinationOverride.lat) && Number.isFinite(destinationOverride.lng)) {
@@ -136,10 +153,53 @@ export function OsmNavigationMap({
 
   const [stepsExpanded, setStepsExpanded] = useState(false);
   const [followUser, setFollowUser] = useState(false);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [hasArrived, setHasArrived] = useState(false);
   const [pickingMode, setPickingMode] = useState<'none' | 'origin' | 'destination'>('none');
   const [searchInput, setSearchInput] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchTarget, setSearchTarget] = useState<'origin' | 'destination'>('origin');
+
+  const voiceMutedRef = useRef(voiceMuted);
+  useEffect(() => {
+    voiceMutedRef.current = voiceMuted;
+    if (voiceMuted) stopLadyVoice();
+  }, [voiceMuted]);
+
+  // Speak "Start navigation" once when navigation begins
+  useEffect(() => {
+    if (spokenStartRef.current) return;
+    spokenStartRef.current = true;
+    if (!voiceMutedRef.current) {
+      speakLadyCue('Start navigation');
+    }
+    return () => {
+      stopLadyVoice();
+    };
+  }, [request.id]);
+
+  // Speak "Arrived" once when user reaches within 60m of the destination
+  useEffect(() => {
+    if (!origin || !destination || spokenArrivedRef.current) return;
+    const dist = haversineMeters(origin, destination);
+    if (dist <= 60) {
+      spokenArrivedRef.current = true;
+      setHasArrived(true);
+      if (!voiceMutedRef.current) {
+        speakLadyCue('Arrived');
+      }
+    }
+  }, [origin, destination]);
+
+  // Refresh Leaflet canvas cleanly when restoring from minimized state
+  useEffect(() => {
+    if (!isMinimized && mapRef.current) {
+      const t = setTimeout(() => {
+        mapRef.current?.invalidateSize();
+      }, 120);
+      return () => clearTimeout(t);
+    }
+  }, [isMinimized]);
 
   // Keep refs of pickingMode for Leaflet click handler
   const pickingModeRef = useRef(pickingMode);
@@ -470,49 +530,133 @@ export function OsmNavigationMap({
   const needsManualSearch = gpsStatus === 'error' || destStatus === 'missing';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="OpenStreetMap Navigation"
-      className="fixed inset-0 z-[70] flex flex-col bg-[#e4e6eb]"
-    >
-      {/* Top Accepted Header */}
-      <header className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 py-2.5 shadow-sm backdrop-blur-md sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-            <Navigation className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-bold text-emerald-700">
-              Gig accepted · Navigating to {request.ownerName}
-            </p>
-            <h2 className="truncate text-sm font-bold text-[#1c1e21]">
-              {request.gigTitle}
-              {request.gigPay ? ` · ${request.gigPay}` : ''}
-            </h2>
+    <>
+      {/* Minimized Floating Pill above Bottom Menu Bar */}
+      {isMinimized && (
+        <div className="fixed right-3 bottom-[76px] left-3 z-[65] flex justify-center sm:right-auto sm:left-1/2 sm:-translate-x-1/2">
+          <div className="flex w-full max-w-md items-center gap-2.5 rounded-2xl border border-emerald-200 bg-white/95 px-3 py-2 shadow-xl backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => onToggleMinimize(false)}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                {hasArrived ? <Flag className="h-4 w-4" /> : <Navigation className="h-4 w-4" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-[#1c1e21]">
+                  {hasArrived ? 'Arrived · ' : ''}
+                  {isOwner ? request.gigTitle : `To ${otherPeerName}`}
+                </p>
+                <p className="truncate text-[11px] font-medium text-[#65676b] tabular-nums">
+                  {hasArrived
+                    ? 'You have arrived'
+                    : route
+                      ? `${formatDuration(route.durationSeconds)} · ${formatDistance(route.distanceMeters)}`
+                      : 'Live navigation running...'}
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleMinimize(false)}
+              aria-label="Expand map"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[#e7f3ff] px-2.5 text-[11px] font-semibold text-[#1877f2] hover:bg-[#dbeafe]"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Expand</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onRequestCancel(request)}
+              aria-label="Cancel navigation"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         </div>
+      )}
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => onMessageOwner(request.ownerId)}
-            aria-label="Message gig owner"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#e7f3ff] px-3 text-xs font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
-          >
-            <MessageSquare className="h-4 w-4" />
-            <span className="hidden sm:inline">Message</span>
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close navigation map"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e4e6eb] text-black transition hover:bg-[#d8dadf]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      </header>
+      {/* Full-screen Map Overlay (kept mounted while minimized so GPS & voice stay live) */}
+      <div
+        role="dialog"
+        aria-modal={!isMinimized}
+        aria-hidden={isMinimized}
+        aria-label="OpenStreetMap Navigation"
+        className={`fixed inset-0 z-[70] flex flex-col bg-[#e4e6eb] transition-opacity duration-200 ${
+          isMinimized ? 'pointer-events-none invisible opacity-0' : 'visible opacity-100'
+        }`}
+      >
+        {/* Top Accepted Header */}
+        <header className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 py-2.5 shadow-sm backdrop-blur-md sm:px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+              {hasArrived ? <Flag className="h-4 w-4" /> : <Navigation className="h-4 w-4" />}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-emerald-700">
+                {hasArrived
+                  ? 'Arrived!'
+                  : isOwner
+                    ? `Accepted ${otherPeerName}`
+                    : `Gig accepted · To ${otherPeerName}`}
+              </p>
+              <h2 className="truncate text-sm font-bold text-[#1c1e21]">
+                {request.gigTitle}
+                {request.gigPay ? ` · ${request.gigPay}` : ''}
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setVoiceMuted((prev) => !prev)}
+              aria-label={voiceMuted ? 'Unmute voice' : 'Mute voice'}
+              title={voiceMuted ? 'Unmute voice' : 'Mute voice'}
+              className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
+                voiceMuted
+                  ? 'bg-[#e4e6eb] text-[#65676b]'
+                  : 'bg-[#f0f2f5] text-black hover:bg-[#e4e6eb]'
+              }`}
+            >
+              {voiceMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onToggleMinimize(true);
+                onMessagePeer(otherPeerId);
+              }}
+              aria-label={`Message ${otherPeerName}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#e7f3ff] px-2.5 text-xs font-semibold text-[#1877f2] transition hover:bg-[#dbeafe]"
+            >
+              <MessageSquare className="h-4 w-4" />
+              <span className="hidden sm:inline">Message</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleMinimize(true)}
+              aria-label="Minimize map"
+              title="Minimize map"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#e4e6eb] text-black transition hover:bg-[#d8dadf]"
+            >
+              <Minimize2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onRequestCancel(request)}
+              aria-label="Cancel navigation"
+              title="Cancel navigation"
+              className="inline-flex h-9 items-center gap-1 rounded-lg bg-red-50 px-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-100"
+            >
+              <X className="h-4 w-4" />
+              <span className="hidden sm:inline">Cancel</span>
+            </button>
+          </div>
+        </header>
 
       {/* Map Viewport */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -775,5 +919,6 @@ export function OsmNavigationMap({
         </div>
       </div>
     </div>
+    </>
   );
 }
