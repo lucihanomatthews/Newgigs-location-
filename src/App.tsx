@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare, User, Users } from 'lucide-react';
+import { Briefcase, MessageSquare, User, Users, Zap } from 'lucide-react';
 import { checkSupabaseConnection } from './lib/supabase';
 import {
   collection,
@@ -18,9 +18,12 @@ import {
 } from './lib/supabaseData';
 import {
   getConversationId,
+  normalizeBoardPost,
   normalizeChatMessage,
   normalizeChatUser,
   type AppTab,
+  type BoardPost,
+  type BoardPostKind,
   type ChatMessage,
   type ChatUser,
   type ConversationSummary,
@@ -30,6 +33,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ContactsView } from './components/ContactsView';
 import { ChatListView } from './components/ChatListView';
 import { ChatThreadView } from './components/ChatThreadView';
+import { BoardView } from './components/BoardView';
 import { ProfileView } from './components/ProfileView';
 
 export default function App() {
@@ -58,6 +62,8 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
+  const [boardPosts, setBoardPosts] = useState<BoardPost[]>([]);
+  const [loadingBoardPosts, setLoadingBoardPosts] = useState(true);
 
   const syncedProfileUidRef = useRef<string | null>(null);
   const pendingSignupNameRef = useRef<string>('');
@@ -183,6 +189,38 @@ export default function App() {
     return () => unsub();
   }, [user]);
 
+  // Subscribe live to `services` table for Vacancies & GiGs
+  useEffect(() => {
+    if (!user) {
+      setBoardPosts([]);
+      setLoadingBoardPosts(false);
+      return;
+    }
+    setLoadingBoardPosts(true);
+    const unsub = onSnapshot(
+      collection(db, 'services'),
+      (snap) => {
+        const list: BoardPost[] = [];
+        const seen = new Set<string>();
+        for (const d of snap.docs) {
+          if (seen.has(d.id)) continue;
+          const post = normalizeBoardPost(d.id, d.data());
+          if (post) {
+            seen.add(d.id);
+            list.push(post);
+          }
+        }
+        list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        setBoardPosts(list);
+        setLoadingBoardPosts(false);
+      },
+      () => {
+        setLoadingBoardPosts(false);
+      }
+    );
+    return () => unsub();
+  }, [user]);
+
   // Combine confirmed server messages + pending optimistic messages idempotently
   const allMessages = useMemo(() => {
     const byId = new Map<string, ChatMessage>();
@@ -268,6 +306,16 @@ export default function App() {
   const totalUnreadCount = useMemo(
     () => conversations.reduce((sum, c) => sum + c.unreadCount, 0),
     [conversations]
+  );
+
+  const vacancyPosts = useMemo(
+    () => boardPosts.filter((p) => p.kind === 'vacancy'),
+    [boardPosts]
+  );
+
+  const gigPosts = useMemo(
+    () => boardPosts.filter((p) => p.kind === 'gig'),
+    [boardPosts]
   );
 
   const activeConversationId = useMemo(
@@ -473,6 +521,57 @@ export default function App() {
     );
   };
 
+  const handleSaveBoardPost = async (
+    kind: BoardPostKind,
+    payload: {
+      title: string;
+      organization: string;
+      location: string;
+      pay: string;
+      description: string;
+      status: 'open' | 'closed';
+    },
+    existingId?: string
+  ) => {
+    if (!user || !currentProfile) return;
+    const now = new Date().toISOString();
+    const docId =
+      existingId ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `post_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`);
+
+    await setDoc(
+      doc(db, 'services', docId),
+      {
+        recordType: kind,
+        userId: user.uid,
+        posterName: currentProfile.displayName,
+        posterEmail: currentProfile.email,
+        ...(currentProfile.photoURL ? { posterPhotoURL: currentProfile.photoURL } : {}),
+        title: payload.title,
+        organization: payload.organization,
+        location: payload.location,
+        pay: payload.pay,
+        description: payload.description,
+        status: payload.status,
+        ...(existingId ? {} : { createdAt: now }),
+        updatedAt: now,
+      },
+      { merge: Boolean(existingId) }
+    );
+  };
+
+  const handleDeleteBoardPost = async (postId: string) => {
+    await deleteDoc(doc(db, 'services', postId));
+  };
+
+  const handleMessagePoster = (post: BoardPost) => {
+    if (!post.userId || post.userId === user?.uid) return;
+    setActivePeerId(post.userId);
+    setActiveTab('chat');
+  };
+
   if (!authReady) {
     return (
       <div className="flex h-dvh items-center justify-center bg-[#f6f7f9] text-sm text-slate-500">
@@ -512,6 +611,8 @@ export default function App() {
   const navItems: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'contacts', label: 'Contacts', icon: Users },
     { id: 'chat', label: 'Chat', icon: MessageSquare, badge: totalUnreadCount },
+    { id: 'vacancies', label: 'Vacancies', icon: Briefcase },
+    { id: 'gigs', label: 'GiGs', icon: Zap },
     { id: 'profile', label: 'Profile', icon: User },
   ];
 
@@ -527,6 +628,20 @@ export default function App() {
               authBusy={authBusy}
               onSaveProfile={handleSaveProfile}
               onSignOut={() => void handleSignOut()}
+            />
+          </main>
+        ) : activeTab === 'vacancies' || activeTab === 'gigs' ? (
+          <main className="min-w-0 flex-1 overflow-hidden">
+            <BoardView
+              kind={activeTab === 'vacancies' ? 'vacancy' : 'gig'}
+              currentUser={currentProfile}
+              posts={activeTab === 'vacancies' ? vacancyPosts : gigPosts}
+              loading={loadingBoardPosts}
+              onSavePost={(payload, existingId) =>
+                handleSaveBoardPost(activeTab === 'vacancies' ? 'vacancy' : 'gig', payload, existingId)
+              }
+              onDeletePost={handleDeleteBoardPost}
+              onMessagePoster={handleMessagePoster}
             />
           </main>
         ) : (
@@ -599,14 +714,14 @@ export default function App() {
         )}
       </div>
 
-      {/* Bottom Menu Bar: Contacts · Chat · Profile */}
+      {/* Bottom Menu Bar: Contacts · Chat · Vacancies · GiGs · Profile */}
       <nav
         aria-label="Primary navigation"
         className={`shrink-0 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-safe ${
           hideBottomBarOnMobile ? 'hidden lg:block' : 'block'
         }`}
       >
-        <div className="mx-auto grid h-16 max-w-md grid-cols-3 items-center px-2">
+        <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-1 sm:px-3">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -616,21 +731,25 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl transition-colors ${
-                  active ? 'text-teal-700' : 'text-slate-500 hover:text-slate-800'
+                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-colors text-black ${
+                  active ? 'bg-slate-100' : 'hover:bg-slate-50'
                 }`}
               >
-                <span className="relative flex items-center justify-center">
-                  <Icon className={`h-[22px] w-[22px] ${active ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
+                <span className="relative flex items-center justify-center text-black">
+                  <Icon
+                    className={`h-[21px] w-[21px] text-black ${
+                      active ? 'stroke-[2.4]' : 'stroke-[1.8]'
+                    }`}
+                  />
                   {typeof item.badge === 'number' && item.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-teal-700 px-1 text-[10px] font-bold text-white tabular-nums">
+                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-black px-1 text-[10px] font-bold text-white tabular-nums">
                       {item.badge > 99 ? '99+' : item.badge}
                     </span>
                   )}
                 </span>
                 <span
-                  className={`text-[11px] leading-none tracking-tight ${
-                    active ? 'font-semibold' : 'font-medium'
+                  className={`whitespace-nowrap text-[10px] leading-none tracking-tight text-black sm:text-[11px] ${
+                    active ? 'font-bold' : 'font-medium'
                   }`}
                 >
                   {item.label}

@@ -1,4 +1,4 @@
-export type AppTab = 'contacts' | 'chat' | 'profile';
+export type AppTab = 'contacts' | 'chat' | 'vacancies' | 'gigs' | 'profile';
 
 export interface SavedContact {
   email: string;
@@ -170,3 +170,73 @@ export function normalizeChatMessage(id: string, raw: Record<string, any> | null
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
   };
 }
+
+export type BoardPostKind = 'vacancy' | 'gig';
+
+export interface BoardPost {
+  id: string;
+  kind: BoardPostKind;
+  userId: string;
+  posterName: string;
+  posterEmail?: string;
+  posterPhotoURL?: string;
+  title: string;
+  organization: string;
+  location: string;
+  pay: string;
+  description: string;
+  status: 'open' | 'closed';
+  createdAt: string;
+}
+
+export function normalizeBoardPost(
+  id: string,
+  raw: Record<string, any> | null | undefined
+): BoardPost | null {
+  if (!id || !raw) return null;
+  const rt = String(raw.recordType || '').toLowerCase();
+  let kind: BoardPostKind | null = null;
+  if (rt === 'vacancy') {
+    kind = 'vacancy';
+  } else if (rt === 'gig' || rt === 'casual_gig') {
+    kind = 'gig';
+  }
+  if (!kind) return null;
+
+  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  if (!title) return null;
+
+  const userId = typeof raw.userId === 'string' ? raw.userId : '';
+  const pay =
+    typeof raw.pay === 'string' && raw.pay.trim()
+      ? raw.pay.trim()
+      : typeof raw.payLabel === 'string' && raw.payLabel.trim()
+        ? raw.payLabel.trim()
+        : '';
+
+  return {
+    id,
+    kind,
+    userId,
+    posterName:
+      typeof raw.posterName === 'string' && raw.posterName.trim()
+        ? raw.posterName.trim()
+        : 'Member',
+    posterEmail: typeof raw.posterEmail === 'string' ? raw.posterEmail : undefined,
+    posterPhotoURL:
+      typeof raw.posterPhotoURL === 'string' && raw.posterPhotoURL ? raw.posterPhotoURL : undefined,
+    title,
+    organization:
+      typeof raw.organization === 'string'
+        ? raw.organization.trim()
+        : typeof raw.category === 'string'
+          ? raw.category.trim()
+          : '',
+    location: typeof raw.location === 'string' ? raw.location.trim() : '',
+    pay,
+    description: typeof raw.description === 'string' ? raw.description.trim() : '',
+    status: raw.status === 'closed' || raw.status === 'filled' ? 'closed' : 'open',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+  };
+}
+
