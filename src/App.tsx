@@ -1184,7 +1184,7 @@ export default function App() {
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
       {/* Discreet top bar: incoming requests bubble (left only) */}
-      {(activeTab !== 'profile' || incomingRequests.length > 0) && (
+      {(activeTab === 'gigs' || incomingRequests.length > 0) && (
         <div className="relative z-30 flex shrink-0 items-center justify-between px-4 pt-3">
           <div>
             {incomingRequests.length > 0 && (
@@ -1207,33 +1207,33 @@ export default function App() {
 
       {/* Main content based on activeTab */}
       {activeTab === 'chat' ? (
-        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
-          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <div className="flex items-center gap-2">
-                {activeChatContact && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTapSound(soundEnabled);
-                      setActiveChatContact(null);
-                    }}
-                    className="mr-1 text-xs font-semibold text-slate-700 hover:text-black"
-                  >
-                    &larr; Back
-                  </button>
-                )}
-                <MessageSquare className="h-5 w-5 text-black" />
-                <h2 className="font-display text-sm font-bold text-slate-900">
-                  {activeChatContact ? activeChatContact.name : 'Chat Contacts'}
-                </h2>
-              </div>
+        <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              {activeChatContact && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound(soundEnabled);
+                    setActiveChatContact(null);
+                  }}
+                  className="mr-1 text-xs font-semibold text-slate-700 hover:text-black"
+                >
+                  &larr; Back
+                </button>
+              )}
+              <MessageSquare className="h-5 w-5 text-black" />
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                {activeChatContact ? activeChatContact.name : 'Chat Contacts'}
+              </h2>
             </div>
+          </div>
 
-            {!activeChatContact ? (
-              <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto p-2">
+          {!activeChatContact ? (
+            <div className="flex-1 overflow-y-auto px-4 pt-2 pb-10">
+              <div className="mx-auto w-full max-w-xl divide-y divide-slate-100">
                 {gigOwners.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-slate-500">
+                  <p className="py-12 text-center text-xs text-slate-500">
                     No contacts available yet. Post or apply to a gig to chat!
                   </p>
                 ) : (
@@ -1245,9 +1245,9 @@ export default function App() {
                         playTapSound(soundEnabled);
                         setActiveChatContact(owner);
                       }}
-                      className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:bg-slate-50"
+                      className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-50"
                     >
-                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-slate-900">
+                      <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full bg-slate-900">
                         <OwnerAvatar owner={owner} />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -1258,9 +1258,11 @@ export default function App() {
                   ))
                 )}
               </div>
-            ) : (
-              <div className="flex flex-col h-[340px]">
-                <div className="flex-1 space-y-2.5 overflow-y-auto p-3 bg-slate-50/60">
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col bg-slate-50/60">
+              <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+                <div className="mx-auto w-full max-w-xl space-y-2.5">
                   {chatMessages
                     .filter((m) => m.contactId === activeChatContact.id || m.contactId === 'sample')
                     .map((msg) => (
@@ -1269,77 +1271,79 @@ export default function App() {
                         className={`flex flex-col ${msg.sender === 'me' ? 'items-end' : 'items-start'}`}
                       >
                         <div
-                          className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs shadow-xs ${
+                          className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs shadow-xs ${
                             msg.sender === 'me'
-                              ? 'bg-black text-white rounded-br-xs'
-                              : 'bg-white text-slate-900 border border-slate-200 rounded-bl-xs'
+                              ? 'rounded-br-xs bg-black text-white'
+                              : 'rounded-bl-xs border border-slate-200 bg-white text-slate-900'
                           }`}
                         >
                           {msg.text}
                         </div>
-                        <span className="mt-0.5 text-[9px] text-slate-400 px-1">{msg.time}</span>
+                        <span className="mt-0.5 px-1 text-[9px] text-slate-400">{msg.time}</span>
                       </div>
                     ))}
                 </div>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!chatInput.trim()) return;
-                    playTapSound(soundEnabled);
-                    const newMsg = {
-                      id: String(Date.now()),
-                      contactId: activeChatContact.id,
-                      text: chatInput.trim(),
-                      sender: 'me' as const,
-                      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                    };
-                    setChatMessages((prev) => [...prev, newMsg]);
-                    setChatInput('');
-                  }}
-                  className="flex items-center gap-2 border-t border-slate-100 bg-white p-2.5"
-                >
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!chatInput.trim()) return;
+                  playTapSound(soundEnabled);
+                  const newMsg = {
+                    id: String(Date.now()),
+                    contactId: activeChatContact.id,
+                    text: chatInput.trim(),
+                    sender: 'me' as const,
+                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                  };
+                  setChatMessages((prev) => [...prev, newMsg]);
+                  setChatInput('');
+                }}
+                className="shrink-0 border-t border-slate-100 bg-white px-4 pt-3 pb-6"
+              >
+                <div className="mx-auto flex w-full max-w-xl items-center gap-2">
                   <input
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     placeholder="Type a message..."
-                    className="h-9 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none focus:border-black focus:bg-white"
+                    className="h-10 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none focus:border-black focus:bg-white"
                   />
                   <button
                     type="submit"
-                    className="inline-flex h-9 items-center justify-center rounded-lg bg-black px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+                    className="inline-flex h-10 items-center justify-center rounded-lg bg-black px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
                   >
                     Send
                   </button>
-                </form>
-              </div>
-            )}
-          </div>
+                </div>
+              </form>
+            </div>
+          )}
         </main>
       ) : activeTab === 'notifications' ? (
-        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
-          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <Bell className="h-5 w-5 text-black" />
-                <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
-              </div>
-              {incomingRequests.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTapSound(soundEnabled);
-                    setClearedNotificationIds((prev) => [...prev, ...incomingRequests.map((r) => r.id)]);
-                  }}
-                  className="text-[11px] font-semibold text-slate-600 hover:text-black"
-                >
-                  Clear all
-                </button>
-              )}
+        <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <Bell className="h-5 w-5 text-black" />
+              <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
             </div>
-            <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto p-2">
+            {incomingRequests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  playTapSound(soundEnabled);
+                  setClearedNotificationIds((prev) => [...prev, ...incomingRequests.map((r) => r.id)]);
+                }}
+                className="text-[11px] font-semibold text-slate-600 hover:text-black"
+              >
+                Clear all
+              </button>
+            )}
+          </div>
+          <div className="flex-1 overflow-y-auto px-4 pt-2 pb-10">
+            <div className="mx-auto w-full max-w-xl divide-y divide-slate-100">
               {incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length === 0 && !waitingApp ? (
-                <p className="py-8 text-center text-xs text-slate-500">
+                <p className="py-12 text-center text-xs text-slate-500">
                   No new notification alerts right now.
                 </p>
               ) : (
@@ -1349,7 +1353,7 @@ export default function App() {
                     .map((req) => {
                       const d = req.data || {};
                       return (
-                        <div key={req.id} className="flex items-center justify-between gap-2 p-2.5">
+                        <div key={req.id} className="flex items-center justify-between gap-2 py-3">
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-xs font-bold text-slate-900">
                               Gig Request from {d.clientName || 'Applicant'}
@@ -1382,7 +1386,7 @@ export default function App() {
                       );
                     })}
                   {waitingApp && (
-                    <div className="flex items-center justify-between gap-2 p-2.5">
+                    <div className="flex items-center justify-between gap-2 py-3">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-bold text-slate-900">
                           Waiting for {waitingApp.ownerName}
@@ -1407,16 +1411,16 @@ export default function App() {
           </div>
         </main>
       ) : activeTab === 'settings' ? (
-        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
-          <div className="flex w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200/60 bg-white/95 shadow-md backdrop-blur-md">
-            <div className="border-b border-slate-100 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <Settings className="h-5 w-5 text-black" />
-                <h2 className="font-display text-sm font-bold text-slate-900">Settings</h2>
-              </div>
+        <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+          <div className="shrink-0 border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <Settings className="h-5 w-5 text-black" />
+              <h2 className="font-display text-sm font-bold text-slate-900">Settings</h2>
             </div>
-            <div className="space-y-4 p-4">
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3">
+          </div>
+          <div className="flex-1 overflow-y-auto px-5 pt-5 pb-10">
+            <div className="mx-auto w-full max-w-xl space-y-4">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                 <div>
                   <p className="text-xs font-bold text-slate-900">Sound effects</p>
                   <p className="text-[11px] text-slate-500">Play click sound on interaction</p>
@@ -1438,7 +1442,7 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                 <div>
                   <p className="text-xs font-bold text-slate-900">Profile type</p>
                   <p className="text-[11px] text-slate-500 capitalize">
@@ -1463,7 +1467,7 @@ export default function App() {
                   playTapSound(soundEnabled);
                   void handleExit();
                 }}
-                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-red-600 text-xs font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-60"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-red-600 text-xs font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-60"
               >
                 <LogOut className="h-4 w-4" />
                 {user ? 'Sign out' : 'Exit admin'}
