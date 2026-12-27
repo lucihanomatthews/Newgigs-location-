@@ -1181,27 +1181,29 @@ export default function App() {
   const ringRadius = 112;
 
   return (
-    <div className="relative flex h-dvh flex-col bg-slate-100 text-slate-900">
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
       {/* Discreet top bar: incoming requests bubble (left only) */}
-      <div className="relative z-10 flex shrink-0 items-center justify-between px-4 pt-3">
-        <div>
-          {incomingRequests.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setIncomingOpen(true)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-black px-3 text-[11px] font-semibold text-white shadow-sm transition hover:bg-slate-800"
-            >
-              <Bell className="h-3.5 w-3.5" />
-              <span className="tabular-nums">
-                {incomingRequests.length}{' '}
-                {incomingRequests.length === 1 ? 'request' : 'requests'}
-              </span>
-            </button>
-          )}
+      {(activeTab !== 'profile' || incomingRequests.length > 0) && (
+        <div className="relative z-30 flex shrink-0 items-center justify-between px-4 pt-3">
+          <div>
+            {incomingRequests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setIncomingOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-black px-3 text-[11px] font-semibold text-white shadow-sm transition hover:bg-slate-800"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                <span className="tabular-nums">
+                  {incomingRequests.length}{' '}
+                  {incomingRequests.length === 1 ? 'request' : 'requests'}
+                </span>
+              </button>
+            )}
+          </div>
+          <div />
         </div>
-        <div />
-      </div>
+      )}
 
       {/* Main content based on activeTab */}
       {activeTab === 'chat' ? (
@@ -1470,7 +1472,7 @@ export default function App() {
           </div>
         </main>
       ) : activeTab === 'profile' ? (
-        <main className="fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-20 flex flex-col overflow-hidden bg-white">
+        <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
           {profileType === 'seeker' ? (
             <SeekerProfileCard
               initialProfile={resolvedSeekerProfile}
