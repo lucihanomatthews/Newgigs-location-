@@ -26,6 +26,7 @@ export interface NearbyGigItem {
   lat?: number;
   lng?: number;
   distanceKm?: number;
+  createdAt?: string;
 }
 
 interface NearbyGigsSheetProps {
@@ -39,6 +40,7 @@ interface NearbyGigsSheetProps {
   canManageGigs?: boolean;
   appliedServiceIds: Set<string>;
   onApply: (gig: NearbyGigItem, note: string) => Promise<void>;
+  onViewGigDetails?: (gig: NearbyGigItem) => void;
   onEditGig?: (gig: NearbyGigItem) => void;
   onDeleteGig?: (gigId: string) => Promise<void> | void;
   isOpen: boolean;
@@ -123,6 +125,7 @@ export function NearbyGigsSheet({
   canManageGigs = false,
   appliedServiceIds,
   onApply,
+  onViewGigDetails,
   onEditGig,
   onDeleteGig,
   isOpen,
@@ -237,6 +240,7 @@ export function NearbyGigsSheet({
         lat: coords?.lat,
         lng: coords?.lng,
         distanceKm,
+        createdAt: typeof d.createdAt === 'string' ? d.createdAt : undefined,
       });
     }
 
@@ -681,9 +685,14 @@ export function NearbyGigsSheet({
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveGigId(gig.id);
-                          setFeedback(null);
-                          setNote('');
+                          if (onViewGigDetails) {
+                            onPlaySound?.();
+                            onViewGigDetails(gig);
+                          } else {
+                            setActiveGigId(gig.id);
+                            setFeedback(null);
+                            setNote('');
+                          }
                         }}
                         className="min-w-0 text-left"
                       >
@@ -717,9 +726,14 @@ export function NearbyGigsSheet({
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveGigId(gig.id);
-                          setFeedback(null);
-                          setNote('');
+                          if (onViewGigDetails) {
+                            onPlaySound?.();
+                            onViewGigDetails(gig);
+                          } else {
+                            setActiveGigId(gig.id);
+                            setFeedback(null);
+                            setNote('');
+                          }
                         }}
                         className="inline-flex h-7 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
                       >

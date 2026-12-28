@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Briefcase, Building2, Check, Eye, EyeOff, Loader2, LogOut, Maximize2, MessageSquare, Plus, Search, Settings, ShieldCheck, User, X, Zap } from 'lucide-react';
+import { Bell, Briefcase, Building2, Check, Copy, Eye, EyeOff, Loader2, LogOut, Mail, Maximize2, MessageSquare, Plus, Search, Settings, Share2, ShieldCheck, User, X, Zap } from 'lucide-react';
 import {
   addDoc,
   collection,
@@ -25,6 +25,7 @@ import {
   type NavigationTarget,
 } from './components/UserAvatarOsmMap';
 import { NearbyGigsSheet, type NearbyGigItem } from './components/NearbyGigsSheet';
+import { GigDetailFullScreen } from './components/GigDetailFullScreen';
 import { CreateGigModal, type EditableGigData, type NewGigPayload } from './components/CreateGigModal';
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
 import { AvatarPickerModal } from './components/AvatarPickerModal';
@@ -280,6 +281,7 @@ export default function App() {
   >([]);
   const [createGigOpen, setCreateGigOpen] = useState(false);
   const [editingGig, setEditingGig] = useState<EditableGigData | null>(null);
+  const [fullScreenGig, setFullScreenGig] = useState<NearbyGigItem | null>(null);
   const [gigNotice, setGigNotice] = useState<string | null>(null);
   const [userCurrency, setUserCurrency] = useState<UserCurrencyInfo>(() => detectUserCurrency());
   const [waitingApp, setWaitingApp] = useState<PendingApplication | null>(null);
@@ -289,7 +291,7 @@ export default function App() {
   const [incomingOpen, setIncomingOpen] = useState(false);
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'chat' | 'notifications' | 'gigs' | 'settings' | 'profile'>('gigs');
+  const [activeTab, setActiveTab] = useState<'chat' | 'notifications' | 'gigs' | 'settings' | 'profile' | null>('gigs');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
   const [profileType, setProfileType] = useState<ProfileType | null>(() => loadProfileType());
   const [profileTypePromptOpen, setProfileTypePromptOpen] = useState(true);
@@ -301,12 +303,29 @@ export default function App() {
   ]);
   const [chatInput, setChatInput] = useState('');
   const [clearedNotificationIds, setClearedNotificationIds] = useState<string[]>([]);
+  const [referralAudience, setReferralAudience] = useState<'all' | 'user' | 'business'>('all');
+  const [referralCopied, setReferralCopied] = useState(false);
   const [savedSeekerProfile, setSavedSeekerProfile] = useState<SeekerProfileData | null>(() =>
     loadLocalSeekerProfile('guest_admin')
   );
   const [savedBusinessProfile, setSavedBusinessProfile] = useState<BusinessProfileData | null>(() =>
     loadLocalBusinessProfile('guest_admin')
   );
+
+  // Capture incoming ?ref=...&invite=... parameters if someone joined via a referral link
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const ref = params.get('ref')?.trim();
+      const invite = params.get('invite')?.trim();
+      if (ref) {
+        localStorage.setItem('casually_referred_by', ref);
+      }
+      if (invite === 'seeker' || invite === 'business') {
+        localStorage.setItem('casually_referred_invite_type', invite);
+      }
+    } catch {}
+  }, []);
 
   const handleSelectProfileType = (chosen: ProfileType) => {
     playTapSound(soundEnabled);
@@ -599,6 +618,24 @@ export default function App() {
   };
 
   const currentApplicantId = user?.uid || 'guest_admin';
+
+  useEffect(() => {
+    if (!isEntered || !user?.uid) return;
+    try {
+      const referrerId = localStorage.getItem('casually_referred_by')?.trim();
+      const recordedFor = localStorage.getItem('casually_pending_ref_recorded')?.trim();
+      if (!referrerId || referrerId === user.uid || recordedFor === user.uid) return;
+      localStorage.setItem('casually_pending_ref_recorded', user.uid);
+      const inviteType = localStorage.getItem('casually_referred_invite_type') || 'all';
+      void addDoc(collection(db, 'referrals'), {
+        referrerId,
+        referredUserId: user.uid,
+        inviteType,
+        status: 'joined',
+        createdAt: new Date().toISOString(),
+      });
+    } catch {}
+  }, [isEntered, user?.uid]);
 
   const otherUsersOnMap = useMemo<MapUserMarkerItem[]>(() => {
     return userRows
@@ -1156,6 +1193,8 @@ export default function App() {
       setIncomingOpen(false);
       setAvatarModalOpen(false);
       setCreateGigOpen(false);
+      setEditingGig(null);
+      setFullScreenGig(null);
       setActiveTab('gigs');
       setGigNotice(null);
       setSelectedTrade('');
@@ -1642,6 +1681,235 @@ export default function App() {
                 </button>
               </div>
 
+              {(() => {
+                const origin =
+                  typeof window !== 'undefined' ? window.location.origin : 'https://casually.app';
+                const query =
+                  referralAudience === 'user'
+                    ? `?ref=${encodeURIComponent(currentApplicantId)}&invite=seeker`
+                    : referralAudience === 'business'
+                      ? `?ref=${encodeURIComponent(currentApplicantId)}&invite=business`
+                      : `?ref=${encodeURIComponent(currentApplicantId)}`;
+                const referralLink = `${origin}/${query}`;
+                const inviteText =
+                  referralAudience === 'business'
+                    ? 'Join Casually for Business! Post local gigs and connect with workers nearby:'
+                    : referralAudience === 'user'
+                      ? 'Join me on Casually! Create your seeker profile and find casual gigs nearby:'
+                      : 'Join me on Casually! Find local casual gigs or invite your business to post services:';
+
+                const socialPlatforms = [
+                  {
+                    id: 'whatsapp',
+                    name: 'WhatsApp',
+                    href: `https://wa.me/?text=${encodeURIComponent(`${inviteText} ${referralLink}`)}`,
+                    bg: 'bg-[#25D366] text-white hover:brightness-95',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+                        <path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.47 0 .11 5.36.11 11.95c0 2.11.55 4.16 1.6 5.98L0 24l6.22-1.63a11.9 11.9 0 0 0 5.84 1.49h.01c6.59 0 11.95-5.36 11.95-11.95 0-3.19-1.24-6.19-3.5-8.43Zm-8.46 18.37h-.01a9.9 9.9 0 0 1-5.05-1.38l-.36-.22-3.69.97.99-3.6-.24-.37a9.89 9.89 0 0 1-1.52-5.29c0-5.46 4.44-9.9 9.91-9.9 2.65 0 5.13 1.03 7 2.9a9.84 9.84 0 0 1 2.9 7c0 5.47-4.44 9.9-9.93 9.9Zm5.43-7.42c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15s-.77.97-.94 1.17c-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37s-1.05 1.02-1.05 2.49 1.07 2.89 1.22 3.09c.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.72.23 1.37.2 1.88.12.57-.08 1.76-.72 2.01-1.41.25-.7.25-1.3.17-1.42-.07-.12-.27-.2-.57-.35Z" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: 'facebook',
+                    name: 'Facebook',
+                    href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+                      referralLink
+                    )}&quote=${encodeURIComponent(inviteText)}`,
+                    bg: 'bg-[#1877F2] text-white hover:brightness-95',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+                        <path d="M22.675 0H1.325C.593 0 0 .593 0 1.325v21.351C0 23.407.593 24 1.325 24H12.82v-9.294H9.692v-3.622h3.128V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.795.715-1.795 1.763v2.313h3.587l-.467 3.622h-3.12V24h6.116c.73 0 1.323-.593 1.323-1.325V1.325C24 .593 23.407 0 22.675 0Z" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: 'x',
+                    name: 'X',
+                    href: `https://twitter.com/intent/tweet?text=${encodeURIComponent(
+                      inviteText
+                    )}&url=${encodeURIComponent(referralLink)}`,
+                    bg: 'bg-black text-white hover:bg-slate-800',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+                        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: 'linkedin',
+                    name: 'LinkedIn',
+                    href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(
+                      referralLink
+                    )}`,
+                    bg: 'bg-[#0A66C2] text-white hover:brightness-95',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+                        <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 1 1 0-4.125 2.062 2.062 0 0 1 0 4.125zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: 'telegram',
+                    name: 'Telegram',
+                    href: `https://t.me/share/url?url=${encodeURIComponent(
+                      referralLink
+                    )}&text=${encodeURIComponent(inviteText)}`,
+                    bg: 'bg-[#229ED9] text-white hover:brightness-95',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+                        <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    id: 'email',
+                    name: 'Email',
+                    href: `mailto:?subject=${encodeURIComponent(
+                      'Join Casually'
+                    )}&body=${encodeURIComponent(`${inviteText}\n\n${referralLink}`)}`,
+                    bg: 'bg-slate-700 text-white hover:bg-slate-800',
+                    icon: <Mail className="h-4 w-4" />,
+                  },
+                ];
+
+                const handleCopyReferral = async () => {
+                  playTapSound(soundEnabled);
+                  try {
+                    await navigator.clipboard.writeText(referralLink);
+                    setReferralCopied(true);
+                    setTimeout(() => setReferralCopied(false), 2200);
+                  } catch {}
+                };
+
+                const handleNativeShare = async () => {
+                  playTapSound(soundEnabled);
+                  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                    try {
+                      await navigator.share({
+                        title: 'Join Casually',
+                        text: inviteText,
+                        url: referralLink,
+                      });
+                    } catch {}
+                  }
+                };
+
+                return (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          Referral link &amp; invites
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Share your link on social media to invite users or businesses to join
+                        </p>
+                      </div>
+                      {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleNativeShare()}
+                          aria-label="Share referral link"
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-900 hover:bg-slate-100"
+                        >
+                          <Share2 className="h-3 w-3" />
+                          Share
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Invite target selector */}
+                    <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-200/70 p-1">
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          { id: 'user', label: 'Invite Users' },
+                          { id: 'business', label: 'Invite Businesses' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            playTapSound(soundEnabled);
+                            setReferralAudience(opt.id);
+                          }}
+                          className={`rounded-md py-1 text-[11px] font-semibold transition ${
+                            referralAudience === opt.id
+                              ? 'bg-white text-black shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Exact Referral Link + Copy */}
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        readOnly
+                        value={referralLink}
+                        aria-label="Your referral link"
+                        onFocus={(e) => e.currentTarget.select()}
+                        className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-[11px] text-slate-800 outline-none focus:border-black"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyReferral()}
+                        className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-3 text-[11px] font-semibold text-white transition ${
+                          referralCopied ? 'bg-emerald-600' : 'bg-black hover:bg-slate-800'
+                        }`}
+                      >
+                        {referralCopied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Social Media Icons linking directly with the exact referral link */}
+                    <div>
+                      <p className="mb-2 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                        Share on Social Media
+                      </p>
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                        {socialPlatforms.map((platform) => (
+                          <a
+                            key={platform.id}
+                            href={platform.href}
+                            target={platform.id === 'email' ? undefined : '_blank'}
+                            rel={platform.id === 'email' ? undefined : 'noopener noreferrer'}
+                            onClick={() => playTapSound(soundEnabled)}
+                            aria-label={`Invite via ${platform.name}`}
+                            title={`Share referral link on ${platform.name}`}
+                            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white py-2.5 transition hover:border-slate-300 hover:shadow-xs active:scale-95"
+                          >
+                            <span
+                              className={`flex h-8 w-8 items-center justify-center rounded-full shadow-2xs transition ${platform.bg}`}
+                            >
+                              {platform.icon}
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-700">
+                              {platform.name}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <button
                 type="button"
                 disabled={busy}
@@ -1738,12 +2006,18 @@ export default function App() {
             type="button"
             onClick={() => {
               playTapSound(soundEnabled);
-              setActiveTab('chat');
-              setActiveChatContact(null);
+              if (activeTab === 'chat') {
+                setActiveTab(null);
+                setActiveChatContact(null);
+              } else {
+                setActiveTab('chat');
+                setActiveChatContact(null);
+              }
             }}
             aria-label="Chat"
+            aria-pressed={activeTab === 'chat'}
             className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'chat' ? 'font-bold' : ''
+              activeTab === 'chat' ? 'bg-slate-100 font-bold' : ''
             }`}
           >
             <MessageSquare className="h-5 w-5 text-black" />
@@ -1754,11 +2028,12 @@ export default function App() {
             type="button"
             onClick={() => {
               playTapSound(soundEnabled);
-              setActiveTab('notifications');
+              setActiveTab((prev) => (prev === 'notifications' ? null : 'notifications'));
             }}
             aria-label="Notifications"
+            aria-pressed={activeTab === 'notifications'}
             className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'notifications' ? 'font-bold' : ''
+              activeTab === 'notifications' ? 'bg-slate-100 font-bold' : ''
             }`}
           >
             <Bell className="h-5 w-5 text-black" />
@@ -1769,23 +2044,27 @@ export default function App() {
             type="button"
             onClick={() => {
               playTapSound(soundEnabled);
+              if (activeTab === 'gigs' && mapOpen) {
+                setMapOpen(false);
+                setGigsOpen(false);
+                setGigsMinimized(false);
+                setActiveTab(null);
+                return;
+              }
               if (!selectedLocation) {
                 const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
                 setSelectedLocation(defaultLoc);
                 saveLockedLocation(defaultLoc);
               }
-              if (activeTab === 'gigs' && mapOpen && gigsOpen && !gigsMinimized) {
-                setGigsMinimized(true);
-              } else {
-                setActiveTab('gigs');
-                setMapOpen(true);
-                setGigsOpen(true);
-                setGigsMinimized(false);
-              }
+              setActiveTab('gigs');
+              setMapOpen(true);
+              setGigsOpen(true);
+              setGigsMinimized(false);
             }}
             aria-label="GiGs"
+            aria-pressed={activeTab === 'gigs' && mapOpen}
             className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'gigs' ? 'font-bold' : ''
+              activeTab === 'gigs' ? 'bg-slate-100 font-bold' : ''
             }`}
           >
             <Zap className="h-5 w-5 text-black" />
@@ -1796,11 +2075,12 @@ export default function App() {
             type="button"
             onClick={() => {
               playTapSound(soundEnabled);
-              setActiveTab('settings');
+              setActiveTab((prev) => (prev === 'settings' ? null : 'settings'));
             }}
             aria-label="Settings"
+            aria-pressed={activeTab === 'settings'}
             className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'settings' ? 'font-bold' : ''
+              activeTab === 'settings' ? 'bg-slate-100 font-bold' : ''
             }`}
           >
             <Settings className="h-5 w-5 text-black" />
@@ -1811,11 +2091,12 @@ export default function App() {
             type="button"
             onClick={() => {
               playTapSound(soundEnabled);
-              setActiveTab('profile');
+              setActiveTab((prev) => (prev === 'profile' ? null : 'profile'));
             }}
             aria-label="Profile"
+            aria-pressed={activeTab === 'profile'}
             className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'profile' ? 'font-bold' : ''
+              activeTab === 'profile' ? 'bg-slate-100 font-bold' : ''
             }`}
           >
             <User className="h-5 w-5 text-black" />
@@ -1843,6 +2124,7 @@ export default function App() {
               setUserCurrency(currencyFromCountryCode(finalLoc.countryCode, true));
             }
             setPopupOpen(false);
+            setActiveTab('gigs');
             setMapOpen(true);
             setGigsOpen(true);
             setGigsMinimized(false);
@@ -1867,9 +2149,26 @@ export default function App() {
           otherUsers={otherUsersOnMap}
           onExactLocationDetected={handleExactLocationDetected}
           onSelectGig={(gig) => {
-            setFocusTarget({ lat: gig.lat, lng: gig.lng, label: gig.title, nonce: Date.now() });
-            setGigsOpen(true);
-            setGigsMinimized(false);
+            const rawRow = serviceRows.find((r) => r.id === gig.id);
+            const rawData = rawRow?.data || {};
+            setFullScreenGig({
+              id: gig.id,
+              ownerId: gig.ownerId || '',
+              ownerName: gig.ownerName,
+              ownerPhotoURL: gig.ownerPhotoURL,
+              title: gig.title,
+              description:
+                gig.description ||
+                (typeof rawData.description === 'string' ? rawData.description : '') ||
+                '',
+              category: gig.category,
+              rawPrice: gig.rawPrice,
+              priceLabel: gig.priceLabel || '',
+              locationLabel: gig.locationLabel || '',
+              lat: gig.lat,
+              lng: gig.lng,
+              createdAt: typeof rawData.createdAt === 'string' ? rawData.createdAt : undefined,
+            });
           }}
           onEditGig={(gig) => handleOpenEditGigById(gig.id)}
           onDeleteGig={handleDeleteGig}
@@ -1895,6 +2194,7 @@ export default function App() {
           canManageGigs={profileType === 'business'}
           appliedServiceIds={appliedServiceIds}
           onApply={handleApplyToGig}
+          onViewGigDetails={(gig) => setFullScreenGig(gig)}
           onEditGig={(gig) => handleOpenEditGigById(gig.id)}
           onDeleteGig={handleDeleteGig}
           isOpen={!gigsMinimized}
@@ -1908,6 +2208,127 @@ export default function App() {
           }}
         />
       )}
+
+      {fullScreenGig && (() => {
+        const liveRow = serviceRows.find((r) => r.id === fullScreenGig.id);
+        const liveData = liveRow?.data;
+        const liveCoords = liveData
+          ? extractGigCoords(liveData) || geocodedGigCoords[fullScreenGig.id]
+          : null;
+        const liveRawPrice = liveData
+          ? liveData.price ?? liveData.rate ?? liveData.pay ?? liveData.amount ?? liveData.budget
+          : undefined;
+        const resolvedGig: NearbyGigItem = liveData
+          ? {
+              ...fullScreenGig,
+              title:
+                (typeof liveData.title === 'string' && liveData.title.trim()) ||
+                (typeof liveData.serviceName === 'string' && liveData.serviceName.trim()) ||
+                fullScreenGig.title,
+              description:
+                (typeof liveData.description === 'string' && liveData.description.trim()) ||
+                (typeof liveData.details === 'string' && liveData.details.trim()) ||
+                '',
+              category:
+                (typeof liveData.category === 'string' && liveData.category.trim()) ||
+                (typeof liveData.trade === 'string' && liveData.trade.trim()) ||
+                fullScreenGig.category,
+              priceLabel: formatGigPrice(liveRawPrice, userCurrency) || fullScreenGig.priceLabel,
+              locationLabel:
+                (typeof liveData.locationLabel === 'string' && liveData.locationLabel.trim()) ||
+                (typeof liveData.locationName === 'string' && liveData.locationName.trim()) ||
+                fullScreenGig.locationLabel,
+              lat: liveCoords?.lat ?? fullScreenGig.lat,
+              lng: liveCoords?.lng ?? fullScreenGig.lng,
+              createdAt:
+                typeof liveData.createdAt === 'string'
+                  ? liveData.createdAt
+                  : fullScreenGig.createdAt,
+            }
+          : fullScreenGig;
+
+        const baseOwnerData = resolvedGig.ownerId
+          ? userRows.find((r) => r.id === resolvedGig.ownerId)?.data
+          : undefined;
+        const ownerData =
+          resolvedGig.ownerId && resolvedGig.ownerId === currentApplicantId
+            ? {
+                ...(baseOwnerData || {}),
+                ...(profileType === 'business'
+                  ? { businessProfile: resolvedBusinessProfile }
+                  : { seekerProfile: resolvedSeekerProfile }),
+              }
+            : baseOwnerData;
+
+        return (
+          <GigDetailFullScreen
+            gig={resolvedGig}
+            ownerData={ownerData}
+            isApplied={appliedServiceIds.has(resolvedGig.id)}
+            canManage={
+              Boolean(
+                profileType === 'business' &&
+                  currentApplicantId &&
+                  resolvedGig.ownerId === currentApplicantId
+              )
+            }
+            onClose={() => setFullScreenGig(null)}
+            onPlaySound={() => playTapSound(soundEnabled)}
+            onApply={async (g, note) => {
+              await handleApplyToGig(g, note);
+              setFullScreenGig(null);
+            }}
+            onEdit={(g) => handleOpenEditGigById(g.id)}
+            onDelete={async (gid) => {
+              await handleDeleteGig(gid);
+              setFullScreenGig(null);
+            }}
+            onViewOnMap={async (g) => {
+              const label = g.locationLabel ? `${g.title} · ${g.locationLabel}` : g.title;
+              let lat = g.lat;
+              let lng = g.lng;
+              if (
+                (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) &&
+                g.locationLabel.trim()
+              ) {
+                try {
+                  const res = await fetch(
+                    `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(
+                      g.locationLabel.trim()
+                    )}`,
+                    { headers: { Accept: 'application/json' } }
+                  );
+                  if (res.ok) {
+                    const items = await res.json();
+                    if (Array.isArray(items) && items[0]) {
+                      const pLat = Number(items[0].lat);
+                      const pLng = Number(items[0].lon);
+                      if (Number.isFinite(pLat) && Number.isFinite(pLng)) {
+                        lat = pLat;
+                        lng = pLng;
+                      }
+                    }
+                  }
+                } catch {}
+              }
+              const targetLat =
+                typeof lat === 'number' && Number.isFinite(lat) && (lat !== 0 || lng !== 0)
+                  ? lat
+                  : selectedLocation?.lat || 51.5074;
+              const targetLng =
+                typeof lng === 'number' && Number.isFinite(lng) && (lat !== 0 || lng !== 0)
+                  ? lng
+                  : selectedLocation?.lng || -0.1278;
+
+              setFullScreenGig(null);
+              setActiveTab('gigs');
+              setMapOpen(true);
+              setGigsMinimized(true);
+              setFocusTarget({ lat: targetLat, lng: targetLng, label, nonce: Date.now() });
+            }}
+          />
+        );
+      })()}
 
       {/* Startup pop-up after 5s name display: choose Seeker or Business profile */}
       {profileTypePromptOpen && (

@@ -1217,6 +1217,20 @@ export function UserAvatarOsmMap({
                 </button>
               </div>
               <div className="mt-3 flex items-center gap-2">
+                {onSelectGig && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedOwnMapGig;
+                      setSelectedOwnMapGig(null);
+                      setConfirmDeleteId(null);
+                      onSelectGig(target);
+                    }}
+                    className="inline-flex h-8 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 hover:bg-slate-50"
+                  >
+                    View
+                  </button>
+                )}
                 {onEditGig && (
                   <button
                     type="button"
