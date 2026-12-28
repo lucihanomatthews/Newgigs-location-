@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { SelectedLocation } from './GigTradeLocationPopup';
@@ -35,10 +36,14 @@ export interface NavigationTarget {
 
 export interface CasualGigMarkerItem {
   id: string;
+  ownerId?: string;
   title: string;
+  description?: string;
+  rawPrice?: string;
   price?: number;
   currency?: string;
   priceLabel?: string;
+  locationLabel?: string;
   lat: number;
   lng: number;
   ownerName: string;
@@ -51,6 +56,8 @@ interface UserAvatarOsmMapProps {
   initialLocation: SelectedLocation;
   userName: string;
   userPhotoURL?: string;
+  currentUserId?: string;
+  canManageGigs?: boolean;
   isMinimized?: boolean;
   onMinimize?: () => void;
   onChangeTrade: () => void;
@@ -61,6 +68,8 @@ interface UserAvatarOsmMapProps {
   onStopNavigation?: () => void;
   casualGigs?: CasualGigMarkerItem[];
   onSelectGig?: (gig: CasualGigMarkerItem) => void;
+  onEditGig?: (gig: CasualGigMarkerItem) => void;
+  onDeleteGig?: (gigId: string) => Promise<void> | void;
 }
 
 function isSafeImageUrl(url?: string): string | null {
@@ -199,6 +208,8 @@ export function UserAvatarOsmMap({
   initialLocation,
   userName,
   userPhotoURL,
+  currentUserId = '',
+  canManageGigs = false,
   isMinimized = false,
   onChangeTrade,
   hideBottomPill = false,
@@ -207,6 +218,8 @@ export function UserAvatarOsmMap({
   onStopNavigation,
   casualGigs = [],
   onSelectGig,
+  onEditGig,
+  onDeleteGig,
 }: UserAvatarOsmMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -221,6 +234,23 @@ export function UserAvatarOsmMap({
 
   const [mapStyle, setMapStyle] = useState<'street' | 'satellite'>('street');
   const [pillImgFailed, setPillImgFailed] = useState(false);
+  const [selectedOwnMapGig, setSelectedOwnMapGig] = useState<CasualGigMarkerItem | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingGigId, setDeletingGigId] = useState<string | null>(null);
+
+  const canManageRef = useRef({ canManageGigs, currentUserId });
+  canManageRef.current = { canManageGigs, currentUserId };
+
+  useEffect(() => {
+    if (!selectedOwnMapGig) return;
+    const latest = casualGigs.find((g) => g.id === selectedOwnMapGig.id);
+    if (!latest) {
+      setSelectedOwnMapGig(null);
+      setConfirmDeleteId(null);
+    } else if (latest !== selectedOwnMapGig) {
+      setSelectedOwnMapGig(latest);
+    }
+  }, [casualGigs, selectedOwnMapGig]);
 
   // Navigation route state
   const [routeSummary, setRouteSummary] = useState<{
@@ -520,6 +550,14 @@ export function UserAvatarOsmMap({
       const m = L.marker([gig.lat, gig.lng], { icon });
       m.bindTooltip(priceStr ? `${gig.title} (${priceStr}) by ${gig.ownerName}` : `${gig.title} by ${gig.ownerName}`, { direction: 'top', offset: [0, -34] });
       m.on('click', () => {
+        const { canManageGigs: canManage, currentUserId: uid } = canManageRef.current;
+        if (canManage && gig.ownerId && uid && gig.ownerId === uid) {
+          setConfirmDeleteId(null);
+          setSelectedOwnMapGig(gig);
+          map.setView([gig.lat, gig.lng], Math.max(map.getZoom(), 15), { animate: true });
+          return;
+        }
+        setSelectedOwnMapGig(null);
         if (onSelectGigRef.current) onSelectGigRef.current(gig);
       });
       group.addLayer(m);
@@ -734,8 +772,91 @@ export function UserAvatarOsmMap({
           </div>
         )}
 
+        {/* Own Business Gig Post Card on the Map (Edit or Delete directly from map) */}
+        {selectedOwnMapGig && !navigationTarget && (
+          <div className="pointer-events-none absolute right-3 bottom-20 left-3 z-[465] flex justify-center">
+            <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-xl backdrop-blur-md">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-bold text-slate-900">
+                    {selectedOwnMapGig.title}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500">
+                    {selectedOwnMapGig.category}
+                    {selectedOwnMapGig.priceLabel ? ` · ${selectedOwnMapGig.priceLabel}` : ''}
+                    {selectedOwnMapGig.locationLabel ? ` · ${selectedOwnMapGig.locationLabel}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedOwnMapGig(null);
+                    setConfirmDeleteId(null);
+                  }}
+                  aria-label="Close gig card"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="mt-3 flex items-center gap-2">
+                {onEditGig && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedOwnMapGig;
+                      setSelectedOwnMapGig(null);
+                      setConfirmDeleteId(null);
+                      onEditGig(target);
+                    }}
+                    className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl bg-black px-3 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit post
+                  </button>
+                )}
+                {onDeleteGig && (
+                  confirmDeleteId === selectedOwnMapGig.id ? (
+                    <button
+                      type="button"
+                      disabled={deletingGigId === selectedOwnMapGig.id}
+                      onClick={async () => {
+                        setDeletingGigId(selectedOwnMapGig.id);
+                        try {
+                          await onDeleteGig(selectedOwnMapGig.id);
+                          setSelectedOwnMapGig(null);
+                          setConfirmDeleteId(null);
+                        } finally {
+                          setDeletingGigId(null);
+                        }
+                      }}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                    >
+                      {deletingGigId === selectedOwnMapGig.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      Confirm delete
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(selectedOwnMapGig.id)}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Bottom Locked Location Info Pill (hidden when Nearby Gigs or Navigation card is visible) */}
-        {!navigationTarget && !hideBottomPill && (
+        {!navigationTarget && !hideBottomPill && !selectedOwnMapGig && (
           <div className="pointer-events-none absolute right-3 bottom-8 left-3 z-[450] flex justify-center">
             <div className="pointer-events-auto flex w-full max-w-sm items-center gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
               <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-white">

@@ -21,10 +21,20 @@ interface NominatimItem {
   countryCode?: string;
 }
 
+export interface EditableGigData {
+  id: string;
+  title: string;
+  category: string;
+  price: string;
+  description: string;
+  location: SelectedLocation | null;
+}
+
 interface CreateGigModalProps {
   currency: UserCurrencyInfo;
   defaultTrade?: string;
   defaultLocation?: SelectedLocation | null;
+  initialGig?: EditableGigData | null;
   onCreate: (payload: NewGigPayload) => Promise<void>;
   onClose: () => void;
 }
@@ -33,16 +43,21 @@ export function CreateGigModal({
   currency,
   defaultTrade = '',
   defaultLocation = null,
+  initialGig = null,
   onCreate,
   onClose,
 }: CreateGigModalProps) {
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState(defaultTrade || GIG_TRADES[0].id);
-  const [price, setPrice] = useState('');
-  const [description, setDescription] = useState('');
+  const isEditing = Boolean(initialGig);
+  const [title, setTitle] = useState(initialGig?.title || '');
+  const [category, setCategory] = useState(
+    initialGig?.category || defaultTrade || GIG_TRADES[0].id
+  );
+  const [price, setPrice] = useState(initialGig?.price || '');
+  const [description, setDescription] = useState(initialGig?.description || '');
 
-  const [locQuery, setLocQuery] = useState(defaultLocation?.label || '');
-  const [pickedLocation, setPickedLocation] = useState<SelectedLocation | null>(defaultLocation);
+  const startLoc = initialGig ? initialGig.location : defaultLocation;
+  const [locQuery, setLocQuery] = useState(startLoc?.label || '');
+  const [pickedLocation, setPickedLocation] = useState<SelectedLocation | null>(startLoc);
   const [suggestions, setSuggestions] = useState<NominatimItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -50,7 +65,7 @@ export function CreateGigModal({
   const [error, setError] = useState('');
 
   const abortRef = useRef<AbortController | null>(null);
-  const skipNextSearchRef = useRef(Boolean(defaultLocation?.label));
+  const skipNextSearchRef = useRef(Boolean(startLoc?.label));
 
   useEffect(() => {
     if (skipNextSearchRef.current) {
@@ -230,8 +245,12 @@ export function CreateGigModal({
               <Plus className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="font-display text-sm font-bold text-slate-900">Create a gig post</h2>
-              <p className="text-[11px] text-slate-500">Other users can view and apply</p>
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                {isEditing ? 'Edit gig post' : 'Create a gig post'}
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                {isEditing ? 'Update gig details or location' : 'Other users can view and apply'}
+              </p>
             </div>
           </div>
           <button
@@ -396,7 +415,7 @@ export function CreateGigModal({
             ) : (
               <Plus className="h-3.5 w-3.5" />
             )}
-            Post gig
+            {isEditing ? 'Save changes' : 'Post gig'}
           </button>
         </form>
       </div>

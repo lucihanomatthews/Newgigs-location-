@@ -21,7 +21,7 @@ import {
 } from './components/GigTradeLocationPopup';
 import { UserAvatarOsmMap, type NavigationTarget } from './components/UserAvatarOsmMap';
 import { NearbyGigsSheet, type NearbyGigItem } from './components/NearbyGigsSheet';
-import { CreateGigModal, type NewGigPayload } from './components/CreateGigModal';
+import { CreateGigModal, type EditableGigData, type NewGigPayload } from './components/CreateGigModal';
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
 import { AvatarPickerModal } from './components/AvatarPickerModal';
 import {
@@ -33,6 +33,7 @@ import {
 } from './components/SeekerProfileCard';
 import {
   BusinessProfileCard,
+  type BusinessGigSummary,
   type BusinessProfileData,
 } from './components/BusinessProfileCard';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
@@ -274,6 +275,7 @@ export default function App() {
     Array<{ id: string; data: Record<string, any> }>
   >([]);
   const [createGigOpen, setCreateGigOpen] = useState(false);
+  const [editingGig, setEditingGig] = useState<EditableGigData | null>(null);
   const [gigNotice, setGigNotice] = useState<string | null>(null);
   const [userCurrency, setUserCurrency] = useState<UserCurrencyInfo>(() => detectUserCurrency());
   const [waitingApp, setWaitingApp] = useState<PendingApplication | null>(null);
@@ -537,12 +539,24 @@ export default function App() {
         const priceLabel = formatGigPrice(rawPrice, userCurrency);
         return {
           id: row.id,
+          ownerId,
           title:
             (typeof d.title === 'string' && d.title.trim()) ||
             (typeof d.serviceName === 'string' && d.serviceName.trim()) ||
             (typeof d.name === 'string' && d.name.trim()) ||
             'Casual Gig',
+          description:
+            (typeof d.description === 'string' && d.description.trim()) ||
+            (typeof d.details === 'string' && d.details.trim()) ||
+            '',
+          rawPrice: rawPrice !== undefined && rawPrice !== null ? String(rawPrice) : '',
           priceLabel,
+          locationLabel:
+            (typeof d.locationLabel === 'string' && d.locationLabel.trim()) ||
+            (typeof d.locationName === 'string' && d.locationName.trim()) ||
+            (typeof d.address === 'string' && d.address.trim()) ||
+            (typeof d.city === 'string' && d.city.trim()) ||
+            '',
           lat: coords.lat,
           lng: coords.lng,
           ownerName:
@@ -890,6 +904,75 @@ export default function App() {
     }
   };
 
+  const businessOwnedGigs = useMemo<BusinessGigSummary[]>(() => {
+    return serviceRows
+      .filter((row) => {
+        const d = row.data || {};
+        const rt = String(d.recordType || '').toLowerCase();
+        if (rt === 'vacancy' || rt === 'chat_message') return false;
+        const oid =
+          (typeof d.userId === 'string' && d.userId.trim()) ||
+          (typeof d.ownerId === 'string' && d.ownerId.trim()) ||
+          '';
+        return Boolean(oid && oid === currentApplicantId);
+      })
+      .map((row) => {
+        const d = row.data || {};
+        const rawPrice = d.price ?? d.rate ?? d.pay ?? d.amount ?? d.budget;
+        return {
+          id: row.id,
+          title:
+            (typeof d.title === 'string' && d.title.trim()) ||
+            (typeof d.serviceName === 'string' && d.serviceName.trim()) ||
+            'Casual Gig',
+          category:
+            (typeof d.category === 'string' && d.category.trim()) ||
+            (typeof d.trade === 'string' && d.trade.trim()) ||
+            'General',
+          priceLabel: formatGigPrice(rawPrice, userCurrency),
+          locationLabel:
+            (typeof d.locationLabel === 'string' && d.locationLabel.trim()) ||
+            (typeof d.locationName === 'string' && d.locationName.trim()) ||
+            '',
+        };
+      });
+  }, [serviceRows, currentApplicantId, userCurrency]);
+
+  const handleOpenEditGigById = (gigId: string) => {
+    const row = serviceRows.find((r) => r.id === gigId);
+    if (!row) return;
+    const d = row.data || {};
+    const coords = extractGigCoords(d) || geocodedGigCoords[row.id];
+    const locLabel =
+      (typeof d.locationLabel === 'string' && d.locationLabel.trim()) ||
+      (typeof d.locationName === 'string' && d.locationName.trim()) ||
+      (typeof d.address === 'string' && d.address.trim()) ||
+      '';
+    const rawPrice = d.price ?? d.rate ?? d.pay ?? d.amount ?? d.budget;
+    setEditingGig({
+      id: row.id,
+      title:
+        (typeof d.title === 'string' && d.title.trim()) ||
+        (typeof d.serviceName === 'string' && d.serviceName.trim()) ||
+        '',
+      category:
+        (typeof d.category === 'string' && d.category.trim()) ||
+        (typeof d.trade === 'string' && d.trade.trim()) ||
+        selectedTrade ||
+        'Moving & Lifting',
+      price: rawPrice !== undefined && rawPrice !== null ? String(rawPrice) : '',
+      description:
+        (typeof d.description === 'string' && d.description.trim()) ||
+        (typeof d.details === 'string' && d.details.trim()) ||
+        '',
+      location: coords
+        ? { lat: coords.lat, lng: coords.lng, label: locLabel }
+        : locLabel
+          ? { lat: 0, lng: 0, label: locLabel }
+          : selectedLocation,
+    });
+  };
+
   const handleCreateGig = async (payload: NewGigPayload) => {
     const ownerId = user?.uid || 'guest_admin';
     await addDoc(collection(db, 'services'), {
@@ -914,6 +997,39 @@ export default function App() {
       setUserCurrency(currencyFromCountryCode(payload.location.countryCode, true));
     }
     setGigNotice('Gig post published! Others can now view and apply.');
+    setTimeout(() => setGigNotice(null), 3500);
+  };
+
+  const handleUpdateGig = async (gigId: string, payload: NewGigPayload) => {
+    attemptedGeocodeRef.current.delete(gigId);
+    setGeocodedGigCoords((prev) => {
+      if (!(gigId in prev)) return prev;
+      const next = { ...prev };
+      delete next[gigId];
+      return next;
+    });
+    await updateDoc(doc(db, 'services', gigId), {
+      title: payload.title,
+      category: payload.category,
+      trade: payload.category,
+      price: payload.price,
+      currency: userCurrency.code,
+      description: payload.description,
+      locationLabel: payload.location?.label || '',
+      lat: payload.location?.lat || 0,
+      lng: payload.location?.lng || 0,
+      updatedAt: new Date().toISOString(),
+    });
+    if (payload.location?.countryCode) {
+      setUserCurrency(currencyFromCountryCode(payload.location.countryCode, true));
+    }
+    setGigNotice('Gig post updated.');
+    setTimeout(() => setGigNotice(null), 3500);
+  };
+
+  const handleDeleteGig = async (gigId: string) => {
+    await deleteDoc(doc(db, 'services', gigId));
+    setGigNotice('Gig post deleted.');
     setTimeout(() => setGigNotice(null), 3500);
   };
 
@@ -1486,6 +1602,9 @@ export default function App() {
           ) : (
             <BusinessProfileCard
               initialProfile={resolvedBusinessProfile}
+              myGigs={businessOwnedGigs}
+              onEditGig={handleOpenEditGigById}
+              onDeleteGig={handleDeleteGig}
               onSaveProfile={handleSaveBusinessProfile}
               onPlaySound={() => playTapSound(soundEnabled)}
             />
@@ -1525,21 +1644,23 @@ export default function App() {
         </div>
       )}
 
-      {/* Centered Create Gig icon sitting right on top of the bottom area */}
-      <div className="pointer-events-none relative z-[45] flex shrink-0 justify-center">
-        <button
-          type="button"
-          onClick={() => {
-            playTapSound(soundEnabled);
-            setCreateGigOpen(true);
-          }}
-          aria-label="Create a gig post"
-          title="Create a gig post"
-          className="pointer-events-auto -mb-3 flex h-12 w-12 items-center justify-center rounded-full border-4 border-slate-100 bg-black text-white shadow-lg transition hover:scale-105 hover:bg-slate-800 active:scale-95 focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2"
-        >
-          <Plus className="h-5 w-5 stroke-[2.5]" />
-        </button>
-      </div>
+      {/* Centered Create Gig icon shown ONLY in GiGs icon feature */}
+      {activeTab === 'gigs' && (
+        <div className="pointer-events-none relative z-[45] flex shrink-0 justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              playTapSound(soundEnabled);
+              setCreateGigOpen(true);
+            }}
+            aria-label="Create a gig post"
+            title="Create a gig post"
+            className="pointer-events-auto -mb-3 flex h-12 w-12 items-center justify-center rounded-full border-4 border-slate-100 bg-black text-white shadow-lg transition hover:scale-105 hover:bg-slate-800 active:scale-95 focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2"
+          >
+            <Plus className="h-5 w-5 stroke-[2.5]" />
+          </button>
+        </div>
+      )}
 
       {/* Bottom Menu Bar with Chat, Notifications, GiGs (middle), Settings, and Profile icons (all icons black) */}
       <nav
@@ -1582,14 +1703,18 @@ export default function App() {
             type="button"
             onClick={() => {
               playTapSound(soundEnabled);
-              setActiveTab('gigs');
-              setMapOpen(true);
-              setGigsOpen(true);
-              setGigsMinimized(false);
               if (!selectedLocation) {
                 const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
                 setSelectedLocation(defaultLoc);
                 saveLockedLocation(defaultLoc);
+              }
+              if (activeTab === 'gigs' && mapOpen && gigsOpen && !gigsMinimized) {
+                setGigsMinimized(true);
+              } else {
+                setActiveTab('gigs');
+                setMapOpen(true);
+                setGigsOpen(true);
+                setGigsMinimized(false);
               }
             }}
             aria-label="GiGs"
@@ -1666,6 +1791,8 @@ export default function App() {
           initialLocation={selectedLocation}
           userName={currentUserProfile.name}
           userPhotoURL={currentUserProfile.photoURL}
+          currentUserId={currentApplicantId}
+          canManageGigs={profileType === 'business'}
           isMinimized={activeTab !== 'gigs'}
           hideBottomPill={gigsOpen || Boolean(navigationTarget)}
           focusTarget={focusTarget}
@@ -1676,6 +1803,8 @@ export default function App() {
             setGigsOpen(true);
             setGigsMinimized(false);
           }}
+          onEditGig={(gig) => handleOpenEditGigById(gig.id)}
+          onDeleteGig={handleDeleteGig}
           onStopNavigation={() => setNavigationTarget(null)}
           onChangeTrade={() => {
             setMapOpen(false);
@@ -1694,8 +1823,12 @@ export default function App() {
           serviceRows={serviceRows}
           userRows={userRows}
           geocodedCoords={geocodedGigCoords}
+          currentUserId={currentApplicantId}
+          canManageGigs={profileType === 'business'}
           appliedServiceIds={appliedServiceIds}
           onApply={handleApplyToGig}
+          onEditGig={(gig) => handleOpenEditGigById(gig.id)}
+          onDeleteGig={handleDeleteGig}
           isOpen={!gigsMinimized}
           onToggleOpen={(open) => setGigsMinimized(!open)}
           onPlaySound={() => playTapSound(soundEnabled)}
@@ -1764,6 +1897,16 @@ export default function App() {
           defaultLocation={selectedLocation}
           onCreate={handleCreateGig}
           onClose={() => setCreateGigOpen(false)}
+        />
+      )}
+      {editingGig && (
+        <CreateGigModal
+          currency={userCurrency}
+          defaultTrade={selectedTrade}
+          defaultLocation={selectedLocation}
+          initialGig={editingGig}
+          onCreate={(payload) => handleUpdateGig(editingGig.id, payload)}
+          onClose={() => setEditingGig(null)}
         />
       )}
 

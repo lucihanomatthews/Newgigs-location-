@@ -30,8 +30,19 @@ export interface BusinessProfileData {
   updatedAt?: string;
 }
 
+export interface BusinessGigSummary {
+  id: string;
+  title: string;
+  category: string;
+  priceLabel: string;
+  locationLabel: string;
+}
+
 interface BusinessProfileCardProps {
   initialProfile: BusinessProfileData;
+  myGigs?: BusinessGigSummary[];
+  onEditGig?: (gigId: string) => void;
+  onDeleteGig?: (gigId: string) => Promise<void> | void;
   onSaveProfile: (profile: BusinessProfileData) => Promise<void> | void;
   onPlaySound?: () => void;
 }
@@ -93,9 +104,14 @@ function readAndResizeImage(
 
 export function BusinessProfileCard({
   initialProfile,
+  myGigs = [],
+  onEditGig,
+  onDeleteGig,
   onSaveProfile,
   onPlaySound,
 }: BusinessProfileCardProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingGigId, setDeletingGigId] = useState<string | null>(null);
   const [businessName, setBusinessName] = useState(initialProfile.businessName);
   const [logoURL, setLogoURL] = useState(initialProfile.logoURL);
   const [backcoverURL, setBackcoverURL] = useState(initialProfile.backcoverURL);
@@ -307,6 +323,81 @@ export function BusinessProfileCard({
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+            {/* Business's Posted GiGs (Edit / Delete) */}
+            {myGigs.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                  Your Gig Posts ({myGigs.length})
+                </p>
+                <div className="space-y-2">
+                  {myGigs.map((g) => (
+                    <div
+                      key={g.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-white p-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-slate-900">{g.title}</p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {g.category}
+                          {g.priceLabel ? ` · ${g.priceLabel}` : ''}
+                          {g.locationLabel ? ` · ${g.locationLabel}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {onEditGig && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onPlaySound?.();
+                              onEditGig(g.id);
+                            }}
+                            aria-label={`Edit ${g.title}`}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-black px-2 text-[11px] font-semibold text-white hover:bg-slate-800"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit
+                          </button>
+                        )}
+                        {onDeleteGig && (
+                          confirmDeleteId === g.id ? (
+                            <button
+                              type="button"
+                              disabled={deletingGigId === g.id}
+                              onClick={async () => {
+                                onPlaySound?.();
+                                setDeletingGigId(g.id);
+                                try {
+                                  await onDeleteGig(g.id);
+                                  setConfirmDeleteId(null);
+                                } finally {
+                                  setDeletingGigId(null);
+                                }
+                              }}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-red-600 px-2 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                            >
+                              Confirm
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onPlaySound?.();
+                                setConfirmDeleteId(g.id);
+                              }}
+                              aria-label={`Delete ${g.title}`}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Delete
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

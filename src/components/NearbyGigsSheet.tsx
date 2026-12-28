@@ -5,7 +5,9 @@ import {
   ChevronLeft,
   Loader2,
   MapPin,
+  Pencil,
   Send,
+  Trash2,
 } from 'lucide-react';
 import type { SelectedLocation } from './GigTradeLocationPopup';
 import { formatGigPrice, type UserCurrencyInfo } from '../lib/currency';
@@ -18,6 +20,7 @@ export interface NearbyGigItem {
   title: string;
   description: string;
   category: string;
+  rawPrice?: string;
   priceLabel: string;
   locationLabel: string;
   lat?: number;
@@ -32,8 +35,12 @@ interface NearbyGigsSheetProps {
   serviceRows: Array<{ id: string; data: Record<string, any> }>;
   userRows: Array<{ id: string; data: Record<string, any> }>;
   geocodedCoords?: Record<string, { lat: number; lng: number }>;
+  currentUserId?: string;
+  canManageGigs?: boolean;
   appliedServiceIds: Set<string>;
   onApply: (gig: NearbyGigItem, note: string) => Promise<void>;
+  onEditGig?: (gig: NearbyGigItem) => void;
+  onDeleteGig?: (gigId: string) => Promise<void> | void;
   isOpen: boolean;
   onToggleOpen: (open: boolean) => void;
   onFocusLocation?: (loc: { lat: number; lng: number; label: string }) => void;
@@ -112,8 +119,12 @@ export function NearbyGigsSheet({
   serviceRows,
   userRows,
   geocodedCoords,
+  currentUserId = '',
+  canManageGigs = false,
   appliedServiceIds,
   onApply,
+  onEditGig,
+  onDeleteGig,
   isOpen,
   onToggleOpen,
   onFocusLocation,
@@ -124,6 +135,8 @@ export function NearbyGigsSheet({
   const [note, setNote] = useState('');
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [locatingGigId, setLocatingGigId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -209,6 +222,7 @@ export function NearbyGigsSheet({
         ? haversineKm(userLocation.lat, userLocation.lng, coords.lat, coords.lng)
         : undefined;
 
+      const rawVal = d.price ?? d.rate ?? d.pay ?? d.amount ?? d.budget;
       list.push({
         id: row.id,
         ownerId,
@@ -217,6 +231,7 @@ export function NearbyGigsSheet({
         title,
         description,
         category,
+        rawPrice: rawVal !== undefined && rawVal !== null ? String(rawVal) : '',
         priceLabel: formatPrice(d, currency),
         locationLabel,
         lat: coords?.lat,
@@ -554,7 +569,62 @@ export function NearbyGigsSheet({
               </p>
             )}
 
-            {appliedServiceIds.has(activeGig.id) ? (
+            {canManageGigs && currentUserId && activeGig.ownerId === currentUserId ? (
+              <div className="flex items-center gap-2 pt-1">
+                {onEditGig && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPlaySound?.();
+                      onEditGig(activeGig);
+                    }}
+                    className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-black text-xs font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit gig post
+                  </button>
+                )}
+                {onDeleteGig && (
+                  confirmDeleteId === activeGig.id ? (
+                    <button
+                      type="button"
+                      disabled={deletingId === activeGig.id}
+                      onClick={async () => {
+                        onPlaySound?.();
+                        setDeletingId(activeGig.id);
+                        try {
+                          await onDeleteGig(activeGig.id);
+                          setActiveGigId(null);
+                          setConfirmDeleteId(null);
+                        } finally {
+                          setDeletingId(null);
+                        }
+                      }}
+                      className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+                    >
+                      {deletingId === activeGig.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      Confirm delete
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPlaySound?.();
+                        setConfirmDeleteId(activeGig.id);
+                      }}
+                      className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 text-xs font-semibold text-red-700 transition hover:bg-red-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete post
+                    </button>
+                  )
+                )}
+              </div>
+            ) : appliedServiceIds.has(activeGig.id) ? (
               <div className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white">
                 <CheckCircle2 className="h-4 w-4" />
                 Applied
@@ -655,7 +725,61 @@ export function NearbyGigsSheet({
                       >
                         View
                       </button>
-                      {applied ? (
+                      {canManageGigs && currentUserId && gig.ownerId === currentUserId ? (
+                        <>
+                          {onEditGig && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onPlaySound?.();
+                                onEditGig(gig);
+                              }}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-black px-2.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit
+                            </button>
+                          )}
+                          {onDeleteGig && (
+                            confirmDeleteId === gig.id ? (
+                              <button
+                                type="button"
+                                disabled={deletingId === gig.id}
+                                onClick={async () => {
+                                  onPlaySound?.();
+                                  setDeletingId(gig.id);
+                                  try {
+                                    await onDeleteGig(gig.id);
+                                    setConfirmDeleteId(null);
+                                  } finally {
+                                    setDeletingId(null);
+                                  }
+                                }}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg bg-red-600 px-2.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                              >
+                                {deletingId === gig.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3 w-3" />
+                                )}
+                                Confirm
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onPlaySound?.();
+                                  setConfirmDeleteId(gig.id);
+                                }}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Delete
+                              </button>
+                            )
+                          )}
+                        </>
+                      ) : applied ? (
                         <span className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800">
                           <CheckCircle2 className="h-3 w-3" />
                           Applied
