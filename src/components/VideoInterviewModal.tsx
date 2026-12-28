@@ -821,7 +821,6 @@ export function VideoInterviewModal({
                 disabled={isHired}
                 onClick={async () => {
                   onPlaySound?.();
-                  setActionTaken('hired');
                   await onHire();
                 }}
                 className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl bg-blue-600 px-2.5 text-[11px] font-bold text-white transition hover:bg-blue-500 disabled:opacity-70"

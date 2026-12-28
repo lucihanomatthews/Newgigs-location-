@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Calendar,
   Check,
   CheckCircle2,
   ListPlus,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { RequestProfileDetails } from './RequestProfileDetailsModal';
+import { formatStartSchedule } from './HireScheduleModal';
 
 export interface CandidateChatMessage {
   id: string;
@@ -44,6 +46,7 @@ interface CandidateListFullScreenProps {
     requestId: string,
     nextStatus: 'shortlisted' | 'accepted' | 'hired' | 'declined'
   ) => Promise<void>;
+  onEditSchedule?: (requestId: string) => void;
   onSendChatMessage: (requestId: string, text: string) => Promise<void>;
   onClose: () => void;
   onPlaySound?: () => void;
@@ -74,6 +77,7 @@ export function CandidateListFullScreen({
   onViewProfile,
   onVideoCall,
   onRespond,
+  onEditSchedule,
   onSendChatMessage,
   onClose,
   onPlaySound,
@@ -535,6 +539,32 @@ export function CandidateListFullScreen({
                           <X className="h-3.5 w-3.5" />
                           Reject
                         </button>
+                      )}
+
+                      {statusLower === 'hired' && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {(activeReq.data?.startDate || activeReq.data?.startTime) && (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 tabular-nums">
+                              <Calendar className="h-3.5 w-3.5" />
+                              Starts {formatStartSchedule(activeReq.data?.startDate, activeReq.data?.startTime)}
+                            </span>
+                          )}
+                          {onEditSchedule && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onPlaySound?.();
+                                onEditSchedule(activeReq.id);
+                              }}
+                              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
+                            >
+                              <Calendar className="h-3.5 w-3.5" />
+                              {activeReq.data?.startDate || activeReq.data?.startTime
+                                ? 'Edit Start Time'
+                                : 'Set Start Time'}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

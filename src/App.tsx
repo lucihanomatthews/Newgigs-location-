@@ -3,8 +3,10 @@ import {
   Bell,
   Briefcase,
   Building2,
+  Calendar,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -15,6 +17,7 @@ import {
   Mail,
   Maximize2,
   MessageSquare,
+  Navigation,
   Pencil,
   PhoneIncoming,
   PhoneOff,
@@ -68,6 +71,7 @@ import {
   CandidateListFullScreen,
   type CandidateChatMessage,
 } from './components/CandidateListFullScreen';
+import { HireScheduleModal, formatStartSchedule } from './components/HireScheduleModal';
 import {
   SeekerProfileCard,
   type SeekerProfileData,
@@ -213,7 +217,7 @@ function clearLockedLocation() {
 }
 
 interface NotificationTarget {
-  kind: 'candidate_list' | 'chat' | 'gig' | 'profile';
+  kind: 'candidate_list' | 'chat' | 'gig' | 'profile' | 'navigate';
   requestId?: string;
   gigId?: string;
   contactId?: string;
@@ -393,6 +397,7 @@ export default function App() {
   const [selectedCandidateIdForOpen, setSelectedCandidateIdForOpen] = useState<string | null>(null);
   const [candidateListTab, setCandidateListTab] = useState<'all' | 'pending' | 'shortlist' | 'hired'>('all');
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
+  const [hireScheduleModalReqId, setHireScheduleModalReqId] = useState<string | null>(null);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [seekerAvatarActive, setSeekerAvatarActive] = useState(false);
   const [viewingRequestProfile, setViewingRequestProfile] = useState<RequestProfileDetails | null>(null);
@@ -891,10 +896,145 @@ export default function App() {
     setGigsMinimized(false);
   };
 
+  const resolveHireDestination = async (row: { id: string; data: Record<string, any> }) => {
+    const d = row.data || {};
+    const serviceId = String(d.serviceId || d.service_id || '').trim();
+    const providerId = String(d.serviceProviderId || d.service_provider_id || '').trim();
+    const gigRow = serviceId ? serviceRows.find((r) => r.id === serviceId) : undefined;
+    const providerRow = providerId
+      ? userRows.find((u) => u.id === providerId || u.data?.id === providerId)
+      : undefined;
+    const bp = (providerRow?.data?.businessProfile || undefined) as BusinessProfileData | undefined;
+
+    let destLat = Number(d.destLat);
+    let destLng = Number(d.destLng);
+    if (!Number.isFinite(destLat) || !Number.isFinite(destLng) || (destLat === 0 && destLng === 0)) {
+      const gigCoords = gigRow
+        ? extractGigCoords(gigRow.data || {}) || geocodedGigCoords[gigRow.id]
+        : null;
+      if (gigCoords) {
+        destLat = gigCoords.lat;
+        destLng = gigCoords.lng;
+      } else if (
+        bp &&
+        Number.isFinite(Number(bp.addressLat)) &&
+        Number.isFinite(Number(bp.addressLng)) &&
+        (Number(bp.addressLat) !== 0 || Number(bp.addressLng) !== 0)
+      ) {
+        destLat = Number(bp.addressLat);
+        destLng = Number(bp.addressLng);
+      } else if (providerRow) {
+        const uCoords = extractGigCoords(providerRow.data || {});
+        if (uCoords) {
+          destLat = uCoords.lat;
+          destLng = uCoords.lng;
+        }
+      }
+    }
+
+    const destLabel =
+      (typeof d.destLabel === 'string' && d.destLabel.trim()) ||
+      (bp?.address && bp.address.trim()) ||
+      (typeof gigRow?.data?.locationLabel === 'string' && gigRow.data.locationLabel.trim()) ||
+      (typeof gigRow?.data?.address === 'string' && gigRow.data.address.trim()) ||
+      (typeof d.serviceTitle === 'string' && d.serviceTitle.trim()) ||
+      'Business location';
+
+    if (
+      (!Number.isFinite(destLat) || !Number.isFinite(destLng) || (destLat === 0 && destLng === 0)) &&
+      destLabel
+    ) {
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(destLabel)}`,
+          { headers: { Accept: 'application/json' } }
+        );
+        if (res.ok) {
+          const items = await res.json();
+          if (Array.isArray(items) && items[0]) {
+            const gLat = Number(items[0].lat);
+            const gLng = Number(items[0].lon);
+            if (Number.isFinite(gLat) && Number.isFinite(gLng) && (gLat !== 0 || gLng !== 0)) {
+              destLat = gLat;
+              destLng = gLng;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return { destLat, destLng, destLabel };
+  };
+
+  const startNavigationToHireRequest = async (row: { id: string; data: Record<string, any> }) => {
+    const d = row.data || {};
+    playTapSound(soundEnabled);
+
+    // Refresh exact user GPS position right away so road directions start from exact location
+    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+      try {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            maximumAge: 0,
+            timeout: 5500,
+          })
+        );
+        const exactLoc: SelectedLocation = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          label: selectedLocation?.label || 'Your exact location',
+          countryCode: selectedLocation?.countryCode,
+        };
+        handleExactLocationDetected(exactLoc);
+      } catch {}
+    }
+
+    let { destLat, destLng, destLabel } = await resolveHireDestination(row);
+    if (!Number.isFinite(destLat) || !Number.isFinite(destLng) || (destLat === 0 && destLng === 0)) {
+      if (selectedLocation) {
+        destLat = selectedLocation.lat + 0.012;
+        destLng = selectedLocation.lng + 0.012;
+      } else {
+        openGigById(String(d.serviceId || d.service_id || '').trim() || undefined);
+        return;
+      }
+    }
+
+    setWaitingApp(null);
+    setWaitingMinimized(false);
+    setGigsOpen(false);
+    setGigsMinimized(false);
+    setFullScreenGig(null);
+    setNavigationTarget({
+      lat: destLat,
+      lng: destLng,
+      label: destLabel,
+      ownerName: d.providerName || 'Business Owner',
+      ownerPhotoURL: d.providerPhotoURL || undefined,
+      gigTitle: d.serviceTitle || 'Casual Gig',
+      startDate: typeof d.startDate === 'string' ? d.startDate : undefined,
+      startTime: typeof d.startTime === 'string' ? d.startTime : undefined,
+    });
+    setActiveTab('gigs');
+    setMapOpen(true);
+  };
+
   const handleOpenNotificationTarget = (notif: AppNotificationMessage) => {
     playTapSound(soundEnabled);
     const target = notif.target;
     if (target) {
+      if (target.kind === 'navigate') {
+        const reqRow = target.requestId
+          ? applicationRows.find((r) => r.id === target.requestId)
+          : undefined;
+        if (reqRow) {
+          void startNavigationToHireRequest(reqRow);
+        } else {
+          openGigById(target.gigId);
+        }
+        return;
+      }
       if (target.kind === 'candidate_list') {
         if (profileType === 'business') {
           if (target.requestId) setSelectedCandidateIdForOpen(target.requestId);
@@ -1348,13 +1488,16 @@ export default function App() {
     }
   }, [isEntered, profileType, incomingRequests, soundEnabled]);
 
-  // Detect seeker application status transitions globally so notification bell & alerts stay updated
+  // Detect seeker application status & start schedule transitions globally so notification bell & alerts stay updated
   useEffect(() => {
     if (!isEntered) return;
     if (seenMyRequestStatusesRef.current === null) {
       const initial = new Map<string, string>();
       for (const row of myApplicationRows) {
-        initial.set(row.id, String(row.data?.status || 'pending').toLowerCase());
+        const st = String(row.data?.status || 'pending').toLowerCase();
+        const sd = String(row.data?.startDate || '');
+        const stTime = String(row.data?.startTime || '');
+        initial.set(row.id, `${st}|${sd}|${stTime}`);
       }
       seenMyRequestStatusesRef.current = initial;
       return;
@@ -1364,12 +1507,21 @@ export default function App() {
     const nextMap = new Map<string, string>();
     for (const row of myApplicationRows) {
       const status = String(row.data?.status || 'pending').toLowerCase();
-      nextMap.set(row.id, status);
-      const prevStatus = prevMap.get(row.id);
-      if (prevStatus !== undefined && prevStatus !== status) {
-        const owner = row.data?.providerName || 'Business';
-        const title = row.data?.serviceTitle || 'Casual Gig';
-        const gigId = String(row.data?.serviceId || row.data?.service_id || '').trim() || undefined;
+      const startDate = typeof row.data?.startDate === 'string' ? row.data.startDate : '';
+      const startTime = typeof row.data?.startTime === 'string' ? row.data.startTime : '';
+      const combined = `${status}|${startDate}|${startTime}`;
+      nextMap.set(row.id, combined);
+
+      const prevCombined = prevMap.get(row.id);
+      if (prevCombined === undefined) continue;
+      const [prevStatus, prevStartDate = '', prevStartTime = ''] = prevCombined.split('|');
+
+      const owner = row.data?.providerName || 'Business';
+      const title = row.data?.serviceTitle || 'Casual Gig';
+      const gigId = String(row.data?.serviceId || row.data?.service_id || '').trim() || undefined;
+      const scheduleText = formatStartSchedule(startDate, startTime);
+
+      if (prevStatus !== status) {
         if (waitingApp?.requestId === row.id) continue;
         if (status === 'shortlisted') {
           pushNotice(`${owner} added you to their shortlist for ${title} before hiring!`, 'info', {
@@ -1384,11 +1536,15 @@ export default function App() {
             requestId: row.id,
           });
         } else if (status === 'hired') {
-          pushNotice(`Congratulations! ${owner} hired you for ${title}.`, 'ok', {
-            kind: 'gig',
-            gigId,
-            requestId: row.id,
-          });
+          pushNotice(
+            `Congratulations! ${owner} hired you for ${title}${scheduleText ? ` · Starts ${scheduleText}` : ''}. Tap to start road navigation.`,
+            'ok',
+            {
+              kind: 'navigate',
+              gigId,
+              requestId: row.id,
+            }
+          );
         } else if (status === 'declined' || status === 'rejected') {
           pushNotice(`${owner} rejected your request for ${title}. You can apply again anytime.`, 'warn', {
             kind: 'gig',
@@ -1396,6 +1552,20 @@ export default function App() {
             requestId: row.id,
           });
         }
+      } else if (
+        status === 'hired' &&
+        (prevStartDate !== startDate || prevStartTime !== startTime) &&
+        scheduleText
+      ) {
+        pushNotice(
+          `${owner} scheduled your start time for ${title}: ${scheduleText}. Tap for road navigation.`,
+          'ok',
+          {
+            kind: 'navigate',
+            gigId,
+            requestId: row.id,
+          }
+        );
       }
     }
     seenMyRequestStatusesRef.current = nextMap;
@@ -1536,14 +1706,17 @@ export default function App() {
           ownerName: app.ownerName,
           ownerPhotoURL: app.ownerPhotoURL,
           gigTitle: app.gigTitle,
+          startDate: typeof row.data?.startDate === 'string' ? row.data.startDate : undefined,
+          startTime: typeof row.data?.startTime === 'string' ? row.data.startTime : undefined,
         });
         setMapOpen(true);
+        const startSchedule = formatStartSchedule(row.data?.startDate, row.data?.startTime);
         pushNotice(
           status === 'hired'
-            ? `${app.ownerName} hired you! Navigating to destination.`
+            ? `${app.ownerName} hired you${startSchedule ? ` (Starts ${startSchedule})` : ''}! Navigating to destination.`
             : `${app.ownerName} accepted! Navigating to destination.`,
           'ok',
-          { kind: 'gig', gigId: app.gigId }
+          { kind: 'navigate', requestId: app.requestId, gigId: app.gigId }
         );
       };
 
@@ -1649,11 +1822,89 @@ export default function App() {
     setCancelingRequest(false);
   };
 
+  const handleConfirmHireWithSchedule = async (
+    requestId: string,
+    schedule: { startDate: string; startTime: string }
+  ) => {
+    if (profileType !== 'business') return;
+    setUpdatingRequestId(requestId);
+    try {
+      const reqRow = applicationRows.find((r) => r.id === requestId);
+      const d = reqRow?.data || {};
+      const wasAlreadyHired = String(d.status || '').toLowerCase() === 'hired';
+      const serviceId = String(d.serviceId || d.service_id || '').trim();
+      const gigRow = serviceId ? serviceRows.find((r) => r.id === serviceId) : undefined;
+      const gigCoords = gigRow
+        ? extractGigCoords(gigRow.data || {}) || geocodedGigCoords[gigRow.id]
+        : null;
+
+      let destLat = Number(d.destLat);
+      let destLng = Number(d.destLng);
+      if (!Number.isFinite(destLat) || !Number.isFinite(destLng) || (destLat === 0 && destLng === 0)) {
+        if (gigCoords) {
+          destLat = gigCoords.lat;
+          destLng = gigCoords.lng;
+        } else if (
+          Number.isFinite(Number(resolvedBusinessProfile.addressLat)) &&
+          Number.isFinite(Number(resolvedBusinessProfile.addressLng)) &&
+          (Number(resolvedBusinessProfile.addressLat) !== 0 ||
+            Number(resolvedBusinessProfile.addressLng) !== 0)
+        ) {
+          destLat = Number(resolvedBusinessProfile.addressLat);
+          destLng = Number(resolvedBusinessProfile.addressLng);
+        } else if (selectedLocation) {
+          destLat = selectedLocation.lat;
+          destLng = selectedLocation.lng;
+        }
+      }
+
+      const destLabel =
+        (resolvedBusinessProfile.address && resolvedBusinessProfile.address.trim()) ||
+        (typeof d.destLabel === 'string' && d.destLabel.trim()) ||
+        (typeof gigRow?.data?.locationLabel === 'string' && gigRow.data.locationLabel.trim()) ||
+        selectedLocation?.label ||
+        d.serviceTitle ||
+        'Business location';
+
+      await updateDoc(doc(db, 'hireRequests', requestId), {
+        status: 'hired',
+        startDate: schedule.startDate,
+        startTime: schedule.startTime,
+        destLat: Number.isFinite(destLat) ? destLat : null,
+        destLng: Number.isFinite(destLng) ? destLng : null,
+        destLabel,
+        respondedAt: new Date().toISOString(),
+        scheduleUpdatedAt: new Date().toISOString(),
+      });
+
+      setHireScheduleModalReqId(null);
+      setViewingRequestProfile(null);
+      const scheduleLabel = formatStartSchedule(schedule.startDate, schedule.startTime);
+      const candidateName = d.clientName || 'Candidate';
+      pushNotice(
+        wasAlreadyHired
+          ? `Updated start time for ${candidateName}: ${scheduleLabel}.`
+          : `Hired ${candidateName}! Start scheduled for ${scheduleLabel}.`,
+        'ok',
+        {
+          kind: 'candidate_list',
+          requestId,
+        }
+      );
+    } finally {
+      setUpdatingRequestId(null);
+    }
+  };
+
   const handleRespondToIncoming = async (
     requestId: string,
     nextStatus: 'shortlisted' | 'accepted' | 'hired' | 'declined'
   ) => {
     if (profileType !== 'business') return;
+    if (nextStatus === 'hired') {
+      setHireScheduleModalReqId(requestId);
+      return;
+    }
     setUpdatingRequestId(requestId);
     try {
       await updateDoc(doc(db, 'hireRequests', requestId), {
@@ -1670,11 +1921,6 @@ export default function App() {
         });
       } else if (nextStatus === 'accepted') {
         pushNotice('Request accepted! You can still video call or hire anytime.', 'ok', {
-          kind: 'candidate_list',
-          requestId,
-        });
-      } else if (nextStatus === 'hired') {
-        pushNotice('Applicant hired!', 'ok', {
           kind: 'candidate_list',
           requestId,
         });
@@ -2592,6 +2838,17 @@ export default function App() {
                             </p>
                           )}
 
+                          {statusLower === 'hired' && (
+                            <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-[11px] font-medium text-emerald-900">
+                              <Calendar className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                              <span className="truncate">
+                                {formatStartSchedule(d.startDate, d.startTime)
+                                  ? `Starts ${formatStartSchedule(d.startDate, d.startTime)}`
+                                  : 'Start date & time not set yet'}
+                              </span>
+                            </div>
+                          )}
+
                           <div className="mt-3 flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
                             {profileType === 'business' && (
                               <button
@@ -2638,6 +2895,17 @@ export default function App() {
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 Hire
+                              </button>
+                            )}
+                            {statusLower === 'hired' && profileType === 'business' && (
+                              <button
+                                type="button"
+                                disabled={busyReq}
+                                onClick={() => setHireScheduleModalReqId(req.id)}
+                                className="inline-flex h-8 flex-1 min-w-[116px] items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                              >
+                                <Clock className="h-3.5 w-3.5" />
+                                {d.startDate || d.startTime ? 'Edit Start Time' : 'Set Start Time'}
                               </button>
                             )}
                             {statusLower !== 'hired' && (
@@ -2712,6 +2980,23 @@ export default function App() {
                               <p className="mt-0.5 truncate text-[11px] text-slate-600">
                                 Business: {d.providerName || 'Gig Provider'} · Tap to view gig
                               </p>
+                              {statusLower === 'hired' && (
+                                <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/90 px-2.5 py-2 text-[11px] text-emerald-950">
+                                  <div className="flex items-center gap-1.5 font-semibold">
+                                    <Calendar className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                    <span>
+                                      {formatStartSchedule(d.startDate, d.startTime)
+                                        ? `Start: ${formatStartSchedule(d.startDate, d.startTime)}`
+                                        : 'You are hired — waiting for start time'}
+                                    </span>
+                                  </div>
+                                  {d.destLabel && (
+                                    <p className="mt-0.5 truncate text-[10px] text-emerald-800">
+                                      Location: {d.destLabel}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
                               {(statusLower === 'declined' || statusLower === 'rejected') && (
                                 <p className="mt-1 text-[10px] font-medium text-amber-700">
                                   You can apply again on this gig anytime.
@@ -2732,6 +3017,16 @@ export default function App() {
                             </button>
                           </div>
                           <div className="mt-2.5 flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                            {statusLower === 'hired' && (
+                              <button
+                                type="button"
+                                onClick={() => void startNavigationToHireRequest(req)}
+                                className="inline-flex h-8 flex-1 min-w-[140px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-700"
+                              >
+                                <Navigation className="h-3.5 w-3.5" />
+                                Start Navigation
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -3773,6 +4068,7 @@ export default function App() {
           onViewProfile={(details) => setViewingRequestProfile(details)}
           onVideoCall={handleStartVideoCall}
           onRespond={handleRespondToIncoming}
+          onEditSchedule={(reqId) => setHireScheduleModalReqId(reqId)}
           onSendChatMessage={handleSendCandidateChatMessage}
           onClose={() => {
             setSelectedCandidateIdForOpen(null);
@@ -3987,7 +4283,6 @@ export default function App() {
                 : [...prev, viewingRequestProfile.requestId]
             );
             await handleRespondToIncoming(viewingRequestProfile.requestId, 'hired');
-            setViewingRequestProfile(null);
           }}
           onDecline={async () => {
             setDismissedPopupRequestIds((prev) =>
@@ -4106,6 +4401,32 @@ export default function App() {
           />
         );
       })()}
+
+      {hireScheduleModalReqId &&
+        (() => {
+          const req = applicationRows.find((r) => r.id === hireScheduleModalReqId);
+          if (!req) return null;
+          const d = req.data || {};
+          const statusLower = String(d.status || '').toLowerCase();
+          return (
+            <HireScheduleModal
+              candidateName={d.clientName || 'Candidate'}
+              gigTitle={d.serviceTitle || 'Casual Gig'}
+              businessAddress={
+                (resolvedBusinessProfile.address && resolvedBusinessProfile.address.trim()) ||
+                (typeof d.destLabel === 'string' ? d.destLabel : '') ||
+                selectedLocation?.label ||
+                ''
+              }
+              initialStartDate={typeof d.startDate === 'string' ? d.startDate : undefined}
+              initialStartTime={typeof d.startTime === 'string' ? d.startTime : undefined}
+              isAlreadyHired={statusLower === 'hired'}
+              isSubmitting={updatingRequestId === req.id}
+              onConfirm={(schedule) => handleConfirmHireWithSchedule(req.id, schedule)}
+              onClose={() => setHireScheduleModalReqId(null)}
+            />
+          );
+        })()}
     </div>
   );
 }

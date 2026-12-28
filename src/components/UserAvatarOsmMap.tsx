@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
+  Calendar,
+  ChevronDown,
+  ChevronUp,
+  CornerUpRight,
   Crosshair,
   Layers,
   Loader2,
@@ -15,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SelectedLocation } from './GigTradeLocationPopup';
+import { formatStartSchedule } from './HireScheduleModal';
 
 interface MapSearchSuggestion {
   placeId: string;
@@ -32,6 +37,13 @@ export interface NavigationTarget {
   ownerName: string;
   ownerPhotoURL?: string;
   gigTitle: string;
+  startDate?: string;
+  startTime?: string;
+}
+
+interface RouteDirectionStep {
+  instruction: string;
+  distanceLabel: string;
 }
 
 export interface CasualGigMarkerItem {
@@ -208,6 +220,43 @@ function formatRouteDuration(seconds: number): string {
   const hrs = Math.floor(mins / 60);
   const rem = mins % 60;
   return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
+function formatManeuverInstruction(step: any, destName: string): string {
+  const type = String(step?.maneuver?.type || '').toLowerCase();
+  const modifier = String(step?.maneuver?.modifier || '').replace(/-/g, ' ').trim();
+  const road = typeof step?.name === 'string' && step.name.trim() ? step.name.trim() : '';
+  const onto = road ? ` onto ${road}` : '';
+  const onRoad = road ? ` on ${road}` : '';
+
+  if (type === 'arrive') {
+    return `Arrive at ${destName || 'business location'}`;
+  }
+  if (type === 'depart') {
+    return `Head ${modifier || 'forward'}${onRoad}`;
+  }
+  if (type === 'roundabout' || type === 'rotary' || type === 'roundabout turn') {
+    const exitNum = step?.maneuver?.exit;
+    return exitNum
+      ? `At roundabout, take exit ${exitNum}${onto}`
+      : `Enter roundabout${onto}`;
+  }
+  if (type === 'merge') {
+    return `Merge ${modifier || ''}${onto}`.trim();
+  }
+  if (type === 'off ramp' || type === 'on ramp') {
+    return `Take ramp ${modifier || ''}${onto}`.trim();
+  }
+  if (type === 'fork') {
+    return `Keep ${modifier || 'straight'}${onto}`;
+  }
+  if (type === 'continue' || type === 'new name') {
+    return `Continue${onto}`;
+  }
+  if (type === 'end of road' || type === 'turn') {
+    return `Turn ${modifier || 'ahead'}${onto}`;
+  }
+  return `${modifier ? `Head ${modifier}` : 'Continue'}${onto}`;
 }
 
 function approxDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -408,8 +457,12 @@ export function UserAvatarOsmMap({
   const [routeSummary, setRouteSummary] = useState<{
     distanceLabel: string;
     durationLabel: string;
+    steps: RouteDirectionStep[];
   } | null>(null);
+  const [directionsExpanded, setDirectionsExpanded] = useState(false);
   const [routingBusy, setRoutingBusy] = useState(false);
+  const [navOriginCoords, setNavOriginCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const lastRoutedOriginRef = useRef<{ lat: number; lng: number; targetKey: string } | null>(null);
 
   // Top map search bar state (browse/pan only — keeps user's locked location unchanged)
   const [searchQuery, setSearchQuery] = useState('');
@@ -690,7 +743,29 @@ export function UserAvatarOsmMap({
     tileLayerRef.current.bringToBack();
   }, [mapStyle]);
 
-  // Draw live road navigation route when gig owner accepts request
+  // Sync navigation origin when navigationTarget starts or live exact GPS updates meaningfully (>25m)
+  useEffect(() => {
+    if (!navigationTarget) {
+      setNavOriginCoords(null);
+      setDirectionsExpanded(false);
+      lastRoutedOriginRef.current = null;
+      return;
+    }
+    const targetKey = `${navigationTarget.lat.toFixed(5)},${navigationTarget.lng.toFixed(5)}`;
+    const curLat = displayLocation.lat;
+    const curLng = displayLocation.lng;
+    const prev = lastRoutedOriginRef.current;
+    if (
+      !prev ||
+      prev.targetKey !== targetKey ||
+      approxDistanceMeters(prev.lat, prev.lng, curLat, curLng) > 25
+    ) {
+      lastRoutedOriginRef.current = { lat: curLat, lng: curLng, targetKey };
+      setNavOriginCoords({ lat: curLat, lng: curLng });
+    }
+  }, [navigationTarget, displayLocation.lat, displayLocation.lng]);
+
+  // Draw live road navigation route & turn-by-turn directions from user's exact location to business location
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -703,15 +778,15 @@ export function UserAvatarOsmMap({
       navMarkerRef.current.remove();
       navMarkerRef.current = null;
     }
-    setRouteSummary(null);
 
-    if (!navigationTarget) {
+    if (!navigationTarget || !navOriginCoords) {
+      setRouteSummary(null);
       setRoutingBusy(false);
       return;
     }
 
     let cancelled = false;
-    const startLoc = lockedLocationRef.current;
+    const startLoc = navOriginCoords;
 
     const destMarker = L.marker([navigationTarget.lat, navigationTarget.lng], {
       icon: buildAvatarMarkerIcon(
@@ -731,12 +806,12 @@ export function UserAvatarOsmMap({
       [startLoc.lat, startLoc.lng],
       [navigationTarget.lat, navigationTarget.lng],
     ]);
-    map.fitBounds(bounds, { padding: [70, 90], maxZoom: 16, animate: true });
+    map.fitBounds(bounds, { padding: [70, 110], maxZoom: 16, animate: true });
 
     const fetchRoute = async () => {
       setRoutingBusy(true);
       try {
-        const url = `https://router.project-osrm.org/route/v1/driving/${startLoc.lng},${startLoc.lat};${navigationTarget.lng},${navigationTarget.lat}?overview=full&geometries=geojson`;
+        const url = `https://router.project-osrm.org/route/v1/driving/${startLoc.lng},${startLoc.lat};${navigationTarget.lng},${navigationTarget.lat}?overview=full&geometries=geojson&steps=true`;
         const res = await fetch(url);
         if (!res.ok) throw new Error('Route fetch failed');
         const data = await res.json();
@@ -753,10 +828,18 @@ export function UserAvatarOsmMap({
             lineJoin: 'round',
           }).addTo(map);
           routeLineRef.current = line;
-          map.fitBounds(line.getBounds(), { padding: [70, 90], maxZoom: 16, animate: true });
+          map.fitBounds(line.getBounds(), { padding: [70, 110], maxZoom: 16, animate: true });
+
+          const rawSteps = Array.isArray(route?.legs?.[0]?.steps) ? route.legs[0].steps : [];
+          const parsedSteps: RouteDirectionStep[] = rawSteps.map((s: any) => ({
+            instruction: formatManeuverInstruction(s, navigationTarget.ownerName),
+            distanceLabel: formatRouteDistance(Number(s?.distance)),
+          }));
+
           setRouteSummary({
             distanceLabel: formatRouteDistance(Number(route.distance)),
             durationLabel: formatRouteDuration(Number(route.duration)),
+            steps: parsedSteps,
           });
           return;
         }
@@ -777,6 +860,18 @@ export function UserAvatarOsmMap({
         }
       ).addTo(map);
       routeLineRef.current = fallbackLine;
+      setRouteSummary({
+        distanceLabel: formatRouteDistance(
+          approxDistanceMeters(startLoc.lat, startLoc.lng, navigationTarget.lat, navigationTarget.lng)
+        ),
+        durationLabel: '',
+        steps: [
+          {
+            instruction: `Head toward ${navigationTarget.label || navigationTarget.ownerName}`,
+            distanceLabel: '',
+          },
+        ],
+      });
     };
 
     void fetchRoute().finally(() => {
@@ -786,7 +881,7 @@ export function UserAvatarOsmMap({
     return () => {
       cancelled = true;
     };
-  }, [navigationTarget]);
+  }, [navigationTarget, navOriginCoords]);
 
   // Pan & zoom to a selected gig location without moving the user's locked avatar pin
   useEffect(() => {
@@ -1155,39 +1250,108 @@ export function UserAvatarOsmMap({
           </button>
         </div>
 
-        {/* Active Navigation Card (shown after gig owner accepts request) */}
-        {navigationTarget && (
-          <div className="pointer-events-none absolute right-3 bottom-8 left-3 z-[460] flex justify-center">
-            <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border border-emerald-200 bg-white/98 p-3 shadow-xl backdrop-blur-md">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-                {routingBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Navigation className="h-4 w-4" />
+        {/* Active Road Navigation Card (from exact GPS location to business location) */}
+        {navigationTarget && (() => {
+          const scheduleText = formatStartSchedule(
+            navigationTarget.startDate,
+            navigationTarget.startTime
+          );
+          const steps = routeSummary?.steps || [];
+          const nextStep = steps[0];
+          return (
+            <div className="pointer-events-none absolute right-3 bottom-6 left-3 z-[460] flex justify-center">
+              <div className="pointer-events-auto w-full max-w-md overflow-hidden rounded-2xl border border-emerald-200 bg-white/98 shadow-xl backdrop-blur-md">
+                <div className="flex items-center gap-3 p-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                    {routingBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Navigation className="h-4 w-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-slate-900">
+                      Road Directions to {navigationTarget.ownerName}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-600 tabular-nums">
+                      {routeSummary
+                        ? `${[routeSummary.distanceLabel, routeSummary.durationLabel].filter(Boolean).join(' · ')} · ${navigationTarget.label}`
+                        : `Calculating route from your exact location · ${navigationTarget.label}`}
+                    </p>
+                    {scheduleText && (
+                      <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-semibold text-emerald-700 tabular-nums">
+                        <Calendar className="h-3 w-3 shrink-0" />
+                        <span>Starts {scheduleText}</span>
+                      </p>
+                    )}
+                  </div>
+                  {onStopNavigation && (
+                    <button
+                      type="button"
+                      onClick={onStopNavigation}
+                      className="shrink-0 rounded-xl bg-black px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                    >
+                      End
+                    </button>
+                  )}
+                </div>
+
+                {nextStep && (
+                  <div className="border-t border-slate-100 bg-slate-50/80 px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+                        <CornerUpRight className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span className="truncate">{nextStep.instruction}</span>
+                        {nextStep.distanceLabel && (
+                          <span className="shrink-0 text-slate-500 tabular-nums">
+                            ({nextStep.distanceLabel})
+                          </span>
+                        )}
+                      </div>
+                      {steps.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setDirectionsExpanded((prev) => !prev)}
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <span>{directionsExpanded ? 'Hide' : `Steps (${steps.length})`}</span>
+                          {directionsExpanded ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronUp className="h-3 w-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {directionsExpanded && steps.length > 0 && (
+                      <ol className="mt-2 max-h-40 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white px-2.5 py-1">
+                        {steps.map((st, idx) => (
+                          <li
+                            key={`${idx}_${st.instruction}`}
+                            className="flex items-baseline justify-between gap-2 py-1.5 text-[11px]"
+                          >
+                            <span className="text-slate-800">
+                              <span className="mr-1.5 font-semibold text-slate-400 tabular-nums">
+                                {idx + 1}.
+                              </span>
+                              {st.instruction}
+                            </span>
+                            {st.distanceLabel && (
+                              <span className="shrink-0 font-medium text-slate-500 tabular-nums">
+                                {st.distanceLabel}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
                 )}
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-bold text-slate-900">
-                  Navigating to {navigationTarget.ownerName}
-                </p>
-                <p className="truncate text-[11px] text-slate-600">
-                  {routeSummary
-                    ? `${routeSummary.distanceLabel} · ${routeSummary.durationLabel} · ${navigationTarget.label}`
-                    : navigationTarget.label}
-                </p>
-              </div>
-              {onStopNavigation && (
-                <button
-                  type="button"
-                  onClick={onStopNavigation}
-                  className="shrink-0 rounded-xl bg-black px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
-                >
-                  End
-                </button>
-              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Own Business Gig Post Card on the Map (Edit or Delete directly from map) */}
         {selectedOwnMapGig && !navigationTarget && (
