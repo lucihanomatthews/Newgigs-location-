@@ -83,7 +83,7 @@ import {
   formatGigPrice,
   type UserCurrencyInfo,
 } from './lib/currency';
-import { playTapSound } from './lib/sound';
+import { playNotificationSound, playTapSound, unlockAudio } from './lib/sound';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -396,6 +396,19 @@ export default function App() {
   const isAvatarInteracting = Boolean(avatarModalOpen || seekerAvatarActive);
   const [activeTab, setActiveTab] = useState<'chat' | 'notifications' | 'gigs' | 'settings' | 'profile' | null>('gigs');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+  useEffect(() => {
+    const handleUnlock = () => unlockAudio();
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
   const [profileType, setProfileType] = useState<ProfileType | null>(() => loadProfileType());
   const [profileTypePromptOpen, setProfileTypePromptOpen] = useState<boolean>(() => !loadProfileType());
   const [geocodedGigCoords, setGeocodedGigCoords] = useState<Record<string, { lat: number; lng: number }>>({});
@@ -735,6 +748,7 @@ export default function App() {
       photoURL: newPhotoURL,
       updatedAt: new Date().toISOString(),
     });
+    playNotificationSound(soundEnabledRef.current, 'ok');
     setAppNotifications((prev) => {
       const next: AppNotificationMessage[] = [
         {
@@ -764,12 +778,20 @@ export default function App() {
     saveClearedNotificationIds(currentApplicantId, clearedNotificationIds);
   }, [currentApplicantId, clearedNotificationIds]);
 
+  const lastNoticeRef = useRef<{ text: string; at: number } | null>(null);
   const pushNotice = (text: string, tone: 'ok' | 'info' | 'warn' = 'ok') => {
+    const now = Date.now();
+    const isRecentDup =
+      lastNoticeRef.current?.text === text && now - lastNoticeRef.current.at < 800;
+    if (!isRecentDup) {
+      lastNoticeRef.current = { text, at: now };
+      playNotificationSound(soundEnabledRef.current, tone);
+    }
     setAppNotifications((prev) => {
       if (prev[0]?.text === text) return prev;
       return [
         {
-          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          id: `notif_${now}_${Math.random().toString(36).slice(2, 7)}`,
           text,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           tone,
@@ -1159,12 +1181,12 @@ export default function App() {
     return () => clearInterval(syncTimer);
   }, [isEntered, activeCallSession]);
 
-  // Play subtle notification sound when an incoming video call starts ringing
+  // Play notification sound when an incoming video call starts ringing
   const lastRungCallIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (incomingVideoCall && lastRungCallIdRef.current !== incomingVideoCall.callId) {
       lastRungCallIdRef.current = incomingVideoCall.callId;
-      playTapSound(soundEnabled);
+      playNotificationSound(soundEnabledRef.current, 'ok');
     }
   }, [incomingVideoCall, soundEnabled]);
 
@@ -1181,7 +1203,6 @@ export default function App() {
         seen.add(req.id);
         const applicantName = req.data?.clientName || 'An applicant';
         const gigTitle = req.data?.serviceTitle || 'your gig';
-        playTapSound(soundEnabled);
         pushNotice(`New application from ${applicantName} for ${gigTitle}.`, 'info');
       }
     }
