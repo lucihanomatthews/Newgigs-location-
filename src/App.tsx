@@ -1,17 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   Building2,
-  Check,
   Eye,
   EyeOff,
   Loader2,
   LogOut,
   Search,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
+  db,
+  doc,
+  getDoc,
   onAuthStateChanged,
+  setDoc,
   signInWithEmailPassword,
   signInWithGoogleOAuth,
   signOutUser,
@@ -19,7 +21,11 @@ import {
   type AppAuthUser,
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
-import { WORK_TRADE_GROUPS } from './data/workTrades';
+import { ALL_WORK_TRADES } from './data/workTrades';
+import {
+  SignupOnboardingFlow,
+  type OnboardingProfile,
+} from './components/SignupOnboardingFlow';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -42,21 +48,19 @@ function clearProfileType() {
   } catch {}
 }
 
-const SELECTED_TRADE_PREFIX = 'casually_selected_trade_';
-function loadSelectedTrade(uid: string): string {
+const ONBOARDING_PROFILE_PREFIX = 'casually_onboarding_profile_';
+function loadLocalOnboardingProfile(uid: string): OnboardingProfile | null {
   try {
-    return localStorage.getItem(`${SELECTED_TRADE_PREFIX}${uid}`) || '';
-  } catch {
-    return '';
-  }
+    const raw = localStorage.getItem(`${ONBOARDING_PROFILE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed as OnboardingProfile;
+  } catch {}
+  return null;
 }
-function saveSelectedTrade(uid: string, trade: string) {
+function saveLocalOnboardingProfile(uid: string, profile: OnboardingProfile) {
   try {
-    if (trade) {
-      localStorage.setItem(`${SELECTED_TRADE_PREFIX}${uid}`, trade);
-    } else {
-      localStorage.removeItem(`${SELECTED_TRADE_PREFIX}${uid}`);
-    }
+    localStorage.setItem(`${ONBOARDING_PROFILE_PREFIX}${uid}`, JSON.stringify(profile));
   } catch {}
 }
 
@@ -83,16 +87,68 @@ export default function App() {
     () => !loadProfileType()
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [selectedTrade, setSelectedTrade] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [onboardingProfile, setOnboardingProfile] = useState<OnboardingProfile | null>(null);
+  const [onboardingLoading, setOnboardingLoading] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(null, (nextUser) => {
+    let active = true;
+    const unsub = onAuthStateChanged(null, async (nextUser) => {
+      if (!active) return;
       setUser(nextUser);
-      setSelectedTrade(nextUser ? loadSelectedTrade(nextUser.uid) : '');
       setAuthReady(true);
+
+      if (!nextUser) {
+        setOnboardingProfile(null);
+        setOnboardingLoading(false);
+        return;
+      }
+
+      const local = loadLocalOnboardingProfile(nextUser.uid);
+      if (local) {
+        setOnboardingProfile(local);
+      }
+
+      setOnboardingLoading(!local);
+      try {
+        const snap = await getDoc(doc(db, 'users', nextUser.uid));
+        if (!active) return;
+        const remote = snap.exists() ? snap.data() : null;
+        if (remote && remote.onboardingComplete && typeof remote.trade === 'string') {
+          const merged: OnboardingProfile = {
+            trade: remote.trade || '',
+            photoURL: typeof remote.photoURL === 'string' ? remote.photoURL : '',
+            avatarId: typeof remote.avatarId === 'string' ? remote.avatarId : '',
+            basicInfo: {
+              fullName: remote.basicInfo?.fullName || remote.displayName || '',
+              dateOfBirth: remote.basicInfo?.dateOfBirth || '',
+              location: remote.basicInfo?.location || '',
+              bio: remote.basicInfo?.bio || '',
+            },
+            contactInfo: {
+              phone: remote.contactInfo?.phone || '',
+              email: remote.contactInfo?.email || nextUser.email || '',
+              address: remote.contactInfo?.address || '',
+            },
+            workExperiences: Array.isArray(remote.workExperiences) ? remote.workExperiences : [],
+            references: Array.isArray(remote.references) ? remote.references : [],
+            onboardingComplete: true,
+            updatedAt: typeof remote.updatedAt === 'string' ? remote.updatedAt : new Date().toISOString(),
+          };
+          setOnboardingProfile(merged);
+          saveLocalOnboardingProfile(nextUser.uid, merged);
+        }
+      } catch {
+        // Fall back to local profile state
+      } finally {
+        if (active) setOnboardingLoading(false);
+      }
     });
-    return () => unsub();
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   const handleSelectProfileType = (chosen: ProfileType) => {
@@ -150,8 +206,8 @@ export default function App() {
       clearProfileType();
       setProfileTypePromptOpen(true);
       setSearchQuery('');
-      setFilterOpen(false);
-      setSelectedTrade('');
+      setSearchFocused(false);
+      setOnboardingProfile(null);
       setEmail('');
       setPassword('');
       setMode('signup');
@@ -372,183 +428,154 @@ export default function App() {
     );
   }
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredGroups = WORK_TRADE_GROUPS.map((group) => ({
-    category: group.category,
-    trades: normalizedQuery
-      ? group.trades.filter(
-          (trade) =>
-            trade.toLowerCase().includes(normalizedQuery) ||
-            group.category.toLowerCase().includes(normalizedQuery)
-        )
-      : group.trades,
-  })).filter((group) => group.trades.length > 0);
-
-  const handleChooseTrade = (trade: string) => {
-    setSelectedTrade(trade);
-    saveSelectedTrade(user.uid, trade);
-    setFilterOpen(false);
-    setSearchQuery('');
+  const handleCompleteOnboarding = async (profile: OnboardingProfile) => {
+    setSavingProfile(true);
+    try {
+      saveLocalOnboardingProfile(user.uid, profile);
+      try {
+        await setDoc(
+          doc(db, 'users', user.uid),
+          {
+            displayName: profile.basicInfo.fullName,
+            email: profile.contactInfo.email || user.email || '',
+            photoURL: profile.photoURL,
+            avatarId: profile.avatarId,
+            trade: profile.trade,
+            profileType: profileType || 'seeker',
+            basicInfo: profile.basicInfo,
+            contactInfo: profile.contactInfo,
+            workExperiences: profile.workExperiences,
+            references: profile.references,
+            onboardingComplete: true,
+            updatedAt: profile.updatedAt,
+          },
+          { merge: true }
+        );
+      } catch {
+        // Keep local onboarding profile if remote schema rejects optional fields
+      }
+      setOnboardingProfile(profile);
+    } finally {
+      setSavingProfile(false);
+    }
   };
+
+  if (onboardingLoading) {
+    return (
+      <div className="relative flex min-h-dvh items-center justify-center bg-slate-100 text-xs font-medium text-slate-600">
+        <ToolsWallpaper />
+        <Loader2 className="relative z-10 h-5 w-5 animate-spin" />
+      </div>
+    );
+  }
+
+  if (!onboardingProfile?.onboardingComplete) {
+    return (
+      <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
+        <ToolsWallpaper />
+        <SignupOnboardingFlow
+          userEmail={user.email || ''}
+          initialProfile={onboardingProfile}
+          saving={savingProfile}
+          onComplete={handleCompleteOnboarding}
+          onSignOut={() => void handleExit()}
+        />
+      </div>
+    );
+  }
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const matchingTrades = normalizedQuery
+    ? ALL_WORK_TRADES.filter((trade) => trade.toLowerCase().includes(normalizedQuery))
+    : [];
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {/* Top Search Bar + Work Trades Filter */}
-      <header className="relative z-30 shrink-0 border-b border-slate-200 bg-white/95 px-3 py-3 shadow-xs backdrop-blur-md sm:px-5">
-        <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
-          <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onFocus={() => setFilterOpen(true)}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (!filterOpen) setFilterOpen(true);
-              }}
-              placeholder={selectedTrade ? `Selected: ${selectedTrade}` : 'Search work trades...'}
-              aria-label="Search work trades"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-10 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute top-1/2 right-2.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setFilterOpen((prev) => !prev)}
-            aria-expanded={filterOpen}
-            aria-controls="work-trades-filter-panel"
-            className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border px-4 text-xs font-semibold whitespace-nowrap transition active:scale-[0.98] ${
-              filterOpen || selectedTrade
-                ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
-                : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
-            }`}
-          >
-            <SlidersHorizontal className="h-4 w-4 shrink-0" />
-            <span>Filter</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleExit()}
-            aria-label="Sign out"
-            title="Sign out"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-[0.98] disabled:opacity-60"
-          >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <LogOut className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-
-        {/* Filter panel displaying all work trades */}
-        {filterOpen && (
-          <div
-            id="work-trades-filter-panel"
-            role="region"
-            aria-label="All work trades"
-            className="mx-auto mt-3 max-h-[calc(100dvh-6rem)] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
-          >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-3">
-                <h2 className="font-display text-sm font-bold text-slate-900">Work trades</h2>
-                {selectedTrade && (
-                  <button
-                    type="button"
-                    onClick={() => handleChooseTrade('')}
-                    className="text-xs font-semibold text-emerald-700 hover:underline"
-                  >
-                    Clear selection
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setFilterOpen(false)}
-                aria-label="Close trades filter"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {filteredGroups.length === 0 ? (
-              <div className="py-8 text-center">
-                <p className="text-sm text-slate-600">
-                  No work trades match &ldquo;{searchQuery}&rdquo;
-                </p>
+      {/* Floating Search Bar (Filter hidden) */}
+      <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
+        <div className="pointer-events-auto relative w-full max-w-xl">
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchFocused(true);
+                }}
+                placeholder="Search work trades..."
+                aria-label="Search work trades"
+                className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-10 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              />
+              {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="mt-2 text-xs font-semibold text-emerald-700 hover:underline"
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
-                  Show all trades
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {filteredGroups.map((group) => (
-                  <section key={group.category}>
-                    <h3 className="mb-2 text-xs font-semibold text-slate-500">
-                      {group.category}
-                    </h3>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                      {group.trades.map((trade) => {
-                        const active = selectedTrade === trade;
-                        return (
-                          <button
-                            key={trade}
-                            type="button"
-                            onClick={() => handleChooseTrade(trade)}
-                            aria-pressed={active}
-                            className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition active:scale-[0.98] ${
-                              active
-                                ? 'border-emerald-600 bg-emerald-600 text-white'
-                                : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-emerald-500 hover:bg-white'
-                            }`}
-                          >
-                            <span className="leading-snug">{trade}</span>
-                            {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleExit()}
+              aria-label="Sign out"
+              title="Sign out"
+              className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-lg backdrop-blur-md transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-95 disabled:opacity-60"
+            >
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
+            </button>
           </div>
-        )}
-      </header>
+
+          {searchFocused && normalizedQuery && (
+            <div className="mt-2 max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white/98 p-2 shadow-xl backdrop-blur-md">
+              {matchingTrades.length === 0 ? (
+                <p className="px-3 py-4 text-center text-xs text-slate-500">
+                  No work trades match &ldquo;{searchQuery}&rdquo;
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {matchingTrades.map((trade) => (
+                    <li key={trade}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery(trade);
+                          setSearchFocused(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-50"
+                      >
+                        <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>{trade}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Main area */}
       <main
         onClick={() => {
-          if (filterOpen) setFilterOpen(false);
+          if (searchFocused) setSearchFocused(false);
         }}
         className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4"
-      >
-        {selectedTrade && (
-          <div className="rounded-2xl border border-slate-200 bg-white/95 px-6 py-4 text-center shadow-sm backdrop-blur-[2px]">
-            <p className="text-xs font-medium text-slate-500">Selected trade</p>
-            <p className="mt-1 font-display text-lg font-bold text-slate-900">{selectedTrade}</p>
-          </div>
-        )}
-      </main>
+      />
     </div>
   );
 }
