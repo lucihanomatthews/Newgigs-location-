@@ -1708,24 +1708,6 @@ export default function App() {
               ...businessOfferServices,
             ];
 
-            const sentHireRequests = hireRequests.filter(
-              (r) => String(r.data?.clientId || '') === user.uid
-            );
-
-            const renderStatusLabel = (status: string) => {
-              const normalized = (status || 'pending').toLowerCase();
-              if (normalized === 'accepted') {
-                return <span className="text-xs font-semibold text-emerald-700">Accepted</span>;
-              }
-              if (normalized === 'declined') {
-                return <span className="text-xs font-semibold text-red-700">Declined</span>;
-              }
-              if (normalized === 'cancelled') {
-                return <span className="text-xs font-semibold text-slate-500">Cancelled</span>;
-              }
-              return <span className="text-xs font-semibold text-amber-700">Pending</span>;
-            };
-
             return (
               <section aria-label="Hire Services">
                 <div className="mb-3 flex items-center justify-between gap-3">
@@ -1759,96 +1741,6 @@ export default function App() {
                     ariaLabel="Hire services slideshow"
                     items={hireableServiceItems}
                   />
-                )}
-
-                {sentHireRequests.length > 0 && (
-                  <div className="mt-6 space-y-5">
-                    {/* Sent hire requests */}
-                    <div className="space-y-3">
-                      <h3 className="font-display text-sm font-bold text-slate-900">
-                        My sent hire requests
-                      </h3>
-                      <div className="space-y-2.5">
-                          {sentHireRequests.map((req) => {
-                            const r = req.data || {};
-                            const status = String(r.status || 'pending').toLowerCase();
-                            const busyRow = updatingRequestId === req.id;
-                            const providerPhoto =
-                              typeof r.providerLogo === 'string' ? r.providerLogo : '';
-                            const providerKey = `hire_out_${req.id}`;
-                            const showProviderPhoto = Boolean(
-                              providerPhoto && !failedImgIds[providerKey]
-                            );
-                            const meta = [
-                              r.preferredDate ? `Date: ${r.preferredDate}` : '',
-                              r.location || '',
-                              r.budget ? `Budget: ${r.budget}` : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ');
-                            return (
-                              <article
-                                key={req.id}
-                                className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
-                              >
-                                <div className="flex items-start gap-3">
-                                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white">
-                                    {showProviderPhoto ? (
-                                      <img
-                                        src={providerPhoto}
-                                        alt={r.providerName || 'Business'}
-                                        referrerPolicy="no-referrer"
-                                        onError={() => markImgFailed(providerKey)}
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      getInitials(r.providerName || 'B')
-                                    )}
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-start justify-between gap-2">
-                                      <div className="min-w-0">
-                                        <p className="truncate font-display text-sm font-bold text-slate-900">
-                                          {r.serviceTitle || 'Service request'}
-                                        </p>
-                                        <p className="truncate text-xs text-slate-500">
-                                          {r.providerName || 'Business'}
-                                        </p>
-                                      </div>
-                                      {renderStatusLabel(status)}
-                                    </div>
-                                    {meta && (
-                                      <p className="mt-1 text-xs text-slate-600 tabular-nums">
-                                        {meta}
-                                      </p>
-                                    )}
-                                    {r.notes && (
-                                      <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
-                                        {r.notes}
-                                      </p>
-                                    )}
-                                    {status === 'pending' && (
-                                      <div className="mt-3">
-                                        <button
-                                          type="button"
-                                          disabled={busyRow}
-                                          onClick={() =>
-                                            void handleUpdateHireStatus(req.id, 'cancelled')
-                                          }
-                                          className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                                        >
-                                          Cancel request
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </article>
-                            );
-                          })}
-                        </div>
-                    </div>
-                  </div>
                 )}
               </section>
             );
