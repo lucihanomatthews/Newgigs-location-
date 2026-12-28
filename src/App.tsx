@@ -1,18 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Briefcase,
   Building2,
   Eye,
   EyeOff,
   Loader2,
   LogOut,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
   Search,
+  Settings,
+  Users,
   X,
 } from 'lucide-react';
 import {
+  collection,
   db,
   doc,
   getDoc,
   onAuthStateChanged,
+  onSnapshot,
   setDoc,
   signInWithEmailPassword,
   signInWithGoogleOAuth,
@@ -91,6 +100,57 @@ export default function App() {
   const [onboardingProfile, setOnboardingProfile] = useState<OnboardingProfile | null>(null);
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [editingOnboarding, setEditingOnboarding] = useState(false);
+  const [activeTab, setActiveTab] = useState<'seekers' | 'gigs' | 'businesses' | 'settings'>('gigs');
+  const [userRows, setUserRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
+  const [serviceRows, setServiceRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
+  const [loadingDirectory, setLoadingDirectory] = useState(false);
+  const [selectedSeekerRow, setSelectedSeekerRow] = useState<{
+    id: string;
+    data: Record<string, any>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setUserRows([]);
+      setServiceRows([]);
+      return;
+    }
+    setLoadingDirectory(true);
+    let usersDone = false;
+    let servicesDone = false;
+    const finish = () => {
+      if (usersDone && servicesDone) setLoadingDirectory(false);
+    };
+    const unsubUsers = onSnapshot(
+      collection(db, 'users'),
+      (snap) => {
+        setUserRows(snap.docs.map((d) => ({ id: d.id, data: d.data() || {} })));
+        usersDone = true;
+        finish();
+      },
+      () => {
+        usersDone = true;
+        finish();
+      }
+    );
+    const unsubServices = onSnapshot(
+      collection(db, 'services'),
+      (snap) => {
+        setServiceRows(snap.docs.map((d) => ({ id: d.id, data: d.data() || {} })));
+        servicesDone = true;
+        finish();
+      },
+      () => {
+        servicesDone = true;
+        finish();
+      }
+    );
+    return () => {
+      unsubUsers();
+      unsubServices();
+    };
+  }, [user]);
 
   useEffect(() => {
     let active = true;
@@ -208,6 +268,9 @@ export default function App() {
       setSearchQuery('');
       setSearchFocused(false);
       setOnboardingProfile(null);
+      setEditingOnboarding(false);
+      setSelectedSeekerRow(null);
+      setActiveTab('gigs');
       setEmail('');
       setPassword('');
       setMode('signup');
@@ -455,6 +518,7 @@ export default function App() {
         // Keep local onboarding profile if remote schema rejects optional fields
       }
       setOnboardingProfile(profile);
+      setEditingOnboarding(false);
     } finally {
       setSavingProfile(false);
     }
@@ -469,7 +533,7 @@ export default function App() {
     );
   }
 
-  if (!onboardingProfile?.onboardingComplete) {
+  if (!onboardingProfile?.onboardingComplete || editingOnboarding) {
     return (
       <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
         <ToolsWallpaper />
@@ -489,15 +553,109 @@ export default function App() {
     ? ALL_WORK_TRADES.filter((trade) => trade.toLowerCase().includes(normalizedQuery))
     : [];
 
+  const getInitials = (name: string) => {
+    const parts = String(name || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (parts.length === 0) return 'U';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  };
+
+  const mergedUserRows = [...userRows];
+  if (!mergedUserRows.some((r) => r.id === user.uid)) {
+    mergedUserRows.unshift({
+      id: user.uid,
+      data: {
+        displayName: onboardingProfile.basicInfo.fullName,
+        email: onboardingProfile.contactInfo.email || user.email || '',
+        photoURL: onboardingProfile.photoURL,
+        trade: onboardingProfile.trade,
+        profileType: profileType || 'seeker',
+        basicInfo: onboardingProfile.basicInfo,
+        contactInfo: onboardingProfile.contactInfo,
+        workExperiences: onboardingProfile.workExperiences,
+        references: onboardingProfile.references,
+      },
+    });
+  }
+
+  const seekersList = mergedUserRows.filter((row) => {
+    const d = row.data || {};
+    if (d.profileType === 'business') return false;
+    if (!normalizedQuery) return true;
+    const hay = [
+      d.basicInfo?.fullName,
+      d.displayName,
+      d.trade,
+      d.basicInfo?.location,
+      d.basicInfo?.bio,
+      d.email,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(normalizedQuery);
+  });
+
+  const businessesList = mergedUserRows.filter((row) => {
+    const d = row.data || {};
+    if (d.profileType !== 'business') return false;
+    if (!normalizedQuery) return true;
+    const bp = d.businessProfile || {};
+    const hay = [
+      bp.businessName,
+      d.displayName,
+      d.trade,
+      bp.category,
+      d.basicInfo?.location,
+      bp.address,
+      bp.description,
+      d.email,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(normalizedQuery);
+  });
+
+  const gigsList = serviceRows.filter((row) => {
+    const d = row.data || {};
+    if (!normalizedQuery) return true;
+    const hay = [
+      d.title,
+      d.serviceName,
+      d.category,
+      d.trade,
+      d.locationLabel,
+      d.locationName,
+      d.address,
+      d.posterName,
+      d.description,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(normalizedQuery);
+  });
+
+  const searchPlaceholder =
+    activeTab === 'seekers'
+      ? 'Search seekers or trades...'
+      : activeTab === 'businesses'
+        ? 'Search businesses or trades...'
+        : 'Search gigs, vacancies or trades...';
+
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
       {/* Floating Search Bar (Filter hidden) */}
-      <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
-        <div className="pointer-events-auto relative w-full max-w-xl">
-          <div className="flex items-center gap-2">
-            <div className="relative min-w-0 flex-1">
+      {activeTab !== 'settings' && (
+        <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
+          <div className="pointer-events-auto relative w-full max-w-xl">
+            <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
                 type="text"
@@ -507,8 +665,8 @@ export default function App() {
                   setSearchQuery(e.target.value);
                   setSearchFocused(true);
                 }}
-                placeholder="Search work trades..."
-                aria-label="Search work trades"
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
                 className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-10 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
               />
               {searchQuery && (
@@ -523,29 +681,8 @@ export default function App() {
               )}
             </div>
 
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleExit()}
-              aria-label="Sign out"
-              title="Sign out"
-              className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-lg backdrop-blur-md transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-95 disabled:opacity-60"
-            >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <LogOut className="h-4 w-4" />
-              )}
-            </button>
-          </div>
-
-          {searchFocused && normalizedQuery && (
-            <div className="mt-2 max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white/98 p-2 shadow-xl backdrop-blur-md">
-              {matchingTrades.length === 0 ? (
-                <p className="px-3 py-4 text-center text-xs text-slate-500">
-                  No work trades match &ldquo;{searchQuery}&rdquo;
-                </p>
-              ) : (
+            {searchFocused && normalizedQuery && matchingTrades.length > 0 && (
+              <div className="mt-2 max-h-56 overflow-y-auto rounded-2xl border border-slate-200 bg-white/98 p-2 shadow-xl backdrop-blur-md">
                 <ul className="divide-y divide-slate-100">
                   {matchingTrades.map((trade) => (
                     <li key={trade}>
@@ -555,7 +692,7 @@ export default function App() {
                           setSearchQuery(trade);
                           setSearchFocused(false);
                         }}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-50"
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50"
                       >
                         <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                         <span>{trade}</span>
@@ -563,19 +700,426 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
-              )}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Main area */}
+      {/* Main Content Area */}
       <main
         onClick={() => {
           if (searchFocused) setSearchFocused(false);
         }}
-        className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4"
-      />
+        className={`relative z-10 min-h-0 flex-1 overflow-y-auto px-4 pb-6 ${
+          activeTab === 'settings' ? 'pt-5' : 'pt-20'
+        }`}
+      >
+        <div className="mx-auto w-full max-w-3xl">
+          {activeTab === 'seekers' && (
+            <section aria-label="Seekers">
+              <h2 className="mb-3 font-display text-base font-bold text-slate-900">Seekers</h2>
+              {loadingDirectory ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                </div>
+              ) : seekersList.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                  No seekers found.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {seekersList.map((row) => {
+                    const d = row.data || {};
+                    const name = d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
+                    const photo = typeof d.photoURL === 'string' ? d.photoURL : '';
+                    const trade = d.trade || '';
+                    const loc = d.basicInfo?.location || '';
+                    const bio = d.basicInfo?.bio || '';
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        onClick={() => setSelectedSeekerRow(row)}
+                        className="flex w-full items-start gap-3 rounded-2xl border border-slate-200 bg-white/95 p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
+                      >
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-xs font-bold text-white">
+                          {photo ? (
+                            <img
+                              src={photo}
+                              alt={name}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            getInitials(name)
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-display text-sm font-bold text-slate-900">
+                            {name}
+                          </p>
+                          {(trade || loc) && (
+                            <p className="mt-0.5 truncate text-xs text-slate-500">
+                              {[trade, loc].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                          {bio && (
+                            <p className="mt-1 line-clamp-2 text-xs text-slate-600">{bio}</p>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === 'gigs' && (
+            <section aria-label="GiGs and Vacancies">
+              <h2 className="mb-3 font-display text-base font-bold text-slate-900">
+                GiGs / Vacancies
+              </h2>
+              {loadingDirectory ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                </div>
+              ) : gigsList.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                  No gigs or vacancies found.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {gigsList.map((row) => {
+                    const d = row.data || {};
+                    const title = d.title || d.serviceName || 'Gig / Vacancy';
+                    const category = d.category || d.trade || '';
+                    const loc = d.locationLabel || d.locationName || d.address || '';
+                    const price = d.price ?? d.rate ?? d.pay ?? d.amount ?? '';
+                    const poster = d.posterName || '';
+                    const description = d.description || d.details || '';
+                    return (
+                      <article
+                        key={row.id}
+                        className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <h3 className="font-display text-sm font-bold text-slate-900">
+                              {title}
+                            </h3>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              {[category, poster, loc].filter(Boolean).join(' · ')}
+                            </p>
+                          </div>
+                          {price !== '' && price !== null && price !== undefined && (
+                            <span className="shrink-0 font-display text-sm font-bold text-emerald-700 tabular-nums">
+                              {String(price)}
+                            </span>
+                          )}
+                        </div>
+                        {description && (
+                          <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                            {description}
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === 'businesses' && (
+            <section aria-label="Businesses">
+              <h2 className="mb-3 font-display text-base font-bold text-slate-900">Businesses</h2>
+              {loadingDirectory ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                </div>
+              ) : businessesList.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                  No businesses found.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {businessesList.map((row) => {
+                    const d = row.data || {};
+                    const bp = d.businessProfile || {};
+                    const name =
+                      bp.businessName || d.basicInfo?.fullName || d.displayName || 'Business';
+                    const photo =
+                      (typeof bp.logoURL === 'string' && bp.logoURL) ||
+                      (typeof d.photoURL === 'string' && d.photoURL) ||
+                      '';
+                    const trade = bp.category || d.trade || '';
+                    const loc = bp.address || d.basicInfo?.location || '';
+                    const desc = bp.description || d.basicInfo?.bio || '';
+                    return (
+                      <article
+                        key={row.id}
+                        className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
+                      >
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-emerald-700 text-xs font-bold text-white">
+                          {photo ? (
+                            <img
+                              src={photo}
+                              alt={name}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            getInitials(name)
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                            {name}
+                          </h3>
+                          {(trade || loc) && (
+                            <p className="mt-0.5 truncate text-xs text-slate-500">
+                              {[trade, loc].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                          {desc && (
+                            <p className="mt-1 line-clamp-2 text-xs text-slate-600">{desc}</p>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === 'settings' && (
+            <section aria-label="Settings" className="space-y-4">
+              <h2 className="font-display text-base font-bold text-slate-900">Settings</h2>
+
+              <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
+                  {onboardingProfile.photoURL ? (
+                    <img
+                      src={onboardingProfile.photoURL}
+                      alt={onboardingProfile.basicInfo.fullName}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    getInitials(onboardingProfile.basicInfo.fullName || user.email || 'U')
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-display text-sm font-bold text-slate-900">
+                    {onboardingProfile.basicInfo.fullName || user.email}
+                  </p>
+                  <p className="truncate text-xs text-slate-500">
+                    {[
+                      onboardingProfile.trade,
+                      profileType === 'business' ? 'Business account' : 'Seeker account',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                  {user.email && (
+                    <p className="mt-0.5 truncate text-[11px] text-slate-400">{user.email}</p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setEditingOnboarding(true)}
+                className="flex h-12 w-full items-center justify-between rounded-2xl border border-slate-200 bg-white/95 px-4 text-left text-sm font-semibold text-slate-900 shadow-xs transition hover:border-slate-300 hover:bg-white"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Pencil className="h-4 w-4 text-slate-600" />
+                  <span>Edit profile, trade &amp; references</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleExit()}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-red-600 text-sm font-semibold text-white shadow-xs transition hover:bg-red-700 disabled:opacity-60"
+              >
+                {busy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <LogOut className="h-4 w-4" />
+                )}
+                <span>Sign out</span>
+              </button>
+            </section>
+          )}
+        </div>
+      </main>
+
+      {/* Bottom Menu Bar: Seekers, GiGs/Vacancies, Businesses, Settings */}
+      <nav
+        aria-label="Bottom navigation"
+        className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
+      >
+        <div className="mx-auto grid h-16 max-w-xl grid-cols-4 items-center px-1">
+          {[
+            { id: 'seekers' as const, label: 'Seekers', icon: Users },
+            { id: 'gigs' as const, label: 'GiGs/Vacancies', icon: Briefcase },
+            { id: 'businesses' as const, label: 'Businesses', icon: Building2 },
+            { id: 'settings' as const, label: 'Settings', icon: Settings },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setSearchFocused(false);
+                }}
+                aria-pressed={active}
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition ${
+                  active ? 'text-emerald-700' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+                <span className="max-w-full truncate text-[10px] leading-none font-semibold">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Seeker Detail Modal */}
+      {selectedSeekerRow && (() => {
+        const d = selectedSeekerRow.data || {};
+        const name = d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
+        const photo = typeof d.photoURL === 'string' ? d.photoURL : '';
+        const trade = d.trade || '';
+        const loc = d.basicInfo?.location || '';
+        const bio = d.basicInfo?.bio || '';
+        const phone = d.contactInfo?.phone || '';
+        const emailVal = d.contactInfo?.email || d.email || '';
+        const experiences: any[] = Array.isArray(d.workExperiences) ? d.workExperiences : [];
+        const refs: any[] = Array.isArray(d.references) ? d.references : [];
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${name} profile`}
+            onClick={() => setSelectedSeekerRow(null)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
+                    {photo ? (
+                      <img
+                        src={photo}
+                        alt={name}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      getInitials(name)
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-base font-bold text-slate-900">{name}</h3>
+                    {trade && <p className="text-xs font-medium text-emerald-700">{trade}</p>}
+                    {loc && (
+                      <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        <span>{loc}</span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSeekerRow(null)}
+                  aria-label="Close profile"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-4 text-xs">
+                {bio && <p className="leading-relaxed text-slate-700">{bio}</p>}
+
+                {(phone || emailVal) && (
+                  <div className="space-y-1.5 border-t border-slate-100 pt-3">
+                    <h4 className="font-semibold text-slate-900">Contact</h4>
+                    {phone && (
+                      <p className="flex items-center gap-2 text-slate-600 tabular-nums">
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>{phone}</span>
+                      </p>
+                    )}
+                    {emailVal && (
+                      <p className="flex items-center gap-2 text-slate-600">
+                        <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>{emailVal}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {experiences.length > 0 && (
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <h4 className="font-semibold text-slate-900">Work experiences</h4>
+                    {experiences.map((exp, idx) => (
+                      <div key={exp.id || idx} className="rounded-xl bg-slate-50 p-3">
+                        <p className="font-semibold text-slate-900">
+                          {exp.role} · {exp.company}
+                        </p>
+                        {(exp.startDate || exp.endDate || exp.current) && (
+                          <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                            {exp.startDate || ''} – {exp.current ? 'Present' : exp.endDate || ''}
+                          </p>
+                        )}
+                        {exp.description && (
+                          <p className="mt-1 text-slate-600">{exp.description}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {refs.length > 0 && (
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <h4 className="font-semibold text-slate-900">References</h4>
+                    {refs.map((ref, idx) => (
+                      <div key={ref.id || idx} className="rounded-xl bg-slate-50 p-3">
+                        <p className="font-semibold text-slate-900">
+                          {ref.name} · {ref.relationship}
+                        </p>
+                        {ref.company && <p className="text-slate-600">{ref.company}</p>}
+                        {(ref.phone || ref.email) && (
+                          <p className="mt-0.5 text-slate-500 tabular-nums">
+                            {[ref.phone, ref.email].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
