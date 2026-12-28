@@ -322,10 +322,10 @@ export function RequestProfileDetailsModal({
                   onPlaySound?.();
                   await onDecline();
                 }}
-                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-100 disabled:opacity-60"
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
               >
                 <X className="h-4 w-4" />
-                Decline
+                Reject
               </button>
             )}
           </div>

@@ -22,10 +22,12 @@ interface GigDetailFullScreenProps {
   gig: NearbyGigItem;
   ownerData?: Record<string, any>;
   isApplied: boolean;
+  isRejected?: boolean;
   canManage: boolean;
   onClose: () => void;
   onViewOnMap: (gig: NearbyGigItem) => Promise<void> | void;
   onApply: (gig: NearbyGigItem, note: string) => Promise<void>;
+  onUnapply?: (gig: NearbyGigItem) => Promise<void>;
   onEdit?: (gig: NearbyGigItem) => void;
   onDelete?: (gigId: string) => Promise<void> | void;
   onPlaySound?: () => void;
@@ -65,10 +67,12 @@ export function GigDetailFullScreen({
   gig,
   ownerData,
   isApplied,
+  isRejected = false,
   canManage,
   onClose,
   onViewOnMap,
   onApply,
+  onUnapply,
   onEdit,
   onDelete,
   onPlaySound,
@@ -142,6 +146,24 @@ export function GigDetailFullScreen({
       setFeedback({
         type: 'err',
         text: err?.message || 'Could not submit application right now.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUnapply = async () => {
+    if (!onUnapply) return;
+    onPlaySound?.();
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      await onUnapply(gig);
+      setFeedback({ type: 'ok', text: 'Unapplied from this gig.' });
+    } catch (err: any) {
+      setFeedback({
+        type: 'err',
+        text: err?.message || 'Could not unapply right now.',
       });
     } finally {
       setSubmitting(false);
@@ -464,12 +486,28 @@ export function GigDetailFullScreen({
                 ))}
             </div>
           ) : isApplied ? (
-            <div className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white">
-              <CheckCircle2 className="h-4 w-4" />
-              Applied
-            </div>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleUnapply()}
+              title="Click to unapply from this gig"
+              className="group flex h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white transition hover:bg-red-600 disabled:opacity-60"
+            >
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 group-hover:hidden" />
+              )}
+              <span className="group-hover:hidden">Applied (tap to unapply)</span>
+              <span className="hidden group-hover:inline">Unapply</span>
+            </button>
           ) : (
             <div className="space-y-2">
+              {isRejected && (
+                <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
+                  Your previous request was rejected. You can apply again.
+                </p>
+              )}
               <textarea
                 rows={2}
                 value={note}
@@ -488,7 +526,7 @@ export function GigDetailFullScreen({
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                Apply for this gig
+                {isRejected ? 'Apply again' : 'Apply for this gig'}
               </button>
             </div>
           )}

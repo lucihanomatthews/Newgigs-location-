@@ -39,7 +39,9 @@ interface NearbyGigsSheetProps {
   currentUserId?: string;
   canManageGigs?: boolean;
   appliedServiceIds: Set<string>;
+  rejectedServiceIds?: Set<string>;
   onApply: (gig: NearbyGigItem, note: string) => Promise<void>;
+  onUnapply?: (gig: NearbyGigItem) => Promise<void>;
   onViewGigDetails?: (gig: NearbyGigItem) => void;
   onEditGig?: (gig: NearbyGigItem) => void;
   onDeleteGig?: (gigId: string) => Promise<void> | void;
@@ -124,7 +126,9 @@ export function NearbyGigsSheet({
   currentUserId = '',
   canManageGigs = false,
   appliedServiceIds,
+  rejectedServiceIds,
   onApply,
+  onUnapply,
   onViewGigDetails,
   onEditGig,
   onDeleteGig,
@@ -301,6 +305,24 @@ export function NearbyGigsSheet({
       setFeedback({
         type: 'err',
         text: err?.message || 'Could not submit application right now.',
+      });
+    } finally {
+      setSubmittingId(null);
+    }
+  };
+
+  const handleUnapplyClick = async (gig: NearbyGigItem) => {
+    if (!onUnapply) return;
+    onPlaySound?.();
+    setSubmittingId(gig.id);
+    setFeedback(null);
+    try {
+      await onUnapply(gig);
+      setFeedback({ type: 'ok', text: 'Unapplied from this gig.' });
+    } catch (err: any) {
+      setFeedback({
+        type: 'err',
+        text: err?.message || 'Could not unapply right now.',
       });
     } finally {
       setSubmittingId(null);
@@ -629,12 +651,28 @@ export function NearbyGigsSheet({
                 )}
               </div>
             ) : appliedServiceIds.has(activeGig.id) ? (
-              <div className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white">
-                <CheckCircle2 className="h-4 w-4" />
-                Applied
-              </div>
+              <button
+                type="button"
+                disabled={submittingId === activeGig.id}
+                onClick={() => void handleUnapplyClick(activeGig)}
+                title="Click to unapply from this gig"
+                className="group flex h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white transition hover:bg-red-600 disabled:opacity-60"
+              >
+                {submittingId === activeGig.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 group-hover:hidden" />
+                )}
+                <span className="group-hover:hidden">Applied (tap to unapply)</span>
+                <span className="hidden group-hover:inline">Unapply</span>
+              </button>
             ) : (
               <div className="space-y-2">
+                {rejectedServiceIds?.has(activeGig.id) && (
+                  <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
+                    Your previous request was rejected. You can apply again.
+                  </p>
+                )}
                 <textarea
                   rows={2}
                   value={note}
@@ -653,7 +691,7 @@ export function NearbyGigsSheet({
                   ) : (
                     <Send className="h-3.5 w-3.5" />
                   )}
-                  Apply for this gig
+                  {rejectedServiceIds?.has(activeGig.id) ? 'Apply again' : 'Apply for this gig'}
                 </button>
               </div>
             )}
@@ -794,10 +832,21 @@ export function NearbyGigsSheet({
                           )}
                         </>
                       ) : applied ? (
-                        <span className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800">
-                          <CheckCircle2 className="h-3 w-3" />
-                          Applied
-                        </span>
+                        <button
+                          type="button"
+                          disabled={submittingId === gig.id}
+                          onClick={() => void handleUnapplyClick(gig)}
+                          title="Click to unapply"
+                          className="group inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800 transition hover:bg-red-50 hover:text-red-700 disabled:opacity-60"
+                        >
+                          {submittingId === gig.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3 w-3 group-hover:hidden" />
+                          )}
+                          <span className="group-hover:hidden">Applied</span>
+                          <span className="hidden group-hover:inline">Unapply</span>
+                        </button>
                       ) : (
                         <button
                           type="button"
@@ -808,7 +857,7 @@ export function NearbyGigsSheet({
                           {submittingId === gig.id && (
                             <Loader2 className="h-3 w-3 animate-spin" />
                           )}
-                          Apply
+                          {rejectedServiceIds?.has(gig.id) ? 'Apply again' : 'Apply'}
                         </button>
                       )}
                       {onFocusLocation && (

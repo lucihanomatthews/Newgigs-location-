@@ -895,12 +895,32 @@ export default function App() {
       const d = row.data || {};
       const cid = String(d.clientId || d.client_id || '').trim();
       const sid = String(d.serviceId || d.service_id || '').trim();
-      if (sid && cid === currentApplicantId) {
+      const status = String(d.status || 'pending').toLowerCase();
+      if (sid && cid === currentApplicantId && status !== 'declined' && status !== 'rejected' && status !== 'withdrawn') {
         ids.add(sid);
       }
     }
     return ids;
   }, [applicationRows, currentApplicantId]);
+
+  const rejectedServiceIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of applicationRows) {
+      const d = row.data || {};
+      const cid = String(d.clientId || d.client_id || '').trim();
+      const sid = String(d.serviceId || d.service_id || '').trim();
+      const status = String(d.status || '').toLowerCase();
+      if (
+        sid &&
+        cid === currentApplicantId &&
+        (status === 'declined' || status === 'rejected') &&
+        !appliedServiceIds.has(sid)
+      ) {
+        ids.add(sid);
+      }
+    }
+    return ids;
+  }, [applicationRows, currentApplicantId, appliedServiceIds]);
 
   const incomingRequests = useMemo(() => {
     return applicationRows.filter((row) => {
@@ -1043,13 +1063,27 @@ export default function App() {
       const owner = waitingApp.ownerName;
       setWaitingApp(null);
       setWaitingMinimized(false);
-      setGigNotice(`${owner} declined this request.`);
+      setGigNotice(`${owner} rejected this request. You can apply again anytime.`);
       setTimeout(() => setGigNotice(null), 4000);
     }
   }, [applicationRows, waitingApp, selectedLocation]);
 
   const handleApplyToGig = async (gig: NearbyGigItem, note: string) => {
     if (!selectedLocation) return;
+    // Remove any previously rejected/declined applications for this gig so user starts fresh
+    const oldRejected = applicationRows.filter((row) => {
+      const d = row.data || {};
+      const cid = String(d.clientId || d.client_id || '').trim();
+      const sid = String(d.serviceId || d.service_id || '').trim();
+      const status = String(d.status || '').toLowerCase();
+      return cid === currentApplicantId && sid === gig.id && (status === 'declined' || status === 'rejected');
+    });
+    for (const old of oldRejected) {
+      try {
+        await deleteDoc(doc(db, 'hireRequests', old.id));
+      } catch {}
+    }
+
     const hasCoords =
       typeof gig.lat === 'number' &&
       typeof gig.lng === 'number' &&
@@ -1091,6 +1125,25 @@ export default function App() {
     setWaitingMinimized(false);
   };
 
+  const handleUnapplyFromGig = async (gig: NearbyGigItem) => {
+    const matches = applicationRows.filter((row) => {
+      const d = row.data || {};
+      const cid = String(d.clientId || d.client_id || '').trim();
+      const sid = String(d.serviceId || d.service_id || '').trim();
+      const status = String(d.status || 'pending').toLowerCase();
+      return cid === currentApplicantId && sid === gig.id && status !== 'declined' && status !== 'rejected';
+    });
+    for (const row of matches) {
+      await deleteDoc(doc(db, 'hireRequests', row.id));
+    }
+    if (waitingApp && waitingApp.gigId === gig.id) {
+      setWaitingApp(null);
+      setWaitingMinimized(false);
+    }
+    setGigNotice('Unapplied from gig. You can apply again anytime.');
+    setTimeout(() => setGigNotice(null), 3500);
+  };
+
   const handleCancelWaitingRequest = async () => {
     if (!waitingApp) return;
     setCancelingRequest(true);
@@ -1112,6 +1165,8 @@ export default function App() {
       if (incomingRequests.length <= 1) {
         setIncomingOpen(false);
       }
+      setGigNotice(nextStatus === 'accepted' ? 'Request accepted!' : 'Request rejected.');
+      setTimeout(() => setGigNotice(null), 3500);
     } finally {
       setUpdatingRequestId(null);
     }
@@ -1772,10 +1827,10 @@ export default function App() {
                               type="button"
                               disabled={busyReq}
                               onClick={() => void handleRespondToIncoming(req.id, 'declined')}
-                              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+                              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
                             >
                               <X className="h-3.5 w-3.5" />
-                              Decline
+                              Reject
                             </button>
                             <button
                               type="button"
@@ -2500,7 +2555,9 @@ export default function App() {
           currentUserId={currentApplicantId}
           canManageGigs={profileType === 'business'}
           appliedServiceIds={appliedServiceIds}
+          rejectedServiceIds={rejectedServiceIds}
           onApply={handleApplyToGig}
+          onUnapply={handleUnapplyFromGig}
           onViewGigDetails={(gig) => setFullScreenGig(gig)}
           onEditGig={(gig) => handleOpenEditGigById(gig.id)}
           onDeleteGig={handleDeleteGig}
@@ -2572,6 +2629,7 @@ export default function App() {
             gig={resolvedGig}
             ownerData={ownerData}
             isApplied={appliedServiceIds.has(resolvedGig.id)}
+            isRejected={rejectedServiceIds.has(resolvedGig.id)}
             canManage={
               Boolean(
                 profileType === 'business' &&
@@ -2584,6 +2642,9 @@ export default function App() {
             onApply={async (g, note) => {
               await handleApplyToGig(g, note);
               setFullScreenGig(null);
+            }}
+            onUnapply={async (g) => {
+              await handleUnapplyFromGig(g);
             }}
             onEdit={(g) => handleOpenEditGigById(g.id)}
             onDelete={async (gid) => {
@@ -2871,10 +2932,10 @@ export default function App() {
                           type="button"
                           disabled={busyReq}
                           onClick={() => void handleRespondToIncoming(req.id, 'declined')}
-                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
                         >
                           <X className="h-3.5 w-3.5" />
-                          Decline
+                          Reject
                         </button>
                       </div>
                     </div>
