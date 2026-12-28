@@ -49,9 +49,9 @@ import {
 } from './components/TimelineProfileViews';
 import { CircleSlideshow } from './components/CircleSlideshow';
 import {
-  FloatingNotificationBell,
-  type BellNotification,
-} from './components/FloatingNotificationBell';
+  SearchNotificationBell,
+  type NotificationMessageItem,
+} from './components/SearchNotificationBell';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -206,6 +206,16 @@ export default function App() {
       return localStorage.getItem('casually_notif_seen_at') || '';
     } catch {
       return '';
+    }
+  });
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [clearedNotifIds, setClearedNotifIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('casually_cleared_notif_ids');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+    } catch {
+      return [];
     }
   });
 
@@ -1186,37 +1196,157 @@ export default function App() {
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {/* Floating Search Bar (Filter hidden) */}
-      {activeTab !== 'profile' && (
-        <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
-          <div className="pointer-events-auto relative w-full max-w-xl">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={searchQuery}
-                onFocus={() => setSearchFocused(true)}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSearchFocused(true);
-                }}
-                placeholder={searchPlaceholder}
-                aria-label={searchPlaceholder}
-                className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-10 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+      {/* Floating Search Bar (Filter hidden) with integrated Notification Bell */}
+      {activeTab !== 'profile' && (() => {
+        const seenMs = notifSeenAt ? Date.parse(notifSeenAt) : 0;
+        const clearedSet = new Set(clearedNotifIds);
+        const markAllRead = () => {
+          const now = new Date().toISOString();
+          setNotifSeenAt(now);
+          try {
+            localStorage.setItem('casually_notif_seen_at', now);
+          } catch {}
+        };
+        const persistClearedIds = (nextIds: string[]) => {
+          const unique = Array.from(new Set(nextIds));
+          setClearedNotifIds(unique);
+          try {
+            localStorage.setItem('casually_cleared_notif_ids', JSON.stringify(unique));
+          } catch {}
+        };
+        const handleClearNotifIds = (ids: string[]) => {
+          persistClearedIds([...clearedNotifIds, ...ids]);
+        };
 
-            {searchFocused && normalizedQuery && matchingTrades.length > 0 && (
+        const bellMessages: NotificationMessageItem[] = [];
+        for (const req of hireRequests) {
+          const r = req.data || {};
+          const status = String(r.status || 'pending').toLowerCase() as
+            | 'pending'
+            | 'accepted'
+            | 'declined'
+            | 'cancelled';
+          const ts = String(r.updatedAt || r.createdAt || '');
+          const tsMs = ts ? Date.parse(ts) : 0;
+          const isIncoming = String(r.serviceProviderId || '') === user.uid;
+          const isClient = String(r.clientId || '') === user.uid;
+
+          if (isIncoming) {
+            const msgId = `in_${req.id}_${status}`;
+            if (clearedSet.has(msgId)) continue;
+            const meta = [
+              r.preferredDate ? `Date: ${r.preferredDate}` : '',
+              r.location || '',
+              r.budget ? `Budget: ${r.budget}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            bellMessages.push({
+              id: msgId,
+              kind: 'incoming',
+              title: r.serviceTitle || 'Service request',
+              subtitle: `From ${r.clientName || r.clientEmail || 'User'}`,
+              meta: meta || undefined,
+              notes: r.notes || undefined,
+              avatarUrl: typeof r.clientLogo === 'string' ? r.clientLogo : '',
+              initials: getInitials(r.clientName || 'U'),
+              avatarClass: 'bg-slate-900',
+              status,
+              timestamp: ts,
+              unread: status === 'pending' && (!seenMs || tsMs > seenMs),
+              busy: updatingRequestId === req.id,
+              onAccept:
+                status === 'pending'
+                  ? () => void handleUpdateHireStatus(req.id, 'accepted')
+                  : undefined,
+              onDecline:
+                status === 'pending'
+                  ? () => void handleUpdateHireStatus(req.id, 'declined')
+                  : undefined,
+              onSelect: () => {
+                setActiveTab('hire');
+                setSearchFocused(false);
+                markAllRead();
+              },
+            });
+          } else if (isClient && (status === 'accepted' || status === 'declined')) {
+            const msgId = `out_${req.id}_${status}`;
+            if (clearedSet.has(msgId)) continue;
+            bellMessages.push({
+              id: msgId,
+              kind: 'update',
+              title: `${r.providerName || 'Provider'} ${status} your request`,
+              subtitle: r.serviceTitle || 'Service request',
+              avatarUrl: typeof r.providerLogo === 'string' ? r.providerLogo : '',
+              initials: getInitials(r.providerName || 'B'),
+              avatarClass: 'bg-emerald-700',
+              status,
+              timestamp: ts,
+              unread: !seenMs || tsMs > seenMs,
+              onSelect: () => {
+                setActiveTab('hire');
+                setSearchFocused(false);
+                markAllRead();
+              },
+            });
+          }
+        }
+        bellMessages.sort(
+          (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+        );
+        const unreadCount = bellMessages.filter((m) => m.unread).length;
+        const handleClearAllNotifs = () => {
+          persistClearedIds([...clearedNotifIds, ...bellMessages.map((m) => m.id)]);
+          markAllRead();
+        };
+
+        return (
+          <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
+            <div className="pointer-events-auto relative w-full max-w-xl">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => {
+                    setSearchFocused(true);
+                    setNotifOpen(false);
+                  }}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchFocused(true);
+                    setNotifOpen(false);
+                  }}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                  className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-20 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute top-1/2 right-12 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <SearchNotificationBell
+                  open={notifOpen}
+                  onToggle={() => {
+                    setSearchFocused(false);
+                    setNotifOpen((prev) => !prev);
+                  }}
+                  onClose={() => setNotifOpen(false)}
+                  messages={bellMessages}
+                  unreadCount={unreadCount}
+                  onMarkAllRead={markAllRead}
+                  onClearIds={handleClearNotifIds}
+                  onClearAll={handleClearAllNotifs}
+                />
+              </div>
+
+            {!notifOpen && searchFocused && normalizedQuery && matchingTrades.length > 0 && (
               <div className="mt-2 max-h-56 overflow-y-auto rounded-2xl border border-slate-200 bg-white/98 p-2 shadow-xl backdrop-blur-md">
                 <ul className="divide-y divide-slate-100">
                   {matchingTrades.map((trade) => (
@@ -1239,12 +1369,14 @@ export default function App() {
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Main Content Area */}
       <main
         onClick={() => {
           if (searchFocused) setSearchFocused(false);
+          if (notifOpen) setNotifOpen(false);
         }}
         className={`relative z-10 min-h-0 flex-1 overflow-y-auto ${
           activeTab === 'profile' ? 'bg-slate-100 p-0' : 'px-4 pt-20 pb-6'
@@ -1579,12 +1711,6 @@ export default function App() {
             const sentHireRequests = hireRequests.filter(
               (r) => String(r.data?.clientId || '') === user.uid
             );
-            const incomingHireRequests = hireRequests.filter(
-              (r) => String(r.data?.serviceProviderId || '') === user.uid
-            );
-            const pendingIncomingCount = incomingHireRequests.filter(
-              (r) => (r.data?.status || 'pending') === 'pending'
-            ).length;
 
             const renderStatusLabel = (status: string) => {
               const normalized = (status || 'pending').toLowerCase();
@@ -1635,113 +1761,9 @@ export default function App() {
                   />
                 )}
 
-                {(incomingHireRequests.length > 0 || sentHireRequests.length > 0) && (
+                {sentHireRequests.length > 0 && (
                   <div className="mt-6 space-y-5">
-                    {/* Incoming requests (for businesses) */}
-                    {incomingHireRequests.length > 0 && (
-                      <div className="space-y-3">
-                        <h3 className="font-display text-sm font-bold text-slate-900">
-                          {pendingIncomingCount > 0
-                            ? `Incoming hire requests (${pendingIncomingCount})`
-                            : 'Incoming hire requests'}
-                        </h3>
-                        <div className="space-y-2.5">
-                          {incomingHireRequests.map((req) => {
-                            const r = req.data || {};
-                            const status = String(r.status || 'pending').toLowerCase();
-                            const busyRow = updatingRequestId === req.id;
-                            const clientPhoto =
-                              typeof r.clientLogo === 'string' ? r.clientLogo : '';
-                            const clientKey = `hire_in_${req.id}`;
-                            const showClientPhoto = Boolean(
-                              clientPhoto && !failedImgIds[clientKey]
-                            );
-                            const meta = [
-                              r.preferredDate ? `Date: ${r.preferredDate}` : '',
-                              r.location || '',
-                              r.budget ? `Budget: ${r.budget}` : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ');
-                            return (
-                              <article
-                                key={req.id}
-                                className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
-                              >
-                                <div className="flex items-start gap-3">
-                                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-xs font-bold text-white">
-                                    {showClientPhoto ? (
-                                      <img
-                                        src={clientPhoto}
-                                        alt={r.clientName || 'Requester'}
-                                        referrerPolicy="no-referrer"
-                                        onError={() => markImgFailed(clientKey)}
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      getInitials(r.clientName || 'U')
-                                    )}
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-start justify-between gap-2">
-                                      <div className="min-w-0">
-                                        <p className="truncate font-display text-sm font-bold text-slate-900">
-                                          {r.serviceTitle || 'Service request'}
-                                        </p>
-                                        <p className="truncate text-xs text-slate-500">
-                                          From {r.clientName || r.clientEmail || 'User'}
-                                        </p>
-                                      </div>
-                                      {renderStatusLabel(status)}
-                                    </div>
-                                    {meta && (
-                                      <p className="mt-1 text-xs text-slate-600 tabular-nums">
-                                        {meta}
-                                      </p>
-                                    )}
-                                    {r.notes && (
-                                      <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
-                                        {r.notes}
-                                      </p>
-                                    )}
-                                    {status === 'pending' && (
-                                      <div className="mt-3 flex items-center gap-2">
-                                        <button
-                                          type="button"
-                                          disabled={busyRow}
-                                          onClick={() =>
-                                            void handleUpdateHireStatus(req.id, 'accepted')
-                                          }
-                                          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                                        >
-                                          {busyRow && (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                          )}
-                                          <span>Accept</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={busyRow}
-                                          onClick={() =>
-                                            void handleUpdateHireStatus(req.id, 'declined')
-                                          }
-                                          className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                                        >
-                                          Decline
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </article>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
                     {/* Sent hire requests */}
-                    {sentHireRequests.length > 0 && (
                     <div className="space-y-3">
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         My sent hire requests
@@ -1826,7 +1848,6 @@ export default function App() {
                           })}
                         </div>
                     </div>
-                    )}
                   </div>
                 )}
               </section>
@@ -1860,6 +1881,7 @@ export default function App() {
                 onClick={() => {
                   setActiveTab(item.id);
                   setSearchFocused(false);
+                  setNotifOpen(false);
                 }}
                 aria-pressed={active}
                 className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-black transition ${
@@ -1882,74 +1904,6 @@ export default function App() {
           })}
         </div>
       </nav>
-
-      {/* Draggable Floating Notification Bell */}
-      {(() => {
-        const seenMs = notifSeenAt ? Date.parse(notifSeenAt) : 0;
-        const markAllRead = () => {
-          const now = new Date().toISOString();
-          setNotifSeenAt(now);
-          try {
-            localStorage.setItem('casually_notif_seen_at', now);
-          } catch {}
-        };
-        const bellNotifications: BellNotification[] = [];
-        for (const req of hireRequests) {
-          const r = req.data || {};
-          const status = String(r.status || 'pending').toLowerCase() as
-            | 'pending'
-            | 'accepted'
-            | 'declined'
-            | 'cancelled';
-          const ts = String(r.updatedAt || r.createdAt || '');
-          const tsMs = ts ? Date.parse(ts) : 0;
-          const isIncoming = String(r.serviceProviderId || '') === user.uid;
-          const isClient = String(r.clientId || '') === user.uid;
-
-          if (isIncoming) {
-            bellNotifications.push({
-              id: `in_${req.id}`,
-              title: `${r.clientName || 'Someone'} requested ${r.serviceTitle || 'your service'}`,
-              subtitle: [r.location || '', r.budget ? `Budget: ${r.budget}` : '']
-                .filter(Boolean)
-                .join(' · ') || 'Tap to review in Hire Services',
-              status,
-              timestamp: ts,
-              unread: status === 'pending' && (!seenMs || tsMs > seenMs),
-              onSelect: () => {
-                setActiveTab('hire');
-                setSearchFocused(false);
-                markAllRead();
-              },
-            });
-          } else if (isClient && (status === 'accepted' || status === 'declined')) {
-            bellNotifications.push({
-              id: `out_${req.id}`,
-              title: `${r.providerName || 'Provider'} ${status} your request`,
-              subtitle: r.serviceTitle || 'Service request',
-              status,
-              timestamp: ts,
-              unread: !seenMs || tsMs > seenMs,
-              onSelect: () => {
-                setActiveTab('hire');
-                setSearchFocused(false);
-                markAllRead();
-              },
-            });
-          }
-        }
-        bellNotifications.sort(
-          (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
-        );
-        const unreadCount = bellNotifications.filter((n) => n.unread).length;
-        return (
-          <FloatingNotificationBell
-            notifications={bellNotifications}
-            unreadCount={unreadCount}
-            onMarkAllRead={markAllRead}
-          />
-        );
-      })()}
 
       {/* Full-Screen Seeker Profile Timeline */}
       {selectedSeekerRow && (() => {
