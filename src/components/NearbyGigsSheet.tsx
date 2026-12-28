@@ -478,7 +478,7 @@ export function NearbyGigsSheet({
         }}
         className={`pointer-events-auto mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-x border-slate-200/80 bg-white/95 shadow-2xl ${
           isDragging ? '' : 'transition-[max-height,transform] duration-200 ease-out'
-        } ${isOpen ? 'max-h-[58dvh] pb-4' : 'max-h-[72px] pb-5'}`}
+        } ${isOpen ? 'max-h-[62dvh] pb-5' : 'max-h-[140px] pb-7'}`}
       >
         {/* Slide handle + header */}
         <div
@@ -494,8 +494,8 @@ export function NearbyGigsSheet({
           </div>
 
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200/60 px-4 py-2">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex items-start justify-between gap-2 border-b border-slate-200/60 px-4 py-2">
+            <div className="flex min-w-0 flex-1 items-start gap-2">
               {isOpen && activeGig ? (
                 <button
                   type="button"
@@ -505,42 +505,38 @@ export function NearbyGigsSheet({
                     setNote('');
                   }}
                   aria-label="Back to gigs list"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
+                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
               ) : (
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black text-white">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black text-white">
                   <Briefcase className="h-3.5 w-3.5" />
                 </span>
               )}
-              <div className="min-w-0">
-                <h2 className="truncate font-display text-sm font-bold text-slate-900">
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-sm leading-snug font-bold break-words text-slate-900">
                   {isOpen && activeGig ? activeGig.title : 'Available nearby gigs'}
                 </h2>
-                {isOpen && (
-                  <p className="truncate text-[11px] text-slate-500">
-                    {activeGig
-                      ? activeGig.ownerName
-                      : `${visibleGigs.length} ${visibleGigs.length === 1 ? 'gig' : 'gigs'} within ${radiusMiles} mi of ${userLocation.label}`}
-                  </p>
-                )}
+                <p className="text-[11px] leading-snug break-words text-slate-500">
+                  {isOpen && activeGig
+                    ? activeGig.ownerName
+                    : `${visibleGigs.length} ${visibleGigs.length === 1 ? 'gig' : 'gigs'} within ${radiusMiles} mi of ${userLocation.label}`}
+                </p>
               </div>
             </div>
 
-            {!isOpen && (
-              <span className="shrink-0 rounded-full bg-slate-900/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 tabular-nums">
-                {visibleGigs.length} · {radiusMiles} mi
-              </span>
-            )}
+            <span className="mt-0.5 shrink-0 rounded-full bg-slate-900/10 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 tabular-nums">
+              {visibleGigs.length} · {radiusMiles} mi
+            </span>
           </div>
         </div>
 
       {/* User-configurable Miles Radius & Trade Filter Bar */}
-      {!activeGig && (
+      {!activeGig && isOpen && (
         <div className="shrink-0 space-y-2 border-b border-slate-100 px-4 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1 overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-1">
               {PRESET_MILES.map((miles) => (
                 <button
                   key={miles}
@@ -617,16 +613,16 @@ export function NearbyGigsSheet({
       )}
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-3">
+      <div className="flex-1 overflow-y-auto px-4 pt-3 pb-10">
         {activeGig ? (
           <div className="space-y-3">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-slate-200">
                 <SmallAvatar name={activeGig.ownerName} photoURL={activeGig.ownerPhotoURL} />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-bold text-slate-900">{activeGig.ownerName}</p>
-                <p className="truncate text-[11px] text-slate-500">{activeGig.category}</p>
+                <p className="text-xs font-bold break-words text-slate-900">{activeGig.ownerName}</p>
+                <p className="text-[11px] break-words text-slate-500">{activeGig.category}</p>
               </div>
               {onViewBusinessProfile && activeGig.ownerId && (
                 <button
@@ -654,9 +650,9 @@ export function NearbyGigsSheet({
 
             {(activeGig.locationLabel || activeGig.distanceMiles !== undefined) && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 shrink-0 text-black" />
-                  <span className="truncate">
+                <span className="flex min-w-0 flex-1 items-start gap-1.5">
+                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-black" />
+                  <span className="break-words">
                     {activeGig.locationLabel || 'Location pinned'}
                     {activeGig.distanceMiles !== undefined
                       ? ` · ${formatMilesLabel(activeGig.distanceMiles)} away`
@@ -840,10 +836,10 @@ export function NearbyGigsSheet({
                         }}
                         className="min-w-0 text-left"
                       >
-                        <p className="truncate text-xs font-bold text-slate-900 hover:underline">
+                        <p className="text-xs leading-snug font-bold break-words text-slate-900 hover:underline">
                           {gig.title}
                         </p>
-                        <p className="truncate text-[11px] text-slate-500">
+                        <p className="text-[11px] leading-snug break-words text-slate-500">
                           {gig.ownerName} · {gig.category}
                         </p>
                       </button>
@@ -855,9 +851,9 @@ export function NearbyGigsSheet({
                     </div>
 
                     {(gig.locationLabel || gig.distanceMiles !== undefined) && (
-                      <p className="mt-1 flex items-center gap-1 truncate text-[11px] text-slate-500">
-                        <MapPin className="h-3 w-3 shrink-0 text-black" />
-                        <span className="truncate">
+                      <p className="mt-1 flex items-start gap-1 text-[11px] leading-snug text-slate-500">
+                        <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-black" />
+                        <span className="break-words">
                           {gig.locationLabel || 'Nearby'}
                           {gig.distanceMiles !== undefined
                             ? ` · ${formatMilesLabel(gig.distanceMiles)}`
@@ -866,7 +862,7 @@ export function NearbyGigsSheet({
                       </p>
                     )}
 
-                    <div className="mt-2 flex items-center gap-2">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {

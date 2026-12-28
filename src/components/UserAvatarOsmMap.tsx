@@ -84,6 +84,7 @@ interface UserAvatarOsmMapProps {
   onChangeTrade: () => void;
   onClose?: () => void;
   hideBottomPill?: boolean;
+  bottomPillOffset?: boolean;
   focusTarget?: { lat: number; lng: number; label: string; nonce: number } | null;
   navigationTarget?: NavigationTarget | null;
   onStopNavigation?: () => void;
@@ -283,16 +284,18 @@ function getGigCircleDiameter(zoom: number): number {
 function buildGigCircleIcon(gig: CasualGigMarkerItem, diameter: number): L.DivIcon {
   const priceStr = (gig.priceLabel || (gig.price ? `${gig.currency || '$'}${gig.price}` : '')).trim();
   const compactPrice = priceStr.replace(/\s+/g, '');
-  const showPrice = diameter >= 28 && compactPrice.length > 0 && compactPrice.length <= 6;
+  const showPrice = diameter >= 28 && compactPrice.length > 0;
   const showInitials = !showPrice && diameter >= 22;
   const borderWidth = diameter >= 28 ? 2.5 : diameter >= 16 ? 2 : 1.5;
   const glowBlur = Math.max(8, Math.round(diameter * 0.45));
   const glowSpread = Math.max(2, Math.round(diameter * 0.12));
 
   let innerHtml = '';
+  let iconWidth = diameter;
   if (showPrice) {
     const fontSize = diameter >= 38 ? 11 : 10;
-    innerHtml = `<span style="font-weight:800; font-size:${fontSize}px; line-height:1; color:#065f46; max-width:${diameter - 8}px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(compactPrice)}</span>`;
+    iconWidth = Math.max(diameter, Math.round(compactPrice.length * (fontSize * 0.68) + 16));
+    innerHtml = `<span style="font-weight:800; font-size:${fontSize}px; line-height:1; color:#065f46; white-space:nowrap;">${escapeHtml(compactPrice)}</span>`;
   } else if (showInitials) {
     innerHtml = `<span style="font-weight:800; font-size:9px; line-height:1; color:#065f46;">${escapeHtml(
       getInitials(gig.title || gig.ownerName)
@@ -308,15 +311,15 @@ function buildGigCircleIcon(gig: CasualGigMarkerItem, diameter: number): L.DivIc
   const html = `
     <div
       class="gig-circle-glow"
-      style="width:${diameter}px; height:${diameter}px; border-radius:9999px; background:${bg}; border:${borderWidth}px solid ${borderColor}; box-shadow:0 0 ${glowBlur}px ${glowSpread}px rgba(16,185,129,0.75); display:flex; align-items:center; justify-content:center; cursor:pointer; pointer-events:auto; transition:width 140ms ease, height 140ms ease;"
+      style="width:${iconWidth}px; height:${diameter}px; padding:0 ${showPrice ? 6 : 0}px; border-radius:9999px; background:${bg}; border:${borderWidth}px solid ${borderColor}; box-shadow:0 0 ${glowBlur}px ${glowSpread}px rgba(16,185,129,0.75); display:flex; align-items:center; justify-content:center; cursor:pointer; pointer-events:auto;"
     >${innerHtml}</div>
   `;
 
   return L.divIcon({
     className: '',
     html,
-    iconSize: [diameter, diameter],
-    iconAnchor: [diameter / 2, diameter / 2],
+    iconSize: [iconWidth, diameter],
+    iconAnchor: [iconWidth / 2, diameter / 2],
   });
 }
 
@@ -400,6 +403,7 @@ export function UserAvatarOsmMap({
   isMinimized = false,
   onChangeTrade,
   hideBottomPill = false,
+  bottomPillOffset = false,
   focusTarget = null,
   navigationTarget = null,
   onStopNavigation,
@@ -1236,7 +1240,7 @@ export function UserAvatarOsmMap({
             </div>
 
             {searchResults.length > 0 && (
-              <div className="mt-1.5 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white/98 shadow-xl backdrop-blur-md">
+              <div className="mt-1.5 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
                 {searchResults.map((item) => (
                   <button
                     key={item.placeId}
@@ -1246,9 +1250,9 @@ export function UserAvatarOsmMap({
                   >
                     <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-black" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-slate-900">{item.title}</p>
+                      <p className="text-xs font-semibold break-words text-slate-900">{item.title}</p>
                       {item.subtitle && (
-                        <p className="truncate text-[11px] text-slate-500">{item.subtitle}</p>
+                        <p className="text-[11px] break-words text-slate-500">{item.subtitle}</p>
                       )}
                     </div>
                   </button>
@@ -1256,15 +1260,15 @@ export function UserAvatarOsmMap({
               </div>
             )}
 
-            {!navigationTarget && onChangeRadiusMiles && searchResults.length === 0 && (
+            {!navigationTarget && onChangeRadiusMiles && (
               <div className="mt-2 flex flex-col items-start">
                 <button
                   type="button"
                   onClick={() => setRadiusOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-800 shadow-sm transition hover:border-emerald-400"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-left text-[11px] font-bold text-slate-800 shadow-sm transition hover:border-emerald-400"
                 >
-                  <MapPin className="h-3 w-3 text-emerald-600" />
-                  <span className="tabular-nums">
+                  <MapPin className="h-3 w-3 shrink-0 text-emerald-600" />
+                  <span className="leading-tight break-words tabular-nums">
                     Within {radiusMiles} mi · {casualGigs.length} {casualGigs.length === 1 ? 'gig' : 'gigs'}
                   </span>
                 </button>
@@ -1407,10 +1411,10 @@ export function UserAvatarOsmMap({
           const steps = routeSummary?.steps || [];
           const nextStep = steps[0];
           return (
-            <div className="pointer-events-none absolute right-3 bottom-6 left-3 z-[460] flex justify-center">
-              <div className="pointer-events-auto w-full max-w-md overflow-hidden rounded-2xl border border-emerald-200 bg-white/98 shadow-xl backdrop-blur-md">
-                <div className="flex items-center gap-3 p-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+            <div className="pointer-events-none absolute right-3 bottom-12 left-3 z-[460] flex justify-center">
+              <div className="pointer-events-auto w-full max-w-md overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-xl">
+                <div className="flex items-start gap-3 p-3">
+                  <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
                     {routingBusy ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
@@ -1418,18 +1422,18 @@ export function UserAvatarOsmMap({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-bold text-slate-900">
+                    <p className="text-xs leading-snug font-bold break-words text-slate-900">
                       Road Directions to {navigationTarget.ownerName}
                     </p>
-                    <p className="truncate text-[11px] text-slate-600 tabular-nums">
+                    <p className="text-[11px] leading-snug break-words text-slate-600 tabular-nums">
                       {routeSummary
                         ? `${[routeSummary.distanceLabel, routeSummary.durationLabel].filter(Boolean).join(' · ')} · ${navigationTarget.label}`
                         : `Calculating route from your exact location · ${navigationTarget.label}`}
                     </p>
                     {scheduleText && (
-                      <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-semibold text-emerald-700 tabular-nums">
-                        <Calendar className="h-3 w-3 shrink-0" />
-                        <span>Starts {scheduleText}</span>
+                      <p className="mt-0.5 flex items-start gap-1 text-[11px] leading-snug font-semibold text-emerald-700 tabular-nums">
+                        <Calendar className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="break-words">Starts {scheduleText}</span>
                       </p>
                     )}
                   </div>
@@ -1446,10 +1450,10 @@ export function UserAvatarOsmMap({
 
                 {nextStep && (
                   <div className="border-t border-slate-100 bg-slate-50/80 px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-slate-800">
-                        <CornerUpRight className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                        <span className="truncate">{nextStep.instruction}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-start gap-1.5 text-[11px] font-semibold text-slate-800">
+                        <CornerUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span className="leading-snug break-words">{nextStep.instruction}</span>
                         {nextStep.distanceLabel && (
                           <span className="shrink-0 text-slate-500 tabular-nums">
                             ({nextStep.distanceLabel})
@@ -1503,14 +1507,14 @@ export function UserAvatarOsmMap({
 
         {/* Own Business Gig Post Card on the Map (Edit or Delete directly from map) */}
         {selectedOwnMapGig && !navigationTarget && (
-          <div className="pointer-events-none absolute right-3 bottom-20 left-3 z-[465] flex justify-center">
-            <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-xl backdrop-blur-md">
+          <div className="pointer-events-none absolute right-3 bottom-24 left-3 z-[465] flex justify-center">
+            <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-bold text-slate-900">
+                  <p className="text-xs leading-snug font-bold break-words text-slate-900">
                     {selectedOwnMapGig.title}
                   </p>
-                  <p className="truncate text-[11px] text-slate-500">
+                  <p className="text-[11px] leading-snug break-words text-slate-500">
                     {selectedOwnMapGig.category}
                     {selectedOwnMapGig.priceLabel ? ` · ${selectedOwnMapGig.priceLabel}` : ''}
                     {selectedOwnMapGig.locationLabel ? ` · ${selectedOwnMapGig.locationLabel}` : ''}
@@ -1598,11 +1602,15 @@ export function UserAvatarOsmMap({
           </div>
         )}
 
-        {/* Bottom Locked Location Info Pill (hidden when Nearby Gigs or Navigation card is visible) */}
+        {/* Bottom Locked Location Info Pill */}
         {!navigationTarget && !hideBottomPill && !selectedOwnMapGig && (
-          <div className="pointer-events-none absolute right-3 bottom-8 left-3 z-[450] flex justify-center">
-            <div className="pointer-events-auto flex w-full max-w-sm items-center gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
-              <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-white">
+          <div
+            className={`pointer-events-none absolute right-3 left-3 z-[450] flex justify-center ${
+              bottomPillOffset ? 'bottom-32' : 'bottom-12'
+            }`}
+          >
+            <div className="pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-lg">
+              <div className="mt-0.5 h-9 w-9 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-white">
                 {isSafeImageUrl(userPhotoURL) && !pillImgFailed ? (
                   <img
                     src={isSafeImageUrl(userPhotoURL)!}
@@ -1618,19 +1626,19 @@ export function UserAvatarOsmMap({
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold break-words text-slate-900">{userName}</p>
                   {liveAccuracyMeters !== null && (
                     <span className="shrink-0 text-[10px] font-semibold text-emerald-700">
                       ±{liveAccuracyMeters}m
                     </span>
                   )}
                 </div>
-                <p className="flex items-center gap-1 truncate text-[11px] text-slate-500">
-                  <Lock className="h-3 w-3 shrink-0 text-emerald-600" />
-                  <span className="truncate">{displayLocation.label}</span>
+                <p className="flex items-start gap-1 text-[11px] leading-snug text-slate-500">
+                  <Lock className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+                  <span className="break-words">{displayLocation.label}</span>
                 </p>
-                <p className="truncate font-mono text-[10px] text-slate-400">
+                <p className="font-mono text-[10px] break-all text-slate-400">
                   {displayLocation.lat.toFixed(5)}, {displayLocation.lng.toFixed(5)}
                 </p>
               </div>
