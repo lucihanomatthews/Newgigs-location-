@@ -4,6 +4,7 @@ import {
   Briefcase,
   Building2,
   Globe,
+  Lock,
   Mail,
   MapPin,
   Pencil,
@@ -52,6 +53,7 @@ interface FullScreenBusinessTimelineProps {
   phone: string;
   email: string;
   website: string;
+  isPrivate?: boolean;
   gigs: TimelineGigItem[];
   onClose: () => void;
 }
@@ -66,6 +68,7 @@ export function FullScreenBusinessTimeline({
   phone,
   email,
   website,
+  isPrivate = false,
   gigs,
   onClose,
 }: FullScreenBusinessTimelineProps) {
@@ -74,7 +77,7 @@ export function FullScreenBusinessTimeline({
 
   const showCover = Boolean(backcover && !coverFailed);
   const showLogo = Boolean(logo && !logoFailed);
-  const metaParts = [trade, address].filter(Boolean);
+  const metaParts = isPrivate ? [trade].filter(Boolean) : [trade, address].filter(Boolean);
 
   return (
     <div
@@ -152,90 +155,110 @@ export function FullScreenBusinessTimeline({
 
         {/* Structured Read-Only Content */}
         <div className="mx-auto mt-6 w-full max-w-5xl space-y-5 px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-              <h3 className="font-display text-base font-bold text-slate-900">About</h3>
-              {description ? (
-                <p className="mt-2.5 text-sm leading-relaxed text-slate-700">{description}</p>
-              ) : (
-                <p className="mt-2.5 text-xs text-slate-500">No business description provided.</p>
-              )}
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-              <h3 className="font-display text-base font-bold text-slate-900">Contact details</h3>
-              <div className="mt-3 space-y-2.5 text-sm text-slate-700">
-                {trade && (
-                  <p className="flex items-center gap-2.5">
-                    <Briefcase className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span>{trade}</span>
-                  </p>
-                )}
-                {address && (
-                  <p className="flex items-center gap-2.5">
-                    <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span>{address}</span>
-                  </p>
-                )}
-                {phone && (
-                  <p className="flex items-center gap-2.5 tabular-nums">
-                    <Phone className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span>{phone}</span>
-                  </p>
-                )}
-                {email && (
-                  <p className="flex items-center gap-2.5 break-all">
-                    <Mail className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span>{email}</span>
-                  </p>
-                )}
-                {website && (
-                  <p className="flex items-center gap-2.5 break-all">
-                    <Globe className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span>{website}</span>
-                  </p>
-                )}
-                {!trade && !address && !phone && !email && !website && (
-                  <p className="text-xs text-slate-500">No contact details added yet.</p>
-                )}
+          {isPrivate ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-600">
+                <Lock className="h-5 w-5" />
               </div>
-            </div>
-          </div>
-
-          {gigs.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-              <h3 className="mb-3 border-b border-slate-100 pb-3 font-display text-base font-bold text-slate-900">
-                Listings
+              <h3 className="mt-3 font-display text-base font-bold text-slate-900">
+                This business profile is private
               </h3>
-              <div className="divide-y divide-slate-100">
-                {gigs.map((gig) => (
-                  <div key={gig.id} className="py-3.5 first:pt-0 last:pb-0">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <h4 className="font-display text-sm font-bold text-slate-900">
-                          {gig.title}
-                        </h4>
-                        {(gig.category || gig.location) && (
-                          <p className="mt-0.5 text-xs text-slate-500">
-                            {[gig.category, gig.location].filter(Boolean).join(' · ')}
+              <p className="mt-1 text-xs text-slate-500">
+                Only the backcover and logo are visible for this business.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                  <h3 className="font-display text-base font-bold text-slate-900">About</h3>
+                  {description ? (
+                    <p className="mt-2.5 text-sm leading-relaxed text-slate-700">{description}</p>
+                  ) : (
+                    <p className="mt-2.5 text-xs text-slate-500">
+                      No business description provided.
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                  <h3 className="font-display text-base font-bold text-slate-900">
+                    Contact details
+                  </h3>
+                  <div className="mt-3 space-y-2.5 text-sm text-slate-700">
+                    {trade && (
+                      <p className="flex items-center gap-2.5">
+                        <Briefcase className="h-4 w-4 shrink-0 text-slate-400" />
+                        <span>{trade}</span>
+                      </p>
+                    )}
+                    {address && (
+                      <p className="flex items-center gap-2.5">
+                        <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
+                        <span>{address}</span>
+                      </p>
+                    )}
+                    {phone && (
+                      <p className="flex items-center gap-2.5 tabular-nums">
+                        <Phone className="h-4 w-4 shrink-0 text-slate-400" />
+                        <span>{phone}</span>
+                      </p>
+                    )}
+                    {email && (
+                      <p className="flex items-center gap-2.5 break-all">
+                        <Mail className="h-4 w-4 shrink-0 text-slate-400" />
+                        <span>{email}</span>
+                      </p>
+                    )}
+                    {website && (
+                      <p className="flex items-center gap-2.5 break-all">
+                        <Globe className="h-4 w-4 shrink-0 text-slate-400" />
+                        <span>{website}</span>
+                      </p>
+                    )}
+                    {!trade && !address && !phone && !email && !website && (
+                      <p className="text-xs text-slate-500">No contact details added yet.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {gigs.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                  <h3 className="mb-3 border-b border-slate-100 pb-3 font-display text-base font-bold text-slate-900">
+                    Listings
+                  </h3>
+                  <div className="divide-y divide-slate-100">
+                    {gigs.map((gig) => (
+                      <div key={gig.id} className="py-3.5 first:pt-0 last:pb-0">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <h4 className="font-display text-sm font-bold text-slate-900">
+                              {gig.title}
+                            </h4>
+                            {(gig.category || gig.location) && (
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                {[gig.category, gig.location].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                          {gig.price && (
+                            <span className="shrink-0 font-display text-sm font-bold text-emerald-700 tabular-nums">
+                              {gig.price}
+                            </span>
+                          )}
+                        </div>
+                        {gig.description && (
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                            {gig.description}
                           </p>
                         )}
                       </div>
-                      {gig.price && (
-                        <span className="shrink-0 font-display text-sm font-bold text-emerald-700 tabular-nums">
-                          {gig.price}
-                        </span>
-                      )}
-                    </div>
-                    {gig.description && (
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                        {gig.description}
-                      </p>
-                    )}
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -459,14 +482,12 @@ interface SeekerOwnProfileTimelineProps {
   userEmail: string;
   profile: OnboardingProfile | null;
   onEditProfile: () => void;
-  settingsSlot: React.ReactNode;
 }
 
 export function SeekerOwnProfileTimeline({
   userEmail,
   profile,
   onEditProfile,
-  settingsSlot,
 }: SeekerOwnProfileTimelineProps) {
   const [photoFailed, setPhotoFailed] = useState(false);
 
@@ -628,9 +649,6 @@ export function SeekerOwnProfileTimeline({
             <p className="text-xs text-slate-500">No references listed yet.</p>
           )}
         </div>
-
-        {/* Settings inside Profile */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">{settingsSlot}</div>
       </div>
     </section>
   );

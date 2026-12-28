@@ -6,6 +6,7 @@ import {
   Check,
   Globe,
   Loader2,
+  Lock,
   Mail,
   MapPin,
   Pencil,
@@ -26,6 +27,7 @@ export interface BusinessProfileRecord {
   phone: string;
   email: string;
   website: string;
+  isPrivate: boolean;
   updatedAt: string;
 }
 
@@ -87,7 +89,6 @@ interface BusinessProfileViewProps {
   profile: BusinessProfileRecord;
   onSave: (next: BusinessProfileRecord) => Promise<void> | void;
   gigs?: TimelineGigItem[];
-  settingsSlot?: React.ReactNode;
 }
 
 export function BusinessProfileView({
@@ -95,7 +96,6 @@ export function BusinessProfileView({
   profile,
   onSave,
   gigs = [],
-  settingsSlot,
 }: BusinessProfileViewProps) {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
@@ -111,7 +111,29 @@ export function BusinessProfileView({
   const [draft, setDraft] = useState<BusinessProfileRecord>({
     ...profile,
     email: profile.email || userEmail || '',
+    isPrivate: Boolean(profile.isPrivate),
   });
+  const [togglingPrivacy, setTogglingPrivacy] = useState(false);
+
+  const handleTogglePrivacy = async () => {
+    setError('');
+    setTogglingPrivacy(true);
+    try {
+      const next: BusinessProfileRecord = {
+        ...draft,
+        isPrivate: !draft.isPrivate,
+        updatedAt: new Date().toISOString(),
+      };
+      setDraft(next);
+      await onSave(next);
+      setSavedBanner(true);
+      window.setTimeout(() => setSavedBanner(false), 2000);
+    } catch (err: any) {
+      setError(err?.message || 'Could not update privacy setting.');
+    } finally {
+      setTogglingPrivacy(false);
+    }
+  };
 
   const handleUpload = async (
     target: 'logo' | 'cover',
@@ -551,12 +573,42 @@ export function BusinessProfileView({
           </div>
         )}
 
-        {/* Settings inside Profile */}
-        {settingsSlot && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-            {settingsSlot}
+        {/* Profile Privacy Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              {draft.isPrivate ? (
+                <Lock className="h-4 w-4 shrink-0 text-slate-700" />
+              ) : (
+                <Globe className="h-4 w-4 shrink-0 text-emerald-700" />
+              )}
+              <h3 className="font-display text-base font-bold text-slate-900">
+                {draft.isPrivate ? 'Private profile' : 'Public profile'}
+              </h3>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              {draft.isPrivate
+                ? 'Other users can only view your backcover, logo, name, and trade. Details and listings are hidden.'
+                : 'Other users can view your full business profile, contact details, and listings.'}
+            </p>
           </div>
-        )}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.isPrivate}
+            aria-label="Make business profile private"
+            disabled={togglingPrivacy}
+            onClick={() => void handleTogglePrivacy()}
+            className={`relative inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border px-4 text-xs font-semibold whitespace-nowrap transition disabled:opacity-60 ${
+              draft.isPrivate
+                ? 'border-slate-900 bg-slate-900 text-white hover:bg-black'
+                : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+            }`}
+          >
+            {togglingPrivacy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{draft.isPrivate ? 'Private' : 'Make private'}</span>
+          </button>
+        </div>
       </div>
     </section>
   );

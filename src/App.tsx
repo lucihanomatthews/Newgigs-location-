@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Lock,
   LogOut,
   Search,
   Settings,
@@ -93,6 +94,7 @@ function emptyBusinessProfile(email = ''): BusinessProfileRecord {
     phone: '',
     email,
     website: '',
+    isPrivate: false,
     updatedAt: '',
   };
 }
@@ -146,7 +148,7 @@ export default function App() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [editingOnboarding, setEditingOnboarding] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    'seekers' | 'gigs' | 'vacancies' | 'businesses' | 'profile'
+    'seekers' | 'businesses' | 'gigs' | 'profile' | 'settings'
   >('gigs');
   const [userRows, setUserRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [serviceRows, setServiceRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
@@ -771,34 +773,8 @@ export default function App() {
     return hay.includes(normalizedQuery);
   });
 
-  const isVacancyRow = (d: Record<string, any>): boolean => {
-    const typeRaw = [
-      d.listingType,
-      d.type,
-      d.kind,
-      d.postType,
-      d.categoryType,
-      d.jobType,
-    ]
-      .filter((v) => typeof v === 'string' && v.trim())
-      .join(' ')
-      .toLowerCase();
-    if (typeRaw) {
-      if (/(vacanc|job|full[\s-]?time|permanent|contract|career|hiring)/.test(typeRaw)) {
-        return true;
-      }
-      if (/(gig|casual|part[\s-]?time|task|service|odd)/.test(typeRaw)) {
-        return false;
-      }
-    }
-    const textHay = [d.title, d.serviceName, d.category, d.description]
-      .filter((v) => typeof v === 'string' && v.trim())
-      .join(' ')
-      .toLowerCase();
-    return /\b(vacancy|vacancies|job opening|full[\s-]?time|permanent position)\b/.test(textHay);
-  };
-
-  const matchesListingQuery = (d: Record<string, any>): boolean => {
+  const gigsList = serviceRows.filter((row) => {
+    const d = row.data || {};
     if (!normalizedQuery) return true;
     const hay = [
       d.title,
@@ -815,16 +791,6 @@ export default function App() {
       .join(' ')
       .toLowerCase();
     return hay.includes(normalizedQuery);
-  };
-
-  const gigsList = serviceRows.filter((row) => {
-    const d = row.data || {};
-    return !isVacancyRow(d) && matchesListingQuery(d);
-  });
-
-  const vacanciesList = serviceRows.filter((row) => {
-    const d = row.data || {};
-    return isVacancyRow(d) && matchesListingQuery(d);
   });
 
   const getBusinessGigs = (
@@ -907,18 +873,16 @@ export default function App() {
   const searchPlaceholder =
     activeTab === 'seekers'
       ? 'Search seekers or trades...'
-      : activeTab === 'vacancies'
-        ? 'Search vacancies or trades...'
-        : activeTab === 'businesses'
-          ? 'Search businesses or trades...'
-          : 'Search gigs or trades...';
+      : activeTab === 'businesses'
+        ? 'Search businesses or trades...'
+        : 'Search gigs or trades...';
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
       {/* Floating Search Bar (Filter hidden) */}
-      {activeTab !== 'profile' && (
+      {activeTab !== 'profile' && activeTab !== 'settings' && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <div className="relative">
@@ -978,7 +942,11 @@ export default function App() {
           if (searchFocused) setSearchFocused(false);
         }}
         className={`relative z-10 min-h-0 flex-1 overflow-y-auto ${
-          activeTab === 'profile' ? 'bg-slate-100 p-0' : 'px-4 pt-20 pb-6'
+          activeTab === 'profile'
+            ? 'bg-slate-100 p-0'
+            : activeTab === 'settings'
+              ? 'px-4 pt-5 pb-6'
+              : 'px-4 pt-20 pb-6'
         }`}
       >
         {activeTab === 'profile' ? (
@@ -992,14 +960,12 @@ export default function App() {
                 businessProfile.businessName,
                 businessProfile.email || user.email || ''
               )}
-              settingsSlot={settingsSlot}
             />
           ) : (
             <SeekerOwnProfileTimeline
               userEmail={user.email || ''}
               profile={onboardingProfile}
               onEditProfile={() => setEditingOnboarding(true)}
-              settingsSlot={settingsSlot}
             />
           )
         ) : (
@@ -1121,60 +1087,6 @@ export default function App() {
             </section>
           )}
 
-          {activeTab === 'vacancies' && (
-            <section aria-label="Vacancies">
-              <h2 className="mb-3 font-display text-base font-bold text-slate-900">Vacancies</h2>
-              {loadingDirectory ? (
-                <div className="flex justify-center py-12">
-                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
-                </div>
-              ) : vacanciesList.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                  No vacancies found.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {vacanciesList.map((row) => {
-                    const d = row.data || {};
-                    const title = d.title || d.serviceName || 'Vacancy';
-                    const category = d.category || d.trade || '';
-                    const loc = d.locationLabel || d.locationName || d.address || '';
-                    const price = d.price ?? d.rate ?? d.pay ?? d.amount ?? '';
-                    const poster = d.posterName || '';
-                    const description = d.description || d.details || '';
-                    return (
-                      <article
-                        key={row.id}
-                        className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <h3 className="font-display text-sm font-bold text-slate-900">
-                              {title}
-                            </h3>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              {[category, poster, loc].filter(Boolean).join(' · ')}
-                            </p>
-                          </div>
-                          {price !== '' && price !== null && price !== undefined && (
-                            <span className="shrink-0 font-display text-sm font-bold text-emerald-700 tabular-nums">
-                              {String(price)}
-                            </span>
-                          )}
-                        </div>
-                        {description && (
-                          <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                            {description}
-                          </p>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          )}
-
           {activeTab === 'businesses' && (
             <section aria-label="Businesses">
               <h2 className="mb-3 font-display text-base font-bold text-slate-900">Businesses</h2>
@@ -1187,50 +1099,80 @@ export default function App() {
                   No businesses found.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {businessesList.map((row) => {
                     const d = row.data || {};
                     const bp = d.businessProfile || {};
+                    const isBizPrivate = Boolean(bp.isPrivate);
                     const name =
                       bp.businessName || d.businessName || d.displayName || 'Business';
                     const photo = getBusinessLogo(d);
+                    const backcover = typeof bp.backcoverURL === 'string' ? bp.backcoverURL : '';
                     const imgKey = `biz_${row.id}`;
+                    const coverKey = `biz_card_cover_${row.id}`;
                     const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
+                    const showCover = Boolean(backcover && !failedImgIds[coverKey]);
                     const trade = bp.category || d.trade || '';
-                    const loc = bp.address || d.basicInfo?.location || '';
-                    const desc = bp.description || d.basicInfo?.bio || '';
+                    const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
+                    const desc = isBizPrivate ? '' : bp.description || d.basicInfo?.bio || '';
                     return (
                       <button
                         key={row.id}
                         type="button"
                         onClick={() => setSelectedBusinessRow(row)}
-                        className="flex w-full items-start gap-3.5 rounded-2xl border border-slate-200 bg-white/95 p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
+                        className="flex w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
                       >
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-white bg-emerald-700 text-xs font-bold text-white shadow-sm ring-1 ring-slate-200">
-                          {showPhoto ? (
+                        {/* Backcover preview (separated from logo below) */}
+                        <div className="relative h-24 w-full bg-gradient-to-br from-emerald-800 via-slate-800 to-slate-900">
+                          {showCover ? (
                             <img
-                              src={photo}
-                              alt={`${name} logo`}
+                              src={backcover}
+                              alt={`${name} backcover`}
                               referrerPolicy="no-referrer"
-                              onError={() => markImgFailed(imgKey)}
+                              onError={() => markImgFailed(coverKey)}
                               className="h-full w-full object-cover"
                             />
                           ) : (
-                            getInitials(name)
+                            <div className="flex h-full w-full items-center justify-center text-white/35">
+                              <Building2 className="h-6 w-6" />
+                            </div>
                           )}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <h3 className="truncate font-display text-sm font-bold text-slate-900">
-                            {name}
-                          </h3>
-                          {(trade || loc) && (
-                            <p className="mt-0.5 truncate text-xs text-slate-500">
-                              {[trade, loc].filter(Boolean).join(' · ')}
-                            </p>
-                          )}
-                          {desc && (
-                            <p className="mt-1 line-clamp-2 text-xs text-slate-600">{desc}</p>
-                          )}
+
+                        <div className="flex items-start gap-3.5 p-4">
+                          <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white shadow-xs">
+                            {showPhoto ? (
+                              <img
+                                src={photo}
+                                alt={`${name} logo`}
+                                referrerPolicy="no-referrer"
+                                onError={() => markImgFailed(imgKey)}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              getInitials(name)
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                              {name}
+                            </h3>
+                            {(trade || loc) && (
+                              <p className="mt-0.5 truncate text-xs text-slate-500">
+                                {[trade, loc].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
+                            {isBizPrivate ? (
+                              <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                                <Lock className="h-3 w-3 shrink-0" />
+                                <span>Private profile</span>
+                              </p>
+                            ) : (
+                              desc && (
+                                <p className="mt-1 line-clamp-2 text-xs text-slate-600">{desc}</p>
+                              )
+                            )}
+                          </div>
                         </div>
                       </button>
                     );
@@ -1240,11 +1182,19 @@ export default function App() {
             </section>
           )}
 
+          {activeTab === 'settings' && (
+            <section aria-label="Settings" className="mx-auto max-w-xl">
+              <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm">
+                {settingsSlot}
+              </div>
+            </section>
+          )}
+
         </div>
         )}
       </main>
 
-      {/* Bottom Menu Bar: Seekers, GiGs, Vacancies, Businesses, Profile */}
+      {/* Bottom Menu Bar: Seekers, Businesses, GiGs (middle), Profile, Settings */}
       <nav
         aria-label="Bottom navigation"
         className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
@@ -1252,10 +1202,10 @@ export default function App() {
         <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-1">
           {[
             { id: 'seekers' as const, label: 'Seekers', icon: Users },
-            { id: 'gigs' as const, label: 'GiGs', icon: Wrench },
-            { id: 'vacancies' as const, label: 'Vacancies', icon: Briefcase },
             { id: 'businesses' as const, label: 'Businesses', icon: Building2 },
+            { id: 'gigs' as const, label: 'GiGs', icon: Wrench },
             { id: 'profile' as const, label: 'Profile', icon: User },
+            { id: 'settings' as const, label: 'Settings', icon: Settings },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1326,6 +1276,7 @@ export default function App() {
             phone={bp.phone || d.contactInfo?.phone || ''}
             email={emailVal}
             website={bp.website || ''}
+            isPrivate={Boolean(bp.isPrivate) && selectedBusinessRow.id !== user.uid}
             gigs={getBusinessGigs(selectedBusinessRow.id, name, emailVal)}
             onClose={() => setSelectedBusinessRow(null)}
           />
