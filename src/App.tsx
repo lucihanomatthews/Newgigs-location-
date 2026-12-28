@@ -3713,28 +3713,6 @@ export default function App() {
           </div>
         </main>
       ) : (() => {
-        const contactIds = new Set<string>();
-        for (const owner of gigOwners) {
-          if (owner.id && owner.id !== currentApplicantId) contactIds.add(owner.id);
-        }
-        if (profileType === 'business') {
-          for (const req of businessCandidateRequests) {
-            const cid = String(req.data?.clientId || req.data?.client_id || '').trim();
-            if (cid && cid !== currentApplicantId) contactIds.add(cid);
-          }
-        } else {
-          for (const req of myApplicationRows) {
-            const pid = String(req.data?.serviceProviderId || req.data?.service_provider_id || '').trim();
-            if (pid && pid !== currentApplicantId) contactIds.add(pid);
-          }
-        }
-        const visibleBellCount =
-          appNotifications.length +
-          (profileType === 'business'
-            ? businessCandidateRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length
-            : myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id)).length) +
-          (waitingApp ? 1 : 0);
-
         const ensureLocation = () => {
           if (!selectedLocation) {
             const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
@@ -3745,15 +3723,7 @@ export default function App() {
 
         return (
           <WindowsTileHome
-            userName={currentUserProfile.name}
-            userPhotoURL={currentUserProfile.photoURL}
             profileType={profileType === 'business' ? 'business' : 'seeker'}
-            selectedTrade={selectedTrade}
-            radiusMiles={maxRadiusMiles}
-            nearbyGigCount={casualGigsList.length}
-            contactCount={contactIds.size}
-            unreadAlertCount={visibleBellCount}
-            candidateCount={businessCandidateRequests.length}
             onOpenGigsMap={() => {
               playTapSound(soundEnabled);
               ensureLocation();
