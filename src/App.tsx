@@ -10,6 +10,7 @@ import {
   Settings,
   User,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -144,7 +145,9 @@ export default function App() {
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [editingOnboarding, setEditingOnboarding] = useState(false);
-  const [activeTab, setActiveTab] = useState<'seekers' | 'gigs' | 'businesses' | 'profile'>('gigs');
+  const [activeTab, setActiveTab] = useState<
+    'seekers' | 'gigs' | 'vacancies' | 'businesses' | 'profile'
+  >('gigs');
   const [userRows, setUserRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [serviceRows, setServiceRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [loadingDirectory, setLoadingDirectory] = useState(false);
@@ -768,8 +771,34 @@ export default function App() {
     return hay.includes(normalizedQuery);
   });
 
-  const gigsList = serviceRows.filter((row) => {
-    const d = row.data || {};
+  const isVacancyRow = (d: Record<string, any>): boolean => {
+    const typeRaw = [
+      d.listingType,
+      d.type,
+      d.kind,
+      d.postType,
+      d.categoryType,
+      d.jobType,
+    ]
+      .filter((v) => typeof v === 'string' && v.trim())
+      .join(' ')
+      .toLowerCase();
+    if (typeRaw) {
+      if (/(vacanc|job|full[\s-]?time|permanent|contract|career|hiring)/.test(typeRaw)) {
+        return true;
+      }
+      if (/(gig|casual|part[\s-]?time|task|service|odd)/.test(typeRaw)) {
+        return false;
+      }
+    }
+    const textHay = [d.title, d.serviceName, d.category, d.description]
+      .filter((v) => typeof v === 'string' && v.trim())
+      .join(' ')
+      .toLowerCase();
+    return /\b(vacancy|vacancies|job opening|full[\s-]?time|permanent position)\b/.test(textHay);
+  };
+
+  const matchesListingQuery = (d: Record<string, any>): boolean => {
     if (!normalizedQuery) return true;
     const hay = [
       d.title,
@@ -786,6 +815,16 @@ export default function App() {
       .join(' ')
       .toLowerCase();
     return hay.includes(normalizedQuery);
+  };
+
+  const gigsList = serviceRows.filter((row) => {
+    const d = row.data || {};
+    return !isVacancyRow(d) && matchesListingQuery(d);
+  });
+
+  const vacanciesList = serviceRows.filter((row) => {
+    const d = row.data || {};
+    return isVacancyRow(d) && matchesListingQuery(d);
   });
 
   const getBusinessGigs = (
@@ -868,9 +907,11 @@ export default function App() {
   const searchPlaceholder =
     activeTab === 'seekers'
       ? 'Search seekers or trades...'
-      : activeTab === 'businesses'
-        ? 'Search businesses or trades...'
-        : 'Search gigs, vacancies or trades...';
+      : activeTab === 'vacancies'
+        ? 'Search vacancies or trades...'
+        : activeTab === 'businesses'
+          ? 'Search businesses or trades...'
+          : 'Search gigs or trades...';
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
@@ -937,7 +978,7 @@ export default function App() {
           if (searchFocused) setSearchFocused(false);
         }}
         className={`relative z-10 min-h-0 flex-1 overflow-y-auto ${
-          activeTab === 'profile' ? 'bg-[#f0f2f5] p-0' : 'px-4 pt-20 pb-6'
+          activeTab === 'profile' ? 'bg-slate-100 p-0' : 'px-4 pt-20 pb-6'
         }`}
       >
         {activeTab === 'profile' ? (
@@ -1027,23 +1068,75 @@ export default function App() {
           )}
 
           {activeTab === 'gigs' && (
-            <section aria-label="GiGs and Vacancies">
-              <h2 className="mb-3 font-display text-base font-bold text-slate-900">
-                GiGs / Vacancies
-              </h2>
+            <section aria-label="GiGs">
+              <h2 className="mb-3 font-display text-base font-bold text-slate-900">GiGs</h2>
               {loadingDirectory ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
                 </div>
               ) : gigsList.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                  No gigs or vacancies found.
+                  No gigs found.
                 </div>
               ) : (
                 <div className="space-y-3">
                   {gigsList.map((row) => {
                     const d = row.data || {};
-                    const title = d.title || d.serviceName || 'Gig / Vacancy';
+                    const title = d.title || d.serviceName || 'Gig';
+                    const category = d.category || d.trade || '';
+                    const loc = d.locationLabel || d.locationName || d.address || '';
+                    const price = d.price ?? d.rate ?? d.pay ?? d.amount ?? '';
+                    const poster = d.posterName || '';
+                    const description = d.description || d.details || '';
+                    return (
+                      <article
+                        key={row.id}
+                        className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <h3 className="font-display text-sm font-bold text-slate-900">
+                              {title}
+                            </h3>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              {[category, poster, loc].filter(Boolean).join(' · ')}
+                            </p>
+                          </div>
+                          {price !== '' && price !== null && price !== undefined && (
+                            <span className="shrink-0 font-display text-sm font-bold text-emerald-700 tabular-nums">
+                              {String(price)}
+                            </span>
+                          )}
+                        </div>
+                        {description && (
+                          <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                            {description}
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === 'vacancies' && (
+            <section aria-label="Vacancies">
+              <h2 className="mb-3 font-display text-base font-bold text-slate-900">Vacancies</h2>
+              {loadingDirectory ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                </div>
+              ) : vacanciesList.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                  No vacancies found.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {vacanciesList.map((row) => {
+                    const d = row.data || {};
+                    const title = d.title || d.serviceName || 'Vacancy';
                     const category = d.category || d.trade || '';
                     const loc = d.locationLabel || d.locationName || d.address || '';
                     const price = d.price ?? d.rate ?? d.pay ?? d.amount ?? '';
@@ -1151,15 +1244,16 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Menu Bar: Seekers, GiGs/Vacancies, Businesses, Profile */}
+      {/* Bottom Menu Bar: Seekers, GiGs, Vacancies, Businesses, Profile */}
       <nav
         aria-label="Bottom navigation"
         className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
       >
-        <div className="mx-auto grid h-16 max-w-xl grid-cols-4 items-center px-1">
+        <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-1">
           {[
             { id: 'seekers' as const, label: 'Seekers', icon: Users },
-            { id: 'gigs' as const, label: 'GiGs/Vacancies', icon: Briefcase },
+            { id: 'gigs' as const, label: 'GiGs', icon: Wrench },
+            { id: 'vacancies' as const, label: 'Vacancies', icon: Briefcase },
             { id: 'businesses' as const, label: 'Businesses', icon: Building2 },
             { id: 'profile' as const, label: 'Profile', icon: User },
           ].map((item) => {
