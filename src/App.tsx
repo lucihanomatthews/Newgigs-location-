@@ -721,7 +721,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [serviceRows, geocodedGigCoords]);
+  }, [serviceRows]);
 
   const casualGigsList = useMemo(() => {
     const profileMap = new Map<string, { name: string; photoURL?: string }>();
@@ -1203,10 +1203,23 @@ export default function App() {
   }, [userRows, currentApplicantId]);
 
   const lastSyncedLocationRef = useRef<{ lat: number; lng: number; label: string } | null>(null);
+  const lastCountryCodeRef = useRef<string | undefined>(selectedLocation?.countryCode);
   const handleExactLocationDetected = (loc: SelectedLocation) => {
-    setSelectedLocation(loc);
-    saveLockedLocation(loc);
-    if (loc.countryCode) {
+    setSelectedLocation((prev) => {
+      if (
+        prev &&
+        Math.abs(prev.lat - loc.lat) < 1e-5 &&
+        Math.abs(prev.lng - loc.lng) < 1e-5 &&
+        prev.label === loc.label &&
+        prev.countryCode === loc.countryCode
+      ) {
+        return prev;
+      }
+      saveLockedLocation(loc);
+      return loc;
+    });
+    if (loc.countryCode && loc.countryCode !== lastCountryCodeRef.current) {
+      lastCountryCodeRef.current = loc.countryCode;
       setUserCurrency(currencyFromCountryCode(loc.countryCode, true));
     }
 
@@ -3844,7 +3857,7 @@ export default function App() {
         />
       )}
 
-      {mapOpen && selectedLocation && (
+      {isEntered && selectedLocation && (
         <UserAvatarOsmMap
           trade={selectedTrade}
           initialLocation={selectedLocation}
@@ -3852,7 +3865,7 @@ export default function App() {
           userPhotoURL={currentUserProfile.photoURL}
           currentUserId={currentApplicantId}
           canManageGigs={profileType === 'business'}
-          isMinimized={activeTab !== 'gigs'}
+          isMinimized={activeTab !== 'gigs' || !mapOpen}
           hideBottomPill={gigsOpen || Boolean(navigationTarget)}
           focusTarget={focusTarget}
           navigationTarget={navigationTarget}

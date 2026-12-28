@@ -430,6 +430,7 @@ export function UserAvatarOsmMap({
   onExactLocationDetectedRef.current = onExactLocationDetected;
 
   const [mapStyle, setMapStyle] = useState<'street' | 'satellite'>('street');
+  const currentTileStyleRef = useRef<'street' | 'satellite'>('street');
   const [pillImgFailed, setPillImgFailed] = useState(false);
   const [selectedOwnMapGig, setSelectedOwnMapGig] = useState<CasualGigMarkerItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -568,8 +569,14 @@ export function UserAvatarOsmMap({
       attributionControl: false,
     });
 
-    const tile = L.tileLayer(STREET_TILE_URL, { maxZoom: 19 }).addTo(map);
+    const tile = L.tileLayer(STREET_TILE_URL, {
+      maxZoom: 19,
+      updateWhenIdle: false,
+      updateWhenZooming: false,
+      keepBuffer: 2,
+    }).addTo(map);
     tileLayerRef.current = tile;
+    currentTileStyleRef.current = 'street';
 
     const accuracyCircle = L.circle([startLoc.lat, startLoc.lng], {
       radius: 35,
@@ -621,10 +628,10 @@ export function UserAvatarOsmMap({
     radiusCircleRef.current = radiusCircle;
 
     mapRef.current = map;
-    const t = setTimeout(() => map.invalidateSize(), 120);
+    const raf = requestAnimationFrame(() => map.invalidateSize(false));
 
     return () => {
-      clearTimeout(t);
+      cancelAnimationFrame(raf);
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
@@ -741,7 +748,7 @@ export function UserAvatarOsmMap({
         );
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
+      { enableHighAccuracy: true, maximumAge: 60000, timeout: 10000 }
     );
 
     const watchId = navigator.geolocation.watchPosition(
@@ -756,7 +763,7 @@ export function UserAvatarOsmMap({
         );
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
     );
 
     return () => {
@@ -765,17 +772,24 @@ export function UserAvatarOsmMap({
     };
   }, [isMinimized]);
 
-  // Switch between street and satellite tiles
+  // Switch between street and satellite tiles (skip redundant recreation on initial mount)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    if (currentTileStyleRef.current === mapStyle && tileLayerRef.current) return;
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
       tileLayerRef.current = null;
     }
     const nextUrl = mapStyle === 'satellite' ? SATELLITE_TILE_URL : STREET_TILE_URL;
-    tileLayerRef.current = L.tileLayer(nextUrl, { maxZoom: 19 }).addTo(map);
+    tileLayerRef.current = L.tileLayer(nextUrl, {
+      maxZoom: 19,
+      updateWhenIdle: false,
+      updateWhenZooming: false,
+      keepBuffer: 2,
+    }).addTo(map);
     tileLayerRef.current.bringToBack();
+    currentTileStyleRef.current = mapStyle;
   }, [mapStyle]);
 
   // Sync navigation origin when navigationTarget starts or live exact GPS updates meaningfully (>25m)
@@ -962,15 +976,30 @@ export function UserAvatarOsmMap({
 
     const markers: Array<{ gig: CasualGigMarkerItem; marker: L.Marker }> = [];
 
-    for (const gig of validGigs) {
+    const initialZoom = map.getZoom();
+    let lastDiameter = getGigCircleDiameter(initialZoom);
+    const minGapPxInit = Math.max(8, Math.round(lastDiameter * 0.35));
+    const projectedInit = validGigs.map((gig) => {
+      const pt = map.project([gig.lat, gig.lng], initialZoom);
+      return { x: pt.x, y: pt.y };
+    });
+    const nonTouchingInit = resolveNonTouchingPositions(
+      projectedInit,
+      lastDiameter + minGapPxInit
+    );
+
+    for (let i = 0; i < validGigs.length; i++) {
+      const gig = validGigs[i];
+      const pos = nonTouchingInit[i];
+      const adjustedLatLng = map.unproject(L.point(pos.x, pos.y), initialZoom);
       const priceStr = gig.priceLabel || (gig.price ? `${gig.currency || '$'}${gig.price}` : '');
-      const m = L.marker([gig.lat, gig.lng], {
-        icon: buildGigCircleIcon(gig, getGigCircleDiameter(map.getZoom())),
+      const m = L.marker(adjustedLatLng, {
+        icon: buildGigCircleIcon(gig, lastDiameter),
         zIndexOffset: 320,
       });
       m.bindTooltip(
         priceStr ? `${gig.title} (${priceStr}) by ${gig.ownerName}` : `${gig.title} by ${gig.ownerName}`,
-        { direction: 'top', offset: [0, -22] }
+        { direction: 'top', offset: [0, -Math.round(lastDiameter / 2) - 6] }
       );
       m.on('click', () => {
         const { canManageGigs: canManage, currentUserId: uid } = canManageRef.current;
@@ -990,6 +1019,8 @@ export function UserAvatarOsmMap({
     const syncGigCircles = () => {
       const zoom = map.getZoom();
       const diameter = getGigCircleDiameter(zoom);
+      const diameterChanged = diameter !== lastDiameter;
+      lastDiameter = diameter;
       const minGapPx = Math.max(8, Math.round(diameter * 0.35));
       const minCenterDist = diameter + minGapPx;
 
@@ -1004,20 +1035,19 @@ export function UserAvatarOsmMap({
         const pos = nonTouching[i];
         const adjustedLatLng = map.unproject(L.point(pos.x, pos.y), zoom);
         marker.setLatLng(adjustedLatLng);
-        marker.setIcon(buildGigCircleIcon(gig, diameter));
-        const tooltip = marker.getTooltip();
-        if (tooltip) {
-          tooltip.options.offset = L.point(0, -Math.round(diameter / 2) - 6);
+        if (diameterChanged) {
+          marker.setIcon(buildGigCircleIcon(gig, diameter));
+          const tooltip = marker.getTooltip();
+          if (tooltip) {
+            tooltip.options.offset = L.point(0, -Math.round(diameter / 2) - 6);
+          }
         }
       }
     };
 
-    syncGigCircles();
-    map.on('zoom', syncGigCircles);
     map.on('zoomend', syncGigCircles);
 
     return () => {
-      map.off('zoom', syncGigCircles);
       map.off('zoomend', syncGigCircles);
       if (gigMarkersGroupRef.current) {
         gigMarkersGroupRef.current.remove();
@@ -1069,11 +1099,11 @@ export function UserAvatarOsmMap({
     };
   }, [otherUsers]);
 
-  // Re-invalidate map size when restored from minimized state
+  // Re-invalidate map size immediately when restored from minimized state
   useEffect(() => {
     if (!isMinimized && mapRef.current) {
-      const t = setTimeout(() => mapRef.current?.invalidateSize(), 80);
-      return () => clearTimeout(t);
+      const raf = requestAnimationFrame(() => mapRef.current?.invalidateSize(false));
+      return () => cancelAnimationFrame(raf);
     }
   }, [isMinimized]);
 
@@ -1168,8 +1198,8 @@ export function UserAvatarOsmMap({
       aria-modal={!isMinimized}
       aria-hidden={isMinimized}
       aria-label="Location map view"
-      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-col bg-slate-200 transition-opacity ${
-        isMinimized ? 'pointer-events-none opacity-0' : 'opacity-100'
+      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-col bg-slate-200 ${
+        isMinimized ? 'invisible pointer-events-none' : 'visible'
       }`}
     >
       {/* Full-bleed Map Viewport */}
@@ -1179,7 +1209,7 @@ export function UserAvatarOsmMap({
         {/* Centered Search Bar at top of the map */}
         <div className="pointer-events-none absolute top-3 right-3 left-3 z-[460] flex justify-center">
           <div className="pointer-events-auto relative w-full max-w-md">
-            <div className="flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 shadow-md backdrop-blur-md">
+            <div className="flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 shadow-md">
               <Search className="h-4 w-4 shrink-0 text-black" />
               <input
                 type="text"
@@ -1231,7 +1261,7 @@ export function UserAvatarOsmMap({
                 <button
                   type="button"
                   onClick={() => setRadiusOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-800 shadow-sm backdrop-blur-md transition hover:border-emerald-400"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-800 shadow-sm transition hover:border-emerald-400"
                 >
                   <MapPin className="h-3 w-3 text-emerald-600" />
                   <span className="tabular-nums">
@@ -1240,7 +1270,7 @@ export function UserAvatarOsmMap({
                 </button>
 
                 {radiusOpen && (
-                  <div className="mt-1.5 w-full max-w-xs rounded-2xl border border-slate-200 bg-white/98 p-3 shadow-xl backdrop-blur-md">
+                  <div className="mt-1.5 w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold text-slate-900">
                         Nearby gig distance (miles)
@@ -1318,7 +1348,7 @@ export function UserAvatarOsmMap({
             onClick={onChangeTrade}
             aria-label="Change gig trade"
             title="Change gig trade"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md transition hover:bg-slate-50 active:scale-95"
           >
             <Pencil className="h-4 w-4" />
           </button>
@@ -1327,7 +1357,7 @@ export function UserAvatarOsmMap({
             onClick={handleZoomIn}
             aria-label="Zoom in"
             title="Zoom in"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md transition hover:bg-slate-50 active:scale-95"
           >
             <Plus className="h-4 w-4" />
           </button>
@@ -1336,7 +1366,7 @@ export function UserAvatarOsmMap({
             onClick={handleZoomOut}
             aria-label="Zoom out"
             title="Zoom out"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md transition hover:bg-slate-50 active:scale-95"
           >
             <Minus className="h-4 w-4" />
           </button>
@@ -1345,7 +1375,7 @@ export function UserAvatarOsmMap({
             onClick={() => setMapStyle((prev) => (prev === 'street' ? 'satellite' : 'street'))}
             aria-label={mapStyle === 'satellite' ? 'Switch to street map' : 'Switch to satellite view'}
             title={mapStyle === 'satellite' ? 'Switch to street map' : 'Switch to satellite view'}
-            className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition active:scale-95 ${
+            className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-md transition active:scale-95 ${
               mapStyle === 'satellite'
                 ? 'border-black bg-black text-white hover:bg-slate-800'
                 : 'border-slate-200 bg-white/95 text-black hover:bg-slate-50'
@@ -1358,7 +1388,7 @@ export function UserAvatarOsmMap({
             onClick={handleRecenter}
             aria-label="Center on my exact location"
             title="Center on my exact location"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md transition hover:bg-slate-50 active:scale-95"
           >
             {recentering ? (
               <Loader2 className="h-4 w-4 animate-spin" />

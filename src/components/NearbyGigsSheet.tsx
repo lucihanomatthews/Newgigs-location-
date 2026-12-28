@@ -463,10 +463,10 @@ export function NearbyGigsSheet({
       onClick={() => {
         if (isOpen) onToggleOpen(false);
       }}
-      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-[35] flex items-end justify-center transition-all duration-300 ${
+      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-[35] flex items-end justify-center transition-colors duration-200 ${
         isOpen
-          ? 'pointer-events-auto bg-slate-950/25 backdrop-blur-md'
-          : 'pointer-events-none bg-transparent backdrop-blur-none'
+          ? 'pointer-events-auto bg-slate-950/20'
+          : 'pointer-events-none bg-transparent'
       }`}
     >
       <section
@@ -476,8 +476,8 @@ export function NearbyGigsSheet({
         style={{
           transform: `translateY(${dragOffsetY}px)`,
         }}
-        className={`pointer-events-auto mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-x border-white/60 bg-white/85 shadow-2xl backdrop-blur-xl ${
-          isDragging ? '' : 'transition-all duration-300 ease-out'
+        className={`pointer-events-auto mx-auto flex w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border-t border-x border-slate-200/80 bg-white/95 shadow-2xl ${
+          isDragging ? '' : 'transition-[max-height,transform] duration-200 ease-out'
         } ${isOpen ? 'max-h-[58dvh] pb-4' : 'max-h-[72px] pb-5'}`}
       >
         {/* Slide handle + header */}
@@ -819,7 +819,7 @@ export function NearbyGigsSheet({
               return (
                 <div
                   key={gig.id}
-                  className="flex items-start gap-3 rounded-xl border border-white/70 bg-white/75 p-3 shadow-xs backdrop-blur-sm transition hover:border-slate-300 hover:bg-white/95"
+                  className="flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white p-3 shadow-xs transition hover:border-slate-300"
                 >
                   <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-white">
                     <SmallAvatar name={gig.ownerName} photoURL={gig.ownerPhotoURL} />
