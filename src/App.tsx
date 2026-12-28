@@ -14,6 +14,7 @@ import {
   Mail,
   Maximize2,
   MessageSquare,
+  Pencil,
   Plus,
   Search,
   Settings,
@@ -879,7 +880,7 @@ export default function App() {
       businessProfile: profile,
       updatedAt: new Date().toISOString(),
     });
-    setGigNotice('Business profile saved & locked.');
+    setGigNotice('Business profile updated.');
     setTimeout(() => setGigNotice(null), 3500);
   };
 
@@ -1349,7 +1350,10 @@ export default function App() {
         <main className="relative z-10 flex flex-1 items-center justify-center p-4">
           <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
             <form onSubmit={handleSubmit} className="space-y-2.5">
-              <h1 className="font-display text-center text-base font-bold tracking-tight text-slate-900">
+              <div className="text-center mb-1">
+                <span className="font-display text-lg font-extrabold tracking-tight text-black">Casually</span>
+              </div>
+              <h1 className="font-display text-center text-sm font-bold tracking-tight text-slate-700">
                 {mode === 'signup' ? 'Create account' : 'Sign in'}
               </h1>
 
@@ -1831,10 +1835,24 @@ export default function App() {
                     {profileType === 'business' ? 'Business account (with backcover)' : 'Seeker / User account'}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 shadow-sm">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  Locked
-                </div>
+                {profileType === 'business' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound(soundEnabled);
+                      setActiveTab('profile');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs hover:bg-slate-100 cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    Edit profile
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 shadow-sm">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Locked
+                  </div>
+                )}
               </div>
 
               {profileType === 'seeker' && (() => {

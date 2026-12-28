@@ -125,7 +125,7 @@ export function BusinessProfileCard({
     initialProfile.socialLinks.length > 0 ? initialProfile.socialLinks : [createEmptySocialLink()]
   );
   const [workTrade, setWorkTrade] = useState(initialProfile.workTrade);
-  const [isLocked, setIsLocked] = useState<boolean>(initialProfile.isLocked);
+  const [isEditing, setIsEditing] = useState<boolean>(!initialProfile.businessName);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -146,7 +146,9 @@ export function BusinessProfileCard({
         : [createEmptySocialLink()]
     );
     setWorkTrade(initialProfile.workTrade);
-    setIsLocked(initialProfile.isLocked);
+    if (!initialProfile.businessName) {
+      setIsEditing(true);
+    }
   }, [initialProfile]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -196,14 +198,14 @@ export function BusinessProfileCard({
       address: cleanAddress,
       socialLinks: cleanLinks,
       workTrade: cleanTrade,
-      isLocked: true,
+      isLocked: false,
       updatedAt: new Date().toISOString(),
     };
 
     setSaving(true);
     try {
       await onSaveProfile(payload);
-      setIsLocked(true);
+      setIsEditing(false);
     } catch (err: any) {
       setError(err?.message || 'Could not save business profile right now.');
     } finally {
@@ -215,22 +217,26 @@ export function BusinessProfileCard({
     onPlaySound?.();
     setError('');
     if (socialLinks.length === 0) setSocialLinks([createEmptySocialLink()]);
-    setIsLocked(false);
+    setIsEditing(true);
   };
 
-  if (isLocked) {
+  if (!isEditing) {
     const savedLinks = socialLinks.filter((l) => l.url.trim());
     return (
       <div className="flex h-full w-full flex-col overflow-hidden bg-white">
         <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
-            <Lock className="h-3 w-3" />
-            Business Profile Locked
-          </span>
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-slate-900" />
+            <h2 className="font-display text-sm font-bold text-slate-900">Business Profile</h2>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Active
+            </span>
+          </div>
           <button
             type="button"
             onClick={handleUnlockToEdit}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 shadow-xs transition hover:bg-slate-50"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 shadow-xs transition hover:bg-slate-50 active:scale-95 cursor-pointer"
           >
             <Pencil className="h-3.5 w-3.5" />
             Edit profile
@@ -239,7 +245,7 @@ export function BusinessProfileCard({
 
         <div className="flex-1 overflow-y-auto pb-10">
           {/* Backcover Banner ONLY in business profile */}
-          <div className="relative h-44 w-full overflow-hidden bg-slate-900">
+          <div className="group relative h-44 w-full overflow-hidden bg-slate-900">
             {backcoverURL ? (
               <img
                 src={backcoverURL}
@@ -250,12 +256,25 @@ export function BusinessProfileCard({
               <ToolsWallpaper />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
+            <button
+              type="button"
+              onClick={handleUnlockToEdit}
+              className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-lg bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm backdrop-blur-md transition hover:bg-black cursor-pointer"
+            >
+              <Pencil className="h-3 w-3" />
+              Edit banner &amp; details
+            </button>
           </div>
 
           <div className="relative mx-auto w-full max-w-xl space-y-4 px-5 pb-5">
             {/* Overlapping Business Logo + Name */}
             <div className="-mt-10 flex items-end gap-3.5">
-              <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-slate-900 text-white shadow-lg">
+              <button
+                type="button"
+                onClick={handleUnlockToEdit}
+                title="Click to edit business logo and profile"
+                className="group relative flex h-20 w-20 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border-4 border-white bg-slate-900 text-left text-white shadow-lg transition hover:ring-2 hover:ring-black"
+              >
                 {logoURL ? (
                   <img
                     src={logoURL}
@@ -266,7 +285,10 @@ export function BusinessProfileCard({
                 ) : (
                   <span className="text-xl font-bold">{getInitials(businessName)}</span>
                 )}
-              </div>
+                <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition group-hover:opacity-100">
+                  <Pencil className="h-4 w-4 text-white" />
+                </span>
+              </button>
               <div className="min-w-0 flex-1 pt-10">
                 <h2 className="truncate font-display text-base font-bold text-slate-900">
                   {businessName}
@@ -429,6 +451,17 @@ export function BusinessProfileCard({
                 </div>
               </div>
             )}
+
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={handleUnlockToEdit}
+                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 shadow-xs transition hover:bg-white active:scale-98 cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit business profile anytime
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -439,11 +472,24 @@ export function BusinessProfileCard({
     <div className="flex h-full w-full flex-col overflow-hidden bg-white">
       <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
         <div>
-          <h2 className="font-display text-sm font-bold text-slate-900">Business Profile</h2>
+          <h2 className="font-display text-sm font-bold text-slate-900">Edit Business Profile</h2>
           <p className="text-[11px] text-slate-500">
-            Upload your logo &amp; backcover, add details &amp; save to lock
+            Update your logo, backcover, services, and contact details anytime
           </p>
         </div>
+        {initialProfile.businessName && (
+          <button
+            type="button"
+            onClick={() => {
+              onPlaySound?.();
+              setIsEditing(false);
+              setError('');
+            }}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Cancel
+          </button>
+        )}
       </div>
 
       <form onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto pb-10">
@@ -668,14 +714,29 @@ export function BusinessProfileCard({
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-black text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-60"
-          >
-            <Check className="h-4 w-4" />
-            {saving ? 'Saving...' : 'Save & lock profile'}
-          </button>
+          <div className="flex items-center gap-2 pt-2">
+            {initialProfile.businessName && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPlaySound?.();
+                  setIsEditing(false);
+                  setError('');
+                }}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-black text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+            >
+              <Check className="h-4 w-4" />
+              {saving ? 'Saving...' : 'Save Profile Changes'}
+            </button>
+          </div>
         </div>
       </form>
     </div>
