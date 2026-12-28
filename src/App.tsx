@@ -1896,27 +1896,6 @@ export default function App() {
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
-      {/* Discreet top bar: incoming requests & candidate shortlist bubble (left only) */}
-      {(activeTab === 'gigs' || businessCandidateRequests.length > 0) && (
-        <div className="relative z-30 flex shrink-0 items-center justify-between px-4 pt-3">
-          <div>
-            {businessCandidateRequests.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setIncomingOpen(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-black px-3 text-[11px] font-semibold text-white shadow-sm transition hover:bg-slate-800"
-              >
-                <Bell className="h-3.5 w-3.5" />
-                <span className="tabular-nums">
-                  {businessCandidateRequests.length}{' '}
-                  {businessCandidateRequests.length === 1 ? 'candidate' : 'candidates'}
-                </span>
-              </button>
-            )}
-          </div>
-          <div />
-        </div>
-      )}
 
       {/* Main content based on activeTab */}
       {activeTab === 'chat' ? (
@@ -2053,27 +2032,42 @@ export default function App() {
                 <Bell className="h-5 w-5 text-black" />
                 <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
               </div>
-              {hasAnyAlerts && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTapSound(soundEnabled);
-                    const allIds = [
-                      ...visibleBusinessCandidates.map((r) => r.id),
-                      ...visibleMyApps.map((r) => r.id),
-                    ];
-                    if (allIds.length > 0) {
-                      setClearedNotificationIds((prev) => [
-                        ...Array.from(new Set([...prev, ...allIds])),
-                      ]);
-                    }
-                    setAppNotifications([]);
-                  }}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-black"
-                >
-                  Clear all
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {profileType === 'business' && businessCandidateRequests.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound(soundEnabled);
+                      setIncomingOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs transition hover:bg-slate-50"
+                  >
+                    <ListPlus className="h-3.5 w-3.5" />
+                    Candidate List ({businessCandidateRequests.length})
+                  </button>
+                )}
+                {hasAnyAlerts && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound(soundEnabled);
+                      const allIds = [
+                        ...visibleBusinessCandidates.map((r) => r.id),
+                        ...visibleMyApps.map((r) => r.id),
+                      ];
+                      if (allIds.length > 0) {
+                        setClearedNotificationIds((prev) => [
+                          ...Array.from(new Set([...prev, ...allIds])),
+                        ]);
+                      }
+                      setAppNotifications([]);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-black"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto px-4 pt-2 pb-10">
               <div className="mx-auto w-full max-w-xl divide-y divide-slate-100">
