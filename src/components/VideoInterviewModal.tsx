@@ -13,8 +13,10 @@ import {
   User,
   Video,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { doc, db, getDoc, onSnapshot, updateDoc } from '../lib/supabaseData';
+import { ensureSupabaseClient, supabase } from '../lib/supabase';
 
 export interface ActiveCallSignal {
   callId: string;
@@ -70,8 +72,78 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
+  iceCandidatePoolSize: 4,
 };
+
+function mergeSignalIntoCache(
+  prev: ActiveCallSignal | null,
+  incoming: ActiveCallSignal
+): ActiveCallSignal {
+  if (!prev || prev.callId !== incoming.callId) return incoming;
+  const rank: Record<string, number> = {
+    ringing: 1,
+    accepted: 2,
+    rejected: 3,
+    ended: 3,
+  };
+  const nextStatus =
+    (rank[prev.status] || 0) > (rank[incoming.status] || 0)
+      ? prev.status
+      : incoming.status || prev.status;
+
+  const mergeIce = (
+    a?: Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }>,
+    b?: Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }>
+  ) => {
+    const out: Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }> = [];
+    const seen = new Set<string>();
+    for (const item of [...(a || []), ...(b || [])]) {
+      if (item?.candidate && !seen.has(item.candidate)) {
+        seen.add(item.candidate);
+        out.push(item);
+      }
+    }
+    return out;
+  };
+
+  return {
+    ...prev,
+    ...incoming,
+    status: nextStatus,
+    offerSdp: incoming.offerSdp?.sdp ? incoming.offerSdp : prev.offerSdp ?? null,
+    answerSdp: incoming.answerSdp?.sdp ? incoming.answerSdp : prev.answerSdp ?? null,
+    callerIce: mergeIce(prev.callerIce, incoming.callerIce),
+    calleeIce: mergeIce(prev.calleeIce, incoming.calleeIce),
+    callerMuted:
+      typeof incoming.callerMuted === 'boolean' ? incoming.callerMuted : prev.callerMuted,
+    callerCameraOff:
+      typeof incoming.callerCameraOff === 'boolean'
+        ? incoming.callerCameraOff
+        : prev.callerCameraOff,
+    calleeMuted:
+      typeof incoming.calleeMuted === 'boolean' ? incoming.calleeMuted : prev.calleeMuted,
+    calleeCameraOff:
+      typeof incoming.calleeCameraOff === 'boolean'
+        ? incoming.calleeCameraOff
+        : prev.calleeCameraOff,
+  };
+}
 
 export function VideoInterviewModal({
   requestId,
@@ -106,28 +178,58 @@ export function VideoInterviewModal({
   >([]);
   const iceFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const broadcastRef = useRef<BroadcastChannel | null>(null);
+  const realtimeChannelRef = useRef<any>(null);
+  const latestSignalRef = useRef<ActiveCallSignal | null>(initialActiveCall ?? null);
+  const micMutedRef = useRef(false);
+  const cameraOffRef = useRef(false);
+  const peerReceivingWebRtcVideoRef = useRef(false);
+  const callStateRef = useRef<'ringing' | 'connecting' | 'connected' | 'rejected' | 'ended'>(
+    role === 'caller' ? 'ringing' : 'connecting'
+  );
 
   const [deviceQuality, setDeviceQuality] = useState<DeviceQualityLevel>('detecting');
   const [qualityLabel, setQualityLabel] = useState<string>('Detecting camera & mic...');
   const [micMuted, setMicMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
+  const [hasLocalVideoTrack, setHasLocalVideoTrack] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
   const [callState, setCallState] = useState<'ringing' | 'connecting' | 'connected' | 'rejected' | 'ended'>(
     role === 'caller' ? 'ringing' : 'connecting'
   );
   const [hasRemoteStream, setHasRemoteStream] = useState(false);
   const [hasRemoteVideoTrack, setHasRemoteVideoTrack] = useState(false);
+  const [remoteVideoPlaying, setRemoteVideoPlaying] = useState(false);
+  const [remoteFrameUrl, setRemoteFrameUrl] = useState<string | null>(null);
+  const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false);
   const [remoteMuted, setRemoteMuted] = useState(false);
   const [remoteCameraOff, setRemoteCameraOff] = useState(false);
   const [swappedView, setSwappedView] = useState(false);
   const [actionTaken, setActionTaken] = useState<'shortlisted' | 'accepted' | 'hired' | null>(null);
+
+  useEffect(() => {
+    callStateRef.current = callState;
+  }, [callState]);
 
   const normalizedStatus = String(requestStatus || '').toLowerCase();
   const isShortlisted = actionTaken === 'shortlisted' || normalizedStatus === 'shortlisted';
   const isAccepted = actionTaken === 'accepted' || normalizedStatus === 'accepted';
   const isHired = actionTaken === 'hired' || normalizedStatus === 'hired';
 
-  // Keep video elements attached whenever swappedView or streams change
+  const sendRealtimeBroadcast = (event: string, payload: Record<string, any>) => {
+    try {
+      broadcastRef.current?.postMessage({ type: event, callId, ...payload });
+    } catch {}
+    try {
+      if (realtimeChannelRef.current) {
+        void realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event,
+          payload: { callId, senderId: localUser.id, senderRole: role, ...payload },
+        });
+      }
+    } catch {}
+  };
+
   const syncVideoElements = () => {
     const localEl = localVideoRef.current;
     const remoteEl = remoteVideoRef.current;
@@ -135,21 +237,35 @@ export function VideoInterviewModal({
       if (localEl.srcObject !== localStreamRef.current) {
         localEl.srcObject = localStreamRef.current;
       }
+      localEl.muted = true;
       localEl.play().catch(() => {});
     }
     if (remoteEl && remoteStreamRef.current) {
       if (remoteEl.srcObject !== remoteStreamRef.current) {
         remoteEl.srcObject = remoteStreamRef.current;
       }
-      remoteEl.play().catch(() => {});
+      remoteEl.play().catch((err: any) => {
+        if (err?.name === 'NotAllowedError') {
+          remoteEl.muted = true;
+          setAudioAutoplayBlocked(true);
+          remoteEl.play().catch(() => {});
+        }
+      });
     }
   };
 
   useEffect(() => {
     syncVideoElements();
-  }, [swappedView, hasRemoteStream, hasRemoteVideoTrack, cameraOff, remoteCameraOff]);
+  }, [
+    swappedView,
+    hasLocalVideoTrack,
+    hasRemoteStream,
+    hasRemoteVideoTrack,
+    cameraOff,
+    remoteCameraOff,
+  ]);
 
-  // Call duration timer (starts ticking once connected, or immediately in call)
+  // Call duration timer
   useEffect(() => {
     if (callState !== 'connected') return;
     const timer = setInterval(() => {
@@ -198,9 +314,7 @@ export function VideoInterviewModal({
       callId,
       updatedAt: new Date().toISOString(),
     };
-    try {
-      broadcastRef.current?.postMessage({ type: 'signal', callId, patch: payload });
-    } catch {}
+    sendRealtimeBroadcast('signal', { patch: payload });
     try {
       await updateDoc(doc(db, 'hireRequests', requestId), {
         activeCall: payload,
@@ -219,18 +333,24 @@ export function VideoInterviewModal({
       } else {
         void pushActiveCallPatch({ calleeIce: batch });
       }
-    }, 280);
+    }, 220);
   };
 
-  const processIncomingCallSignal = async (signal?: ActiveCallSignal | null) => {
-    if (!signal || signal.callId !== callId) return;
+  const processIncomingCallSignal = async (rawSignal?: ActiveCallSignal | null) => {
+    if (!rawSignal || rawSignal.callId !== callId) return;
+    const signal = mergeSignalIntoCache(latestSignalRef.current, rawSignal);
+    latestSignalRef.current = signal;
 
     if (role === 'caller') {
       setRemoteMuted(Boolean(signal.calleeMuted));
-      setRemoteCameraOff(Boolean(signal.calleeCameraOff));
+      const off = Boolean(signal.calleeCameraOff);
+      setRemoteCameraOff(off);
+      if (off) setRemoteFrameUrl(null);
     } else {
       setRemoteMuted(Boolean(signal.callerMuted));
-      setRemoteCameraOff(Boolean(signal.callerCameraOff));
+      const off = Boolean(signal.callerCameraOff);
+      setRemoteCameraOff(off);
+      if (off) setRemoteFrameUrl(null);
     }
 
     if (signal.status === 'rejected' && !endedBySelfRef.current) {
@@ -266,6 +386,7 @@ export function VideoInterviewModal({
           await flushPendingRemoteIce(pc);
         } catch (err) {
           console.warn('Failed setting remote answer SDP:', err);
+          answerHandledRef.current = false;
         }
       }
       await applyRemoteIceList(pc, signal.calleeIce);
@@ -281,18 +402,19 @@ export function VideoInterviewModal({
           await pushActiveCallPatch({
             status: 'accepted',
             answerSdp: { type: answer.type, sdp: answer.sdp || '' },
-            calleeMuted: micMuted,
-            calleeCameraOff: cameraOff,
+            calleeMuted: micMutedRef.current,
+            calleeCameraOff: cameraOffRef.current,
           });
         } catch (err) {
           console.warn('Failed answering WebRTC offer:', err);
+          offerHandledRef.current = false;
         }
       }
       await applyRemoteIceList(pc, signal.callerIce);
     }
   };
 
-  // Setup local media + RTCPeerConnection + live signaling listener
+  // Setup local media + RTCPeerConnection + Realtime Broadcast + DB signaling listener
   useEffect(() => {
     let cancelled = false;
     endedBySelfRef.current = false;
@@ -300,6 +422,7 @@ export function VideoInterviewModal({
     remoteDescSetRef.current = false;
     offerHandledRef.current = false;
     answerHandledRef.current = false;
+    peerReceivingWebRtcVideoRef.current = false;
     appliedIceKeysRef.current.clear();
     queuedIceRef.current = [];
     localIceBufferRef.current = [];
@@ -308,11 +431,70 @@ export function VideoInterviewModal({
       const bc = new BroadcastChannel(`casually_webrtc_${requestId}`);
       broadcastRef.current = bc;
       bc.onmessage = (ev) => {
-        if (ev?.data?.type === 'signal' && ev.data.patch) {
+        if (cancelled || !ev?.data || ev.data.callId !== callId) return;
+        if (ev.data.type === 'signal' && ev.data.patch) {
           void processIncomingCallSignal(ev.data.patch as ActiveCallSignal);
+        } else if (
+          ev.data.type === 'video-frame' &&
+          ev.data.senderRole !== role &&
+          typeof ev.data.frame === 'string'
+        ) {
+          setHasRemoteStream(true);
+          setHasRemoteVideoTrack(true);
+          setCallState('connected');
+          setRemoteFrameUrl(ev.data.frame);
+        } else if (
+          ev.data.type === 'webrtc-video-ack' &&
+          ev.data.senderRole !== role
+        ) {
+          peerReceivingWebRtcVideoRef.current = true;
         }
       };
     }
+
+    const setupRealtimeBroadcast = async () => {
+      const client = (await ensureSupabaseClient()) || supabase;
+      if (!client || cancelled) return;
+      const ch = client
+        .channel(`webrtc_live_${requestId}`, {
+          config: { broadcast: { self: false } },
+        })
+        .on('broadcast', { event: 'signal' }, ({ payload }) => {
+          if (cancelled || !payload || payload.callId !== callId) return;
+          if (payload.patch) {
+            void processIncomingCallSignal(payload.patch as ActiveCallSignal);
+          }
+        })
+        .on('broadcast', { event: 'video-frame' }, ({ payload }) => {
+          if (
+            cancelled ||
+            !payload ||
+            payload.callId !== callId ||
+            payload.senderRole === role ||
+            typeof payload.frame !== 'string'
+          ) {
+            return;
+          }
+          setHasRemoteStream(true);
+          setHasRemoteVideoTrack(true);
+          setCallState('connected');
+          setRemoteFrameUrl(payload.frame);
+        })
+        .on('broadcast', { event: 'webrtc-video-ack' }, ({ payload }) => {
+          if (cancelled || !payload || payload.callId !== callId || payload.senderRole === role) {
+            return;
+          }
+          peerReceivingWebRtcVideoRef.current = true;
+        })
+        .subscribe();
+      if (cancelled) {
+        client.removeChannel(ch).catch(() => {});
+        return;
+      }
+      realtimeChannelRef.current = ch;
+    };
+
+    void setupRealtimeBroadcast();
 
     const setupCall = async () => {
       let acquiredStream: MediaStream | null = null;
@@ -359,6 +541,7 @@ export function VideoInterviewModal({
                 audio: true,
               });
               initialCamOff = true;
+              cameraOffRef.current = true;
               if (!cancelled) {
                 setCameraOff(true);
                 setDeviceQuality('audio-only');
@@ -366,6 +549,7 @@ export function VideoInterviewModal({
               }
             } catch {
               initialCamOff = true;
+              cameraOffRef.current = true;
               if (!cancelled) {
                 setCameraOff(true);
                 setDeviceQuality('audio-only');
@@ -376,6 +560,7 @@ export function VideoInterviewModal({
         }
       } else {
         initialCamOff = true;
+        cameraOffRef.current = true;
         setCameraOff(true);
         setDeviceQuality('audio-only');
         setQualityLabel('No camera API on device');
@@ -387,6 +572,8 @@ export function VideoInterviewModal({
       }
 
       localStreamRef.current = acquiredStream;
+      const hasLocalVid = Boolean(acquiredStream?.getVideoTracks().length);
+      setHasLocalVideoTrack(hasLocalVid);
       syncVideoElements();
 
       const pc = new RTCPeerConnection(RTC_CONFIG);
@@ -399,34 +586,48 @@ export function VideoInterviewModal({
         acquiredStream.getTracks().forEach((track) => {
           pc.addTrack(track, acquiredStream!);
         });
-      } else {
-        // Ensure we can still receive the other party's audio & video even without a local camera
+      }
+      // Ensure transceivers exist to receive both video and audio even if local device is audio-only/no-cam
+      if (!hasLocalVid) {
         try {
           pc.addTransceiver('video', { direction: 'recvonly' });
+        } catch {}
+      }
+      if (!acquiredStream?.getAudioTracks().length) {
+        try {
           pc.addTransceiver('audio', { direction: 'recvonly' });
         } catch {}
       }
 
-      pc.ontrack = (event) => {
-        if (cancelled) return;
-        const incomingStreams = event.streams && event.streams.length > 0 ? event.streams[0] : null;
-        if (incomingStreams) {
-          incomingStreams.getTracks().forEach((t) => {
-            if (!remoteStream.getTracks().some((ex) => ex.id === t.id)) {
-              remoteStream.addTrack(t);
-            }
-          });
-        } else if (event.track) {
-          if (!remoteStream.getTracks().some((ex) => ex.id === event.track.id)) {
-            remoteStream.addTrack(event.track);
-          }
+      const attachIncomingTrack = (track: MediaStreamTrack) => {
+        if (!remoteStream.getTracks().some((ex) => ex.id === track.id)) {
+          remoteStream.addTrack(track);
+        }
+        if (track.kind === 'video') {
+          setHasRemoteVideoTrack(true);
+          track.onunmute = () => {
+            if (cancelled) return;
+            setHasRemoteVideoTrack(true);
+            syncVideoElements();
+          };
         }
         setHasRemoteStream(true);
-        if (event.track?.kind === 'video' || remoteStream.getVideoTracks().length > 0) {
-          setHasRemoteVideoTrack(true);
-        }
         setCallState('connected');
         syncVideoElements();
+      };
+
+      pc.ontrack = (event) => {
+        if (cancelled) return;
+        const incomingStream = event.streams && event.streams.length > 0 ? event.streams[0] : null;
+        if (incomingStream) {
+          incomingStream.getTracks().forEach((t) => attachIncomingTrack(t));
+          incomingStream.onaddtrack = (ev) => {
+            if (!cancelled && ev.track) attachIncomingTrack(ev.track);
+          };
+        }
+        if (event.track) {
+          attachIncomingTrack(event.track);
+        }
       };
 
       pc.onicecandidate = (event) => {
@@ -444,6 +645,11 @@ export function VideoInterviewModal({
         if (cancelled) return;
         if (pc.connectionState === 'connected') {
           setCallState('connected');
+          syncVideoElements();
+        } else if (pc.connectionState === 'failed') {
+          try {
+            pc.restartIce?.();
+          } catch {}
         }
       };
 
@@ -451,6 +657,11 @@ export function VideoInterviewModal({
         if (cancelled) return;
         if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
           setCallState('connected');
+          syncVideoElements();
+        } else if (pc.iceConnectionState === 'failed') {
+          try {
+            pc.restartIce?.();
+          } catch {}
         }
       };
 
@@ -482,11 +693,17 @@ export function VideoInterviewModal({
             calleeMuted: false,
             calleeCameraOff: false,
           });
+          if (latestSignalRef.current) {
+            await processIncomingCallSignal(latestSignalRef.current);
+          }
         } catch (err) {
           console.warn('Failed creating WebRTC offer:', err);
         }
-      } else if (initialActiveCall) {
-        await processIncomingCallSignal(initialActiveCall);
+      } else {
+        const pending = latestSignalRef.current || initialActiveCall;
+        if (pending) {
+          await processIncomingCallSignal(pending);
+        }
       }
     };
 
@@ -501,7 +718,7 @@ export function VideoInterviewModal({
       }
     });
 
-    // Safety poll every 1.4s while connecting/ringing in case table Realtime publication is off
+    // Safety poll every 1.2s while connecting/ringing in case table Realtime publication is off
     const pollTimer = setInterval(async () => {
       if (cancelled) return;
       try {
@@ -513,7 +730,7 @@ export function VideoInterviewModal({
           }
         }
       } catch {}
-    }, 1400);
+    }, 1200);
 
     return () => {
       cancelled = true;
@@ -527,6 +744,13 @@ export function VideoInterviewModal({
         broadcastRef.current.close();
         broadcastRef.current = null;
       }
+      if (realtimeChannelRef.current) {
+        const ch = realtimeChannelRef.current;
+        realtimeChannelRef.current = null;
+        if (supabase) {
+          supabase.removeChannel(ch).catch(() => {});
+        }
+      }
       if (pcRef.current) {
         pcRef.current.close();
         pcRef.current = null;
@@ -539,9 +763,63 @@ export function VideoInterviewModal({
     };
   }, [requestId, callId, role]);
 
+  // Monitor remote <video> live frame decoding & keep playback alive
+  useEffect(() => {
+    const checker = setInterval(() => {
+      const el = remoteVideoRef.current;
+      if (el && el.srcObject && el.videoWidth > 0 && el.videoHeight > 0 && !el.paused && !el.ended) {
+        setRemoteVideoPlaying(true);
+        setHasRemoteStream(true);
+        setHasRemoteVideoTrack(true);
+        setCallState('connected');
+        sendRealtimeBroadcast('webrtc-video-ack', {});
+      } else if (el && el.srcObject && remoteStreamRef.current?.getVideoTracks().length) {
+        el.play().catch((err: any) => {
+          if (err?.name === 'NotAllowedError') {
+            el.muted = true;
+            setAudioAutoplayBlocked(true);
+            el.play().catch(() => {});
+          }
+        });
+      }
+    }, 450);
+    return () => clearInterval(checker);
+  }, []);
+
+  // Low-bandwidth Realtime live-frame stream ONLY until peer confirms native WebRTC video is rendering
+  useEffect(() => {
+    if (!hasLocalVideoTrack || cameraOff) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 240;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const timer = setInterval(() => {
+      if (cameraOffRef.current || peerReceivingWebRtcVideoRef.current) return;
+      if (callStateRef.current === 'ringing' || callStateRef.current === 'rejected' || callStateRef.current === 'ended') {
+        return;
+      }
+      const videoEl = localVideoRef.current;
+      if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) return;
+      try {
+        const aspect = videoEl.videoWidth / Math.max(1, videoEl.videoHeight);
+        const w = 320;
+        const h = Math.max(180, Math.round(w / Math.max(0.5, aspect)));
+        if (canvas.height !== h) canvas.height = h;
+        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        const frame = canvas.toDataURL('image/jpeg', 0.62);
+        sendRealtimeBroadcast('video-frame', { frame });
+      } catch {}
+    }, 200);
+
+    return () => clearInterval(timer);
+  }, [hasLocalVideoTrack, cameraOff]);
+
   const toggleMic = () => {
     onPlaySound?.();
     const next = !micMuted;
+    micMutedRef.current = next;
     setMicMuted(next);
     if (localStreamRef.current) {
       localStreamRef.current.getAudioTracks().forEach((t) => {
@@ -558,6 +836,7 @@ export function VideoInterviewModal({
   const toggleCamera = () => {
     onPlaySound?.();
     const next = !cameraOff;
+    cameraOffRef.current = next;
     setCameraOff(next);
     if (localStreamRef.current) {
       localStreamRef.current.getVideoTracks().forEach((t) => {
@@ -569,6 +848,16 @@ export function VideoInterviewModal({
     } else {
       void pushActiveCallPatch({ calleeCameraOff: next });
     }
+  };
+
+  const handleUnmuteAudio = () => {
+    onPlaySound?.();
+    const el = remoteVideoRef.current;
+    if (el) {
+      el.muted = false;
+      el.play().catch(() => {});
+    }
+    setAudioAutoplayBlocked(false);
   };
 
   const handleHangUp = async () => {
@@ -584,8 +873,14 @@ export function VideoInterviewModal({
     return `${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const showRemoteVideo = hasRemoteStream && hasRemoteVideoTrack && !remoteCameraOff;
-  const showLocalVideo = Boolean(localStreamRef.current?.getVideoTracks().length) && !cameraOff;
+  const hasRemoteLiveVisual =
+    !remoteCameraOff &&
+    (remoteVideoPlaying || (hasRemoteStream && hasRemoteVideoTrack) || Boolean(remoteFrameUrl));
+  const showRemoteVideoEl =
+    !remoteCameraOff && (remoteVideoPlaying || (hasRemoteStream && hasRemoteVideoTrack));
+  const showRemoteFallbackFrame =
+    !remoteCameraOff && !remoteVideoPlaying && Boolean(remoteFrameUrl);
+  const showLocalVideo = hasLocalVideoTrack && !cameraOff;
 
   return (
     <div
@@ -662,38 +957,64 @@ export function VideoInterviewModal({
 
         {/* Two-Way Video Stage */}
         <div className="relative flex-1 overflow-hidden bg-slate-950">
-          {/* Remote Video Element (main view when not swapped, PiP when swapped) */}
+          {/* Remote Live Video Element (never display:none so frames always decode immediately) */}
           <video
             ref={remoteVideoRef}
             autoPlay
             playsInline
+            onLoadedMetadata={() => syncVideoElements()}
+            onPlaying={() => {
+              setRemoteVideoPlaying(true);
+              setHasRemoteStream(true);
+              setHasRemoteVideoTrack(true);
+              setCallState('connected');
+              sendRealtimeBroadcast('webrtc-video-ack', {});
+            }}
             className={
               swappedView
-                ? `absolute right-3 bottom-3 z-20 h-36 w-26 rounded-2xl border-2 border-slate-700 bg-slate-900 object-cover shadow-2xl ${
-                    showRemoteVideo ? 'block' : 'hidden'
+                ? `absolute right-3 bottom-3 z-20 h-36 w-26 rounded-2xl border-2 border-slate-700 bg-slate-900 object-cover shadow-2xl transition-opacity ${
+                    showRemoteVideoEl ? 'opacity-100' : 'opacity-0 pointer-events-none'
                   }`
-                : `h-full w-full object-cover ${showRemoteVideo ? 'block' : 'hidden'}`
+                : `h-full w-full object-cover transition-opacity ${
+                    showRemoteVideoEl ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`
             }
           />
 
-          {/* Local Video Element (PiP when not swapped, main view when swapped) */}
+          {/* Realtime Live Frame Fallback (only visible until WebRTC video starts playing) */}
+          {showRemoteFallbackFrame && remoteFrameUrl && (
+            <img
+              src={remoteFrameUrl}
+              alt={`${remoteUser.name} live video`}
+              className={
+                swappedView
+                  ? 'absolute right-3 bottom-3 z-20 h-36 w-26 rounded-2xl border-2 border-slate-700 bg-slate-900 object-cover shadow-2xl'
+                  : 'absolute inset-0 z-10 h-full w-full object-cover'
+              }
+            />
+          )}
+
+          {/* Local Self-View Video Element */}
           <video
             ref={localVideoRef}
             autoPlay
             playsInline
             muted
+            onLoadedMetadata={() => syncVideoElements()}
             className={
               swappedView
-                ? `h-full w-full object-cover [transform:scaleX(-1)] ${showLocalVideo ? 'block' : 'hidden'}`
-                : `absolute right-3 bottom-3 z-20 h-36 w-26 rounded-2xl border-2 border-slate-600 bg-slate-900 object-cover shadow-2xl [transform:scaleX(-1)] ${
-                    showLocalVideo ? 'block' : 'hidden'
+                ? `absolute inset-0 h-full w-full object-cover [transform:scaleX(-1)] transition-opacity ${
+                    showLocalVideo ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`
+                : `absolute right-3 bottom-3 z-20 h-36 w-26 rounded-2xl border-2 border-slate-600 bg-slate-900 object-cover shadow-2xl [transform:scaleX(-1)] transition-opacity ${
+                    showLocalVideo ? 'opacity-100' : 'opacity-0 pointer-events-none'
                   }`
             }
           />
 
           {/* Remote Fallback Overlay when remote camera is off or still ringing/connecting */}
-          {!swappedView && !showRemoteVideo && (
-            <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
+          {!swappedView && !hasRemoteLiveVisual && (
+            <div className="absolute inset-0 z-10 flex h-full w-full flex-col items-center justify-center p-6 text-center">
               <div className="relative">
                 <div
                   className={`flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-slate-700 bg-slate-800 shadow-xl ${
@@ -729,7 +1050,7 @@ export function VideoInterviewModal({
                 {callState === 'ringing'
                   ? `Waiting for ${remoteUser.name} to answer...`
                   : callState === 'connecting'
-                    ? 'Connecting two-way video...'
+                    ? 'Connecting live camera feed...'
                     : callState === 'rejected'
                       ? `${remoteUser.name} declined the call`
                       : callState === 'ended'
@@ -740,6 +1061,26 @@ export function VideoInterviewModal({
               </p>
             </div>
           )}
+
+          {/* LIVE Badge + Tap-to-Unmute Audio Control (Top-Left) */}
+          <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+            {hasRemoteLiveVisual && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-red-600/90 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-sm">
+                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                LIVE
+              </span>
+            )}
+            {audioAutoplayBlocked && (
+              <button
+                type="button"
+                onClick={handleUnmuteAudio}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-1 text-[10px] font-bold text-slate-950 shadow-md transition hover:bg-amber-400"
+              >
+                <VolumeX className="h-3 w-3" />
+                Tap for Audio
+              </button>
+            )}
+          </div>
 
           {/* Main Stage Name + Mute Pill (Bottom-Left) */}
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
@@ -760,12 +1101,12 @@ export function VideoInterviewModal({
             title="Tap to swap main & self view"
             aria-label="Swap video views"
             className={`absolute right-3 bottom-3 z-30 h-36 w-26 overflow-hidden rounded-2xl border-2 transition hover:border-emerald-400 ${
-              (swappedView ? showRemoteVideo : showLocalVideo)
+              (swappedView ? hasRemoteLiveVisual : showLocalVideo)
                 ? 'border-transparent bg-transparent'
                 : 'border-slate-700 bg-slate-800/95'
             }`}
           >
-            {!(swappedView ? showRemoteVideo : showLocalVideo) && (
+            {!(swappedView ? hasRemoteLiveVisual : showLocalVideo) && (
               <div className="flex h-full w-full flex-col items-center justify-center p-2 text-center">
                 <CameraOff className="h-5 w-5 text-slate-400" />
                 <span className="mt-1 text-[9px] text-slate-300">

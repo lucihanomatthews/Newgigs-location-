@@ -646,7 +646,23 @@ function mergeChatMessages(
   });
 }
 
+const docWriteQueues = new globalThis.Map<string, Promise<void>>();
+
 export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { merge?: boolean }) {
+  const queueKey = ref.path || `${ref.collection}/${ref.id || ''}`;
+  const prev = docWriteQueues.get(queueKey) || Promise.resolve();
+  const run = prev.catch(() => {}).then(() => performSetDoc(ref, data, options));
+  docWriteQueues.set(queueKey, run);
+  try {
+    await run;
+  } finally {
+    if (docWriteQueues.get(queueKey) === run) {
+      docWriteQueues.delete(queueKey);
+    }
+  }
+}
+
+async function performSetDoc(ref: DbRef, data: Record<string, any>, options?: { merge?: boolean }) {
   const table = resolveTableName(ref.collection);
   const id = ref.id || ref.path.split('/')[1];
   if (!id) throw new Error(`Missing document ID for ${ref.path}`);
@@ -1008,11 +1024,23 @@ export function onSnapshot(
     });
   }
 
+  const handleStorage = (e: StorageEvent) => {
+    if (!e.key || e.key.startsWith(`osm_db_${table}/`) || e.key.startsWith(`osm_db_${refOrQuery.collection}/`)) {
+      scheduleFetch();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', handleStorage);
+  }
+
   fetchAndDiff();
 
   return () => {
     isUnsubscribed = true;
     if (debounceTimer) clearTimeout(debounceTimer);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleStorage);
+    }
     const setObj = localRefListeners.get(uKey);
     if (setObj) setObj.delete(localCb);
     if (realtimeChannel && activeClient) {
