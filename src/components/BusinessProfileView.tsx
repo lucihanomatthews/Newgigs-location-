@@ -89,6 +89,7 @@ interface BusinessProfileViewProps {
   profile: BusinessProfileRecord;
   onSave: (next: BusinessProfileRecord) => Promise<void> | void;
   gigs?: TimelineGigItem[];
+  settingsSlot?: React.ReactNode;
 }
 
 export function BusinessProfileView({
@@ -96,6 +97,7 @@ export function BusinessProfileView({
   profile,
   onSave,
   gigs = [],
+  settingsSlot,
 }: BusinessProfileViewProps) {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
@@ -609,6 +611,12 @@ export function BusinessProfileView({
             <span>{draft.isPrivate ? 'Private' : 'Make private'}</span>
           </button>
         </div>
+
+        {settingsSlot && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            {settingsSlot}
+          </div>
+        )}
       </div>
     </section>
   );

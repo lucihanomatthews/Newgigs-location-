@@ -500,6 +500,7 @@ interface SeekerOwnProfileTimelineProps {
   profile: OnboardingProfile | null;
   onEditProfile: () => void;
   onDeleteProfile: () => Promise<void> | void;
+  settingsSlot?: React.ReactNode;
 }
 
 export function SeekerOwnProfileTimeline({
@@ -507,6 +508,7 @@ export function SeekerOwnProfileTimeline({
   profile,
   onEditProfile,
   onDeleteProfile,
+  settingsSlot,
 }: SeekerOwnProfileTimelineProps) {
   const [photoFailed, setPhotoFailed] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -688,6 +690,12 @@ export function SeekerOwnProfileTimeline({
             <p className="text-xs text-slate-500">No references listed yet.</p>
           )}
         </div>
+
+        {settingsSlot && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            {settingsSlot}
+          </div>
+        )}
       </div>
 
       {/* Delete Seeker Profile Confirmation Modal */}

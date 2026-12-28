@@ -156,7 +156,7 @@ export default function App() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [editingOnboarding, setEditingOnboarding] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    'seekers' | 'businesses' | 'gigs' | 'profile' | 'settings'
+    'seekers' | 'businesses' | 'gigs' | 'hire' | 'profile'
   >('gigs');
   const [userRows, setUserRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [serviceRows, setServiceRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
@@ -180,7 +180,6 @@ export default function App() {
   const [gigPrice, setGigPrice] = useState('');
   const [gigDescription, setGigDescription] = useState('');
   const [gigError, setGigError] = useState('');
-  const [businessViewMode, setBusinessViewMode] = useState<'directory' | 'hire'>('directory');
   const [hireRequests, setHireRequests] = useState<Array<{ id: string; data: Record<string, any> }>>(
     []
   );
@@ -804,7 +803,7 @@ export default function App() {
         updatedAt: nowIso,
       });
       setHireTargetRow(null);
-      setBusinessViewMode('hire');
+      setActiveTab('hire');
       setHireNotice(`Hire request sent to ${providerName}.`);
       window.setTimeout(() => setHireNotice(''), 3500);
     } catch (err: any) {
@@ -1123,14 +1122,16 @@ export default function App() {
       ? 'Search seekers or trades...'
       : activeTab === 'businesses'
         ? 'Search businesses or trades...'
-        : 'Search gigs or trades...';
+        : activeTab === 'hire'
+          ? 'Search services to hire...'
+          : 'Search gigs or trades...';
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
       {/* Floating Search Bar (Filter hidden) */}
-      {activeTab !== 'profile' && activeTab !== 'settings' && (
+      {activeTab !== 'profile' && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <div className="relative">
@@ -1190,11 +1191,7 @@ export default function App() {
           if (searchFocused) setSearchFocused(false);
         }}
         className={`relative z-10 min-h-0 flex-1 overflow-y-auto ${
-          activeTab === 'profile'
-            ? 'bg-slate-100 p-0'
-            : activeTab === 'settings'
-              ? 'px-4 pt-5 pb-6'
-              : 'px-4 pt-20 pb-6'
+          activeTab === 'profile' ? 'bg-slate-100 p-0' : 'px-4 pt-20 pb-6'
         }`}
       >
         {activeTab === 'profile' ? (
@@ -1208,6 +1205,7 @@ export default function App() {
                 businessProfile.businessName,
                 businessProfile.email || user.email || ''
               )}
+              settingsSlot={settingsSlot}
             />
           ) : (
             <SeekerOwnProfileTimeline
@@ -1215,6 +1213,7 @@ export default function App() {
               profile={onboardingProfile}
               onEditProfile={() => setEditingOnboarding(true)}
               onDeleteProfile={handleDeleteSeekerProfile}
+              settingsSlot={settingsSlot}
             />
           )
         ) : (
@@ -1368,92 +1367,36 @@ export default function App() {
             </section>
           )}
 
-          {activeTab === 'businesses' && (() => {
-            const hireableBusinesses = businessesList.filter((row) => {
-              const bp = row.data?.businessProfile || {};
-              return !bp.isPrivate && row.id !== user.uid;
-            });
-            const sentHireRequests = hireRequests.filter(
-              (r) => String(r.data?.clientId || '') === user.uid
-            );
-            const incomingHireRequests = hireRequests.filter(
-              (r) => String(r.data?.serviceProviderId || '') === user.uid
-            );
-            const pendingIncomingCount = incomingHireRequests.filter(
-              (r) => (r.data?.status || 'pending') === 'pending'
-            ).length;
+          {activeTab === 'businesses' && (
+            <section aria-label="Businesses">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 className="font-display text-base font-bold text-slate-900">Businesses</h2>
+              </div>
 
-            const renderStatusLabel = (status: string) => {
-              const normalized = (status || 'pending').toLowerCase();
-              if (normalized === 'accepted') {
-                return <span className="text-xs font-semibold text-emerald-700">Accepted</span>;
-              }
-              if (normalized === 'declined') {
-                return <span className="text-xs font-semibold text-red-700">Declined</span>;
-              }
-              if (normalized === 'cancelled') {
-                return <span className="text-xs font-semibold text-slate-500">Cancelled</span>;
-              }
-              return <span className="text-xs font-semibold text-amber-700">Pending</span>;
-            };
-
-            return (
-              <section aria-label="Businesses">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="font-display text-base font-bold text-slate-900">Businesses</h2>
-                  <div className="flex items-center gap-1 rounded-xl bg-white/90 p-1 shadow-xs ring-1 ring-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => setBusinessViewMode('directory')}
-                      className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition ${
-                        businessViewMode === 'directory'
-                          ? 'bg-black text-white'
-                          : 'text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      Directory
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBusinessViewMode('hire')}
-                      className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition ${
-                        businessViewMode === 'hire'
-                          ? 'bg-black text-white'
-                          : 'text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {pendingIncomingCount > 0
-                        ? `Hire services (${pendingIncomingCount})`
-                        : 'Hire services'}
-                    </button>
-                  </div>
+              {hireNotice && (
+                <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                  <span>{hireNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setHireNotice('')}
+                    aria-label="Dismiss notice"
+                    className="shrink-0 opacity-70 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
+              )}
 
-                {hireNotice && (
-                  <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
-                    <span>{hireNotice}</span>
-                    <button
-                      type="button"
-                      onClick={() => setHireNotice('')}
-                      aria-label="Dismiss notice"
-                      className="shrink-0 opacity-70 hover:opacity-100"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-
-                {businessViewMode === 'directory' ? (
-                  loadingDirectory ? (
-                    <div className="flex justify-center py-12">
-                      <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
-                    </div>
-                  ) : businessesList.length === 0 ? (
-                    <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                      No businesses found.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {loadingDirectory ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                </div>
+              ) : businessesList.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                  No businesses found.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       {businessesList.map((row) => {
                         const d = row.data || {};
                         const bp = d.businessProfile || {};
@@ -1551,10 +1494,61 @@ export default function App() {
                           </div>
                         );
                       })}
-                    </div>
-                  )
-                ) : (
-                  <div className="space-y-5">
+                  </div>
+                )}
+            </section>
+          )}
+
+          {activeTab === 'hire' && (() => {
+            const hireableBusinesses = businessesList.filter((row) => {
+              const bp = row.data?.businessProfile || {};
+              return !bp.isPrivate && row.id !== user.uid;
+            });
+            const sentHireRequests = hireRequests.filter(
+              (r) => String(r.data?.clientId || '') === user.uid
+            );
+            const incomingHireRequests = hireRequests.filter(
+              (r) => String(r.data?.serviceProviderId || '') === user.uid
+            );
+            const pendingIncomingCount = incomingHireRequests.filter(
+              (r) => (r.data?.status || 'pending') === 'pending'
+            ).length;
+
+            const renderStatusLabel = (status: string) => {
+              const normalized = (status || 'pending').toLowerCase();
+              if (normalized === 'accepted') {
+                return <span className="text-xs font-semibold text-emerald-700">Accepted</span>;
+              }
+              if (normalized === 'declined') {
+                return <span className="text-xs font-semibold text-red-700">Declined</span>;
+              }
+              if (normalized === 'cancelled') {
+                return <span className="text-xs font-semibold text-slate-500">Cancelled</span>;
+              }
+              return <span className="text-xs font-semibold text-amber-700">Pending</span>;
+            };
+
+            return (
+              <section aria-label="Hire Services">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h2 className="font-display text-base font-bold text-slate-900">Hire Services</h2>
+                </div>
+
+                {hireNotice && (
+                  <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                    <span>{hireNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setHireNotice('')}
+                      aria-label="Dismiss notice"
+                      className="shrink-0 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="space-y-5">
                     {/* Available businesses to hire */}
                     <div className="space-y-3">
                       <h3 className="font-display text-sm font-bold text-slate-900">
@@ -1632,7 +1626,9 @@ export default function App() {
                     {incomingHireRequests.length > 0 && (
                       <div className="space-y-3">
                         <h3 className="font-display text-sm font-bold text-slate-900">
-                          Incoming hire requests
+                          {pendingIncomingCount > 0
+                            ? `Incoming hire requests (${pendingIncomingCount})`
+                            : 'Incoming hire requests'}
                         </h3>
                         <div className="space-y-2.5">
                           {incomingHireRequests.map((req) => {
@@ -1821,24 +1817,15 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                )}
               </section>
             );
           })()}
-
-          {activeTab === 'settings' && (
-            <section aria-label="Settings" className="mx-auto max-w-xl">
-              <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm">
-                {settingsSlot}
-              </div>
-            </section>
-          )}
 
         </div>
         )}
       </main>
 
-      {/* Bottom Menu Bar: Seekers, Businesses, GiGs (bigger, centered), Profile, Settings — all icons black */}
+      {/* Bottom Menu Bar: Seekers, Businesses, GiGs (bigger, centered), Hire Services, Profile — all icons black */}
       <nav
         aria-label="Bottom navigation"
         className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
@@ -1848,8 +1835,8 @@ export default function App() {
             { id: 'seekers' as const, label: 'Seekers', icon: Users },
             { id: 'businesses' as const, label: 'Businesses', icon: Building2 },
             { id: 'gigs' as const, label: 'GiGs', icon: Wrench },
+            { id: 'hire' as const, label: 'Hire Services', icon: Briefcase },
             { id: 'profile' as const, label: 'Profile', icon: User },
-            { id: 'settings' as const, label: 'Settings', icon: Settings },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
