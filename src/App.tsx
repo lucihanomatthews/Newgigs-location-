@@ -204,6 +204,52 @@ function clearLockedLocation() {
   } catch {}
 }
 
+interface AppNotificationMessage {
+  id: string;
+  text: string;
+  time: string;
+  tone: 'ok' | 'info' | 'warn';
+}
+
+const NOTIFICATIONS_PREFIX = 'casually_notifications_';
+function loadLocalNotifications(uid: string): AppNotificationMessage[] {
+  try {
+    const raw = localStorage.getItem(`${NOTIFICATIONS_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is AppNotificationMessage =>
+          Boolean(item && typeof item.id === 'string' && typeof item.text === 'string')
+      );
+    }
+  } catch {}
+  return [];
+}
+function saveLocalNotifications(uid: string, list: AppNotificationMessage[]) {
+  try {
+    localStorage.setItem(`${NOTIFICATIONS_PREFIX}${uid}`, JSON.stringify(list));
+  } catch {}
+}
+
+const CLEARED_NOTIFICATIONS_PREFIX = 'casually_cleared_notifications_';
+function loadClearedNotificationIds(uid: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${CLEARED_NOTIFICATIONS_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((id): id is string => typeof id === 'string');
+    }
+  } catch {}
+  return [];
+}
+function saveClearedNotificationIds(uid: string, ids: string[]) {
+  try {
+    localStorage.setItem(`${CLEARED_NOTIFICATIONS_PREFIX}${uid}`, JSON.stringify(ids));
+  } catch {}
+}
+
 interface PendingApplication {
   requestId: string;
   gigId: string;
@@ -317,7 +363,9 @@ export default function App() {
   const [createGigOpen, setCreateGigOpen] = useState(false);
   const [editingGig, setEditingGig] = useState<EditableGigData | null>(null);
   const [fullScreenGig, setFullScreenGig] = useState<NearbyGigItem | null>(null);
-  const [gigNotice, setGigNotice] = useState<string | null>(null);
+  const [appNotifications, setAppNotifications] = useState<AppNotificationMessage[]>(() =>
+    loadLocalNotifications('guest_admin')
+  );
   const [userCurrency, setUserCurrency] = useState<UserCurrencyInfo>(() => detectUserCurrency());
   const [waitingApp, setWaitingApp] = useState<PendingApplication | null>(null);
   const [waitingMinimized, setWaitingMinimized] = useState(false);
@@ -341,7 +389,9 @@ export default function App() {
     { id: '1', contactId: 'sample', text: 'Hello! Welcome to Casually chat. How can I help you?', sender: 'them', time: '10:00 AM' }
   ]);
   const [chatInput, setChatInput] = useState('');
-  const [clearedNotificationIds, setClearedNotificationIds] = useState<string[]>([]);
+  const [clearedNotificationIds, setClearedNotificationIds] = useState<string[]>(() =>
+    loadClearedNotificationIds('guest_admin')
+  );
   const [referralAudience, setReferralAudience] = useState<'all' | 'user' | 'business'>('all');
   const [referralCopied, setReferralCopied] = useState(false);
   const [demoReferralCount, setDemoReferralCount] = useState<number>(() => {
@@ -669,11 +719,59 @@ export default function App() {
       photoURL: newPhotoURL,
       updatedAt: new Date().toISOString(),
     });
-    setGigNotice('Profile picture logo updated successfully.');
-    setTimeout(() => setGigNotice(null), 3000);
+    setAppNotifications((prev) => {
+      const next: AppNotificationMessage[] = [
+        {
+          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          text: 'Profile picture logo updated successfully.',
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          tone: 'ok',
+        },
+        ...prev,
+      ];
+      return next;
+    });
   };
 
   const currentApplicantId = user?.uid || 'guest_admin';
+
+  useEffect(() => {
+    setAppNotifications(loadLocalNotifications(currentApplicantId));
+    setClearedNotificationIds(loadClearedNotificationIds(currentApplicantId));
+  }, [currentApplicantId]);
+
+  useEffect(() => {
+    saveLocalNotifications(currentApplicantId, appNotifications);
+  }, [currentApplicantId, appNotifications]);
+
+  useEffect(() => {
+    saveClearedNotificationIds(currentApplicantId, clearedNotificationIds);
+  }, [currentApplicantId, clearedNotificationIds]);
+
+  const pushNotice = (text: string, tone: 'ok' | 'info' | 'warn' = 'ok') => {
+    setAppNotifications((prev) => {
+      if (prev[0]?.text === text) return prev;
+      return [
+        {
+          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          text,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          tone,
+        },
+        ...prev,
+      ];
+    });
+  };
+
+  const clearNoticeById = (id: string) => {
+    playTapSound(soundEnabled);
+    setAppNotifications((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const clearAllNotices = () => {
+    playTapSound(soundEnabled);
+    setAppNotifications([]);
+  };
 
   useEffect(() => {
     if (!isEntered || !user?.uid) return;
@@ -867,8 +965,7 @@ export default function App() {
       seekerProfile: profile,
       updatedAt: new Date().toISOString(),
     });
-    setGigNotice('Seeker profile saved & locked.');
-    setTimeout(() => setGigNotice(null), 3500);
+    pushNotice('Seeker profile saved & locked.', 'ok');
   };
 
   const handleSaveBusinessProfile = async (profile: BusinessProfileData) => {
@@ -885,8 +982,7 @@ export default function App() {
       businessProfile: profile,
       updatedAt: new Date().toISOString(),
     });
-    setGigNotice('Business profile updated.');
-    setTimeout(() => setGigNotice(null), 3500);
+    pushNotice('Business profile updated.', 'ok');
   };
 
   const appliedServiceIds = useMemo(() => {
@@ -1039,8 +1135,7 @@ export default function App() {
             destLat = selectedLocation.lat + 0.012;
             destLng = selectedLocation.lng + 0.012;
           } else {
-            setGigNotice(`${app.ownerName} accepted your request!`);
-            setTimeout(() => setGigNotice(null), 4000);
+            pushNotice(`${app.ownerName} accepted your request!`, 'ok');
             return;
           }
         }
@@ -1054,8 +1149,7 @@ export default function App() {
           gigTitle: app.gigTitle,
         });
         setMapOpen(true);
-        setGigNotice(`${app.ownerName} accepted! Navigating to destination.`);
-        setTimeout(() => setGigNotice(null), 4000);
+        pushNotice(`${app.ownerName} accepted! Navigating to destination.`, 'ok');
       };
 
       void startNav();
@@ -1063,8 +1157,7 @@ export default function App() {
       const owner = waitingApp.ownerName;
       setWaitingApp(null);
       setWaitingMinimized(false);
-      setGigNotice(`${owner} rejected this request. You can apply again anytime.`);
-      setTimeout(() => setGigNotice(null), 4000);
+      pushNotice(`${owner} rejected this request. You can apply again anytime.`, 'warn');
     }
   }, [applicationRows, waitingApp, selectedLocation]);
 
@@ -1140,8 +1233,7 @@ export default function App() {
       setWaitingApp(null);
       setWaitingMinimized(false);
     }
-    setGigNotice('Unapplied from gig. You can apply again anytime.');
-    setTimeout(() => setGigNotice(null), 3500);
+    pushNotice('Unapplied from gig. You can apply again anytime.', 'info');
   };
 
   const handleCancelWaitingRequest = async () => {
@@ -1165,8 +1257,10 @@ export default function App() {
       if (incomingRequests.length <= 1) {
         setIncomingOpen(false);
       }
-      setGigNotice(nextStatus === 'accepted' ? 'Request accepted!' : 'Request rejected.');
-      setTimeout(() => setGigNotice(null), 3500);
+      pushNotice(
+        nextStatus === 'accepted' ? 'Request accepted!' : 'Request rejected.',
+        nextStatus === 'accepted' ? 'ok' : 'warn'
+      );
     } finally {
       setUpdatingRequestId(null);
     }
@@ -1264,8 +1358,7 @@ export default function App() {
     if (payload.location?.countryCode) {
       setUserCurrency(currencyFromCountryCode(payload.location.countryCode, true));
     }
-    setGigNotice('Gig post published! Others can now view and apply.');
-    setTimeout(() => setGigNotice(null), 3500);
+    pushNotice('Gig post published! Others can now view and apply.', 'ok');
   };
 
   const handleUpdateGig = async (gigId: string, payload: NewGigPayload) => {
@@ -1291,14 +1384,12 @@ export default function App() {
     if (payload.location?.countryCode) {
       setUserCurrency(currencyFromCountryCode(payload.location.countryCode, true));
     }
-    setGigNotice('Gig post updated.');
-    setTimeout(() => setGigNotice(null), 3500);
+    pushNotice('Gig post updated.', 'ok');
   };
 
   const handleDeleteGig = async (gigId: string) => {
     await deleteDoc(doc(db, 'services', gigId));
-    setGigNotice('Gig post deleted.');
-    setTimeout(() => setGigNotice(null), 3500);
+    pushNotice('Gig post deleted.', 'info');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1361,7 +1452,7 @@ export default function App() {
       setEditingGig(null);
       setFullScreenGig(null);
       setActiveTab('gigs');
-      setGigNotice(null);
+      setAppNotifications([]);
       setSelectedTrade('');
       setSelectedLocation(null);
       clearLockedLocation();
@@ -1449,15 +1540,23 @@ export default function App() {
               </div>
 
               {notice && (
-                <p
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                <div
+                  className={`flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
                     notice.type === 'ok'
                       ? 'bg-emerald-50 text-emerald-800'
                       : 'bg-red-50 text-red-700'
                   }`}
                 >
-                  {notice.text}
-                </p>
+                  <span>{notice.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setNotice(null)}
+                    aria-label="Clear message"
+                    className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
               )}
 
               {mode === 'signup' && (
@@ -1712,38 +1811,76 @@ export default function App() {
             </div>
           )}
         </main>
-      ) : activeTab === 'notifications' ? (
-        <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              <Bell className="h-5 w-5 text-black" />
-              <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
+      ) : activeTab === 'notifications' ? (() => {
+        const visibleIncoming = incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id));
+        const hasAnyAlerts = visibleIncoming.length > 0 || appNotifications.length > 0 || Boolean(waitingApp);
+        return (
+          <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Bell className="h-5 w-5 text-black" />
+                <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
+              </div>
+              {hasAnyAlerts && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound(soundEnabled);
+                    if (visibleIncoming.length > 0) {
+                      setClearedNotificationIds((prev) => [
+                        ...Array.from(new Set([...prev, ...visibleIncoming.map((r) => r.id)])),
+                      ]);
+                    }
+                    setAppNotifications([]);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-black"
+                >
+                  Clear all
+                </button>
+              )}
             </div>
-            {incomingRequests.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  playTapSound(soundEnabled);
-                  setClearedNotificationIds((prev) => [...prev, ...incomingRequests.map((r) => r.id)]);
-                }}
-                className="text-[11px] font-semibold text-slate-600 hover:text-black"
-              >
-                Clear all
-              </button>
-            )}
-          </div>
-          <div className="flex-1 overflow-y-auto px-4 pt-2 pb-10">
-            <div className="mx-auto w-full max-w-xl divide-y divide-slate-100">
-              {incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length === 0 && !waitingApp ? (
-                <p className="py-12 text-center text-xs text-slate-500">
-                  No new notification alerts right now.
-                </p>
-              ) : (
-                <>
-                  {incomingRequests
-                    .filter((r) => !clearedNotificationIds.includes(r.id))
-                    .map((req) => {
-                      const d = req.data || {};
+            <div className="flex-1 overflow-y-auto px-4 pt-2 pb-10">
+              <div className="mx-auto w-full max-w-xl divide-y divide-slate-100">
+                {!hasAnyAlerts ? (
+                  <p className="py-12 text-center text-xs text-slate-500">
+                    No notification alerts right now.
+                  </p>
+                ) : (
+                  <>
+                    {appNotifications.map((notif) => (
+                      <div
+                        key={notif.id}
+                        className="my-2.5 flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/90 p-3.5"
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <span
+                            className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+                              notif.tone === 'ok'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : notif.tone === 'warn'
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <Bell className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900">{notif.text}</p>
+                            <p className="mt-0.5 text-[10px] text-slate-400">{notif.time}</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => clearNoticeById(notif.id)}
+                          aria-label="Clear notification"
+                          className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <X className="h-3 w-3" />
+                          Clear
+                        </button>
+                      </div>
+                    ))}
+                    {visibleIncoming.map((req) => {
                       const busyReq = updatingRequestId === req.id;
                       const profileDetails = getRequestProfileDetails(req);
                       return (
@@ -1846,32 +1983,33 @@ export default function App() {
                         </div>
                       );
                     })}
-                  {waitingApp && (
-                    <div className="flex items-center justify-between gap-2 py-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-bold text-slate-900">
-                          Waiting for {waitingApp.ownerName}
-                        </p>
-                        <p className="truncate text-[11px] text-slate-500">{waitingApp.gigTitle}</p>
+                    {waitingApp && (
+                      <div className="flex items-center justify-between gap-2 py-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-slate-900">
+                            Waiting for {waitingApp.ownerName}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-500">{waitingApp.gigTitle}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTapSound(soundEnabled);
+                            setWaitingApp(null);
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Clear
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playTapSound(soundEnabled);
-                          setWaitingApp(null);
-                        }}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
+                    )}
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        </main>
-      ) : activeTab === 'settings' ? (
+          </main>
+        );
+      })() : activeTab === 'settings' ? (
         <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
           <div className="shrink-0 border-b border-slate-100 px-5 py-3.5">
             <div className="flex items-center gap-2">
@@ -2329,12 +2467,42 @@ export default function App() {
         </main>
       )}
 
-      {/* Subtle toast after posting a gig */}
-      {gigNotice && (
-        <div className="pointer-events-none fixed top-14 right-4 left-4 z-50 flex justify-center">
-          <p className="rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white shadow-md">
-            {gigNotice}
-          </p>
+      {/* Persistent notification banners — stay visible until manually cleared */}
+      {appNotifications.length > 0 && (
+        <div className="pointer-events-none fixed top-14 right-4 left-4 z-50 flex flex-col items-center gap-1.5">
+          {appNotifications.slice(0, 3).map((notif) => (
+            <div
+              key={notif.id}
+              role="status"
+              className={`pointer-events-auto flex max-w-md items-center gap-2.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-white shadow-lg ${
+                notif.tone === 'ok'
+                  ? 'bg-emerald-600'
+                  : notif.tone === 'warn'
+                    ? 'bg-amber-600'
+                    : 'bg-slate-900'
+              }`}
+            >
+              <span className="flex-1 leading-snug">{notif.text}</span>
+              <button
+                type="button"
+                onClick={() => clearNoticeById(notif.id)}
+                aria-label="Clear notification"
+                title="Clear notification"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/20 text-white transition hover:bg-white/35"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+          {appNotifications.length > 1 && (
+            <button
+              type="button"
+              onClick={clearAllNotices}
+              className="pointer-events-auto rounded-full border border-slate-200 bg-white px-3 py-0.5 text-[10px] font-bold text-slate-700 shadow-sm hover:bg-slate-50"
+            >
+              Clear all ({appNotifications.length})
+            </button>
+          )}
         </div>
       )}
 
@@ -2393,11 +2561,21 @@ export default function App() {
               }}
               aria-label="Notifications"
               aria-pressed={activeTab === 'notifications'}
-              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+              className={`relative flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
                 activeTab === 'notifications' ? 'bg-slate-100 font-bold' : ''
               }`}
             >
-              <Bell className="h-5 w-5 text-black" />
+              <div className="relative">
+                <Bell className="h-5 w-5 text-black" />
+                {appNotifications.length +
+                  incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length >
+                  0 && (
+                  <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white shadow-xs">
+                    {appNotifications.length +
+                      incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length}
+                  </span>
+                )}
+              </div>
               <span className="text-[10px] leading-none text-black">Alerts</span>
             </button>
 
