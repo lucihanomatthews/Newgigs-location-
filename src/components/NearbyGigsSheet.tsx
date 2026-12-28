@@ -463,7 +463,7 @@ export function NearbyGigsSheet({
       onClick={() => {
         if (isOpen) onToggleOpen(false);
       }}
-      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-[35] flex items-end justify-center transition-colors duration-200 ${
+      className={`fixed inset-0 z-[35] flex items-end justify-center transition-colors duration-200 ${
         isOpen
           ? 'pointer-events-auto bg-slate-950/20'
           : 'pointer-events-none bg-transparent'

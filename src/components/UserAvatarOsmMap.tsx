@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
+  ArrowLeft,
   Calendar,
   ChevronDown,
   ChevronUp,
@@ -402,6 +403,7 @@ export function UserAvatarOsmMap({
   canManageGigs = false,
   isMinimized = false,
   onChangeTrade,
+  onClose,
   hideBottomPill = false,
   bottomPillOffset = false,
   focusTarget = null,
@@ -1202,7 +1204,7 @@ export function UserAvatarOsmMap({
       aria-modal={!isMinimized}
       aria-hidden={isMinimized}
       aria-label="Location map view"
-      className={`fixed inset-x-0 top-0 bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-col bg-slate-200 ${
+      className={`fixed inset-0 z-30 flex flex-col bg-slate-200 ${
         isMinimized ? 'invisible pointer-events-none' : 'visible'
       }`}
     >
@@ -1213,8 +1215,20 @@ export function UserAvatarOsmMap({
         {/* Centered Search Bar at top of the map */}
         <div className="pointer-events-none absolute top-3 right-3 left-3 z-[460] flex justify-center">
           <div className="pointer-events-auto relative w-full max-w-md">
-            <div className="flex h-11 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 shadow-md">
-              <Search className="h-4 w-4 shrink-0 text-black" />
+            <div className="flex items-center gap-2">
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Back to home screen"
+                  title="Back to home"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md transition hover:bg-slate-50 active:scale-95"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              )}
+              <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-4 shadow-md">
+                <Search className="h-4 w-4 shrink-0 text-black" />
               <input
                 type="text"
                 value={searchQuery}
@@ -1237,6 +1251,7 @@ export function UserAvatarOsmMap({
                   <X className="h-3 w-3" />
                 </button>
               )}
+              </div>
             </div>
 
             {searchResults.length > 0 && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   Briefcase,
   Building2,
@@ -63,6 +64,7 @@ import { CreateGigModal, type EditableGigData, type NewGigPayload } from './comp
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
 import { AvatarPickerModal } from './components/AvatarPickerModal';
 import { VideoInterviewModal, type ActiveCallSignal } from './components/VideoInterviewModal';
+import { WindowsTileHome } from './components/WindowsTileHome';
 import {
   RequestProfileDetailsModal,
   type RequestProfileDetails,
@@ -2501,7 +2503,7 @@ export default function App() {
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
-      <ToolsWallpaper />
+      {activeTab !== null && <ToolsWallpaper />}
 
       {/* Main content based on activeTab */}
       {activeTab === 'chat' ? (() => {
@@ -2556,16 +2558,30 @@ export default function App() {
           <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
             <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
               <div className="flex items-center gap-2">
-                {activeChatContact && (
+                {activeChatContact ? (
                   <button
                     type="button"
                     onClick={() => {
                       playTapSound(soundEnabled);
                       setActiveChatContact(null);
                     }}
-                    className="mr-1 text-xs font-semibold text-slate-700 hover:text-black"
+                    className="mr-1 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-black"
                   >
-                    &larr; Back
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound(soundEnabled);
+                      setActiveTab(null);
+                      setActiveChatContact(null);
+                    }}
+                    aria-label="Back to home screen"
+                    className="mr-1 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-800 transition hover:bg-slate-50 active:scale-95"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
                   </button>
                 )}
                 <MessageSquare className="h-5 w-5 text-black" />
@@ -2751,6 +2767,17 @@ export default function App() {
           <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound(soundEnabled);
+                    setActiveTab(null);
+                  }}
+                  aria-label="Back to home screen"
+                  className="mr-1 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-800 transition hover:bg-slate-50 active:scale-95"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
                 <Bell className="h-5 w-5 text-black" />
                 <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
               </div>
@@ -3222,6 +3249,17 @@ export default function App() {
         <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
           <div className="shrink-0 border-b border-slate-100 px-5 py-3.5">
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  playTapSound(soundEnabled);
+                  setActiveTab(null);
+                }}
+                aria-label="Back to home screen"
+                className="mr-1 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-800 transition hover:bg-slate-50 active:scale-95"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
               <Settings className="h-5 w-5 text-black" />
               <h2 className="font-display text-sm font-bold text-slate-900">Settings</h2>
             </div>
@@ -3637,6 +3675,24 @@ export default function App() {
         </main>
       ) : activeTab === 'profile' ? (
         <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+          {!isAvatarInteracting && (
+            <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  playTapSound(soundEnabled);
+                  setActiveTab(null);
+                }}
+                aria-label="Back to home screen"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-800 transition hover:bg-slate-50 active:scale-95"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <User className="h-4 w-4 text-black" />
+              <h2 className="font-display text-sm font-bold text-slate-900">Profile</h2>
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {profileType === 'seeker' ? (
             <SeekerProfileCard
               initialProfile={resolvedSeekerProfile}
@@ -3654,37 +3710,104 @@ export default function App() {
               onPlaySound={() => playTapSound(soundEnabled)}
             />
           )}
-        </main>
-      ) : (
-        <main className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-hidden p-6">
-          <div className="relative flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound(soundEnabled);
-                setPopupOpen(true);
-              }}
-              aria-label="Choose gig trade and location"
-              className="relative z-10 flex h-28 w-28 cursor-pointer flex-col items-center justify-center rounded-full bg-white shadow-md ring-1 ring-slate-200 transition duration-200 hover:scale-105 hover:shadow-lg hover:ring-2 hover:ring-black active:scale-95 focus:outline-none focus:ring-2 focus:ring-black"
-            >
-              <Briefcase className="h-8 w-8 text-black" />
-              <span className="mt-1 font-display text-xs font-bold tracking-tight text-black">
-                Explore
-              </span>
-            </button>
           </div>
-
-          <p className="mt-5 text-xs font-medium text-slate-600">
-            Tap the bubble to pick a gig trade &amp; location
-          </p>
         </main>
-      )}
+      ) : (() => {
+        const contactIds = new Set<string>();
+        for (const owner of gigOwners) {
+          if (owner.id && owner.id !== currentApplicantId) contactIds.add(owner.id);
+        }
+        if (profileType === 'business') {
+          for (const req of businessCandidateRequests) {
+            const cid = String(req.data?.clientId || req.data?.client_id || '').trim();
+            if (cid && cid !== currentApplicantId) contactIds.add(cid);
+          }
+        } else {
+          for (const req of myApplicationRows) {
+            const pid = String(req.data?.serviceProviderId || req.data?.service_provider_id || '').trim();
+            if (pid && pid !== currentApplicantId) contactIds.add(pid);
+          }
+        }
+        const visibleBellCount =
+          appNotifications.length +
+          (profileType === 'business'
+            ? businessCandidateRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length
+            : myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id)).length) +
+          (waitingApp ? 1 : 0);
+
+        const ensureLocation = () => {
+          if (!selectedLocation) {
+            const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
+            setSelectedLocation(defaultLoc);
+            saveLockedLocation(defaultLoc);
+          }
+        };
+
+        return (
+          <WindowsTileHome
+            userName={currentUserProfile.name}
+            userPhotoURL={currentUserProfile.photoURL}
+            profileType={profileType === 'business' ? 'business' : 'seeker'}
+            selectedTrade={selectedTrade}
+            radiusMiles={maxRadiusMiles}
+            nearbyGigCount={casualGigsList.length}
+            contactCount={contactIds.size}
+            unreadAlertCount={visibleBellCount}
+            candidateCount={businessCandidateRequests.length}
+            onOpenGigsMap={() => {
+              playTapSound(soundEnabled);
+              ensureLocation();
+              setActiveTab('gigs');
+              setMapOpen(true);
+              setGigsOpen(false);
+              setGigsMinimized(false);
+            }}
+            onOpenNearbyList={() => {
+              playTapSound(soundEnabled);
+              ensureLocation();
+              setActiveTab('gigs');
+              setMapOpen(true);
+              setGigsOpen(true);
+              setGigsMinimized(false);
+            }}
+            onOpenCandidates={() => {
+              playTapSound(soundEnabled);
+              setIncomingOpen(true);
+            }}
+            onOpenChat={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('chat');
+              setActiveChatContact(null);
+            }}
+            onOpenAlerts={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('notifications');
+            }}
+            onOpenProfile={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('profile');
+            }}
+            onOpenSettings={() => {
+              playTapSound(soundEnabled);
+              setActiveTab('settings');
+            }}
+            onOpenExplore={() => {
+              playTapSound(soundEnabled);
+              setPopupOpen(true);
+            }}
+            onOpenCreateGig={() => {
+              playTapSound(soundEnabled);
+              setCreateGigOpen(true);
+            }}
+          />
+        );
+      })()}
 
       {/* Notification messages are shown exclusively inside the Notification Bell (Alerts) feature */}
 
-      {/* Centered Create Gig icon shown ONLY in GiGs icon feature */}
-      {activeTab === 'gigs' && (
-        <div className="pointer-events-none relative z-[45] flex shrink-0 justify-center">
+      {/* Floating Create Gig icon shown ONLY in GiGs map view */}
+      {activeTab === 'gigs' && !gigsOpen && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] z-[45] flex justify-center">
           <button
             type="button"
             onClick={() => {
@@ -3693,138 +3816,11 @@ export default function App() {
             }}
             aria-label="Create a gig post"
             title="Create a gig post"
-            className="pointer-events-auto -mb-3 flex h-12 w-12 items-center justify-center rounded-full border-4 border-slate-100 bg-black text-white shadow-lg transition hover:scale-105 hover:bg-slate-800 active:scale-95 focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2"
+            className="pointer-events-auto flex h-13 w-13 items-center justify-center rounded-full border-2 border-white bg-black text-white shadow-xl transition hover:scale-105 hover:bg-slate-800 active:scale-95 focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2"
           >
-            <Plus className="h-5 w-5 stroke-[2.5]" />
+            <Plus className="h-6 w-6 stroke-[2.5]" />
           </button>
         </div>
-      )}
-
-      {/* Bottom Menu Bar with Chat, Notifications, GiGs (middle), Settings, and Profile icons (hidden when capturing selfie, uploading photo, or choosing avatar) */}
-      {!isAvatarInteracting && (
-        <nav
-          aria-label="Bottom navigation"
-          className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
-        >
-          <div className="mx-auto flex h-16 max-w-md items-center justify-around px-2">
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound(soundEnabled);
-                if (activeTab === 'chat') {
-                  setActiveTab(null);
-                  setActiveChatContact(null);
-                } else {
-                  setActiveTab('chat');
-                  setActiveChatContact(null);
-                }
-              }}
-              aria-label="Chat"
-              aria-pressed={activeTab === 'chat'}
-              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-                activeTab === 'chat' ? 'bg-slate-100 font-bold' : ''
-              }`}
-            >
-              <MessageSquare className="h-5 w-5 text-black" />
-              <span className="text-[10px] leading-none text-black">Chat</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound(soundEnabled);
-                setActiveTab((prev) => (prev === 'notifications' ? null : 'notifications'));
-              }}
-              aria-label="Notifications"
-              aria-pressed={activeTab === 'notifications'}
-              className={`relative flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-                activeTab === 'notifications' ? 'bg-slate-100 font-bold' : ''
-              }`}
-            >
-              <div className="relative">
-                <Bell className="h-5 w-5 text-black" />
-                {(() => {
-                  const visibleBellCount =
-                    appNotifications.length +
-                    (profileType === 'business'
-                      ? businessCandidateRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length
-                      : myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id)).length) +
-                    (waitingApp ? 1 : 0);
-                  if (visibleBellCount <= 0) return null;
-                  return (
-                    <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white shadow-xs">
-                      {visibleBellCount}
-                    </span>
-                  );
-                })()}
-              </div>
-              <span className="text-[10px] leading-none text-black">Alerts</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound(soundEnabled);
-                if (activeTab === 'gigs' && mapOpen) {
-                  setMapOpen(false);
-                  setGigsOpen(false);
-                  setGigsMinimized(false);
-                  setActiveTab(null);
-                  return;
-                }
-                if (!selectedLocation) {
-                  const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
-                  setSelectedLocation(defaultLoc);
-                  saveLockedLocation(defaultLoc);
-                }
-                setActiveTab('gigs');
-                setMapOpen(true);
-                setGigsOpen(false);
-                setGigsMinimized(false);
-              }}
-              aria-label="GiGs"
-              aria-pressed={activeTab === 'gigs' && mapOpen}
-              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-                activeTab === 'gigs' ? 'bg-slate-100 font-bold' : ''
-              }`}
-            >
-              <Zap className="h-5 w-5 text-black" />
-              <span className="text-[10px] leading-none text-black">GiGs</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound(soundEnabled);
-                setActiveTab((prev) => (prev === 'settings' ? null : 'settings'));
-              }}
-              aria-label="Settings"
-              aria-pressed={activeTab === 'settings'}
-              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-                activeTab === 'settings' ? 'bg-slate-100 font-bold' : ''
-              }`}
-            >
-              <Settings className="h-5 w-5 text-black" />
-              <span className="text-[10px] leading-none text-black">Settings</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound(soundEnabled);
-                setActiveTab((prev) => (prev === 'profile' ? null : 'profile'));
-              }}
-              aria-label="Profile"
-              aria-pressed={activeTab === 'profile'}
-              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-                activeTab === 'profile' ? 'bg-slate-100 font-bold' : ''
-              }`}
-            >
-              <User className="h-5 w-5 text-black" />
-              <span className="text-[10px] leading-none text-black">Profile</span>
-            </button>
-          </div>
-        </nav>
       )}
 
 
@@ -3900,6 +3896,13 @@ export default function App() {
           onEditGig={(gig) => handleOpenEditGigById(gig.id)}
           onDeleteGig={handleDeleteGig}
           onStopNavigation={() => setNavigationTarget(null)}
+          onClose={() => {
+            playTapSound(soundEnabled);
+            setMapOpen(false);
+            setGigsOpen(false);
+            setGigsMinimized(false);
+            setActiveTab(null);
+          }}
           onChangeTrade={() => {
             setMapOpen(false);
             setGigsOpen(false);
