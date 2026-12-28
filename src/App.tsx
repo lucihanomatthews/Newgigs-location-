@@ -52,6 +52,7 @@ import {
   SearchNotificationBell,
   type NotificationMessageItem,
 } from './components/SearchNotificationBell';
+import { TradeFilterSelect } from './components/TradeFilterSelect';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -212,6 +213,28 @@ export default function App() {
   const [clearedNotifIds, setClearedNotifIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('casually_cleared_notif_ids');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [businessTradeFilter, setBusinessTradeFilter] = useState('');
+  const [hireTradeFilter, setHireTradeFilter] = useState('');
+  const [gigTradeFilter, setGigTradeFilter] = useState('');
+  const [applyGigRow, setApplyGigRow] = useState<{
+    id: string;
+    data: Record<string, any>;
+  } | null>(null);
+  const [applyMessage, setApplyMessage] = useState('');
+  const [applyPhone, setApplyPhone] = useState('');
+  const [applyRate, setApplyRate] = useState('');
+  const [applySubmitting, setApplySubmitting] = useState(false);
+  const [applyError, setApplyError] = useState('');
+  const [applyNotice, setApplyNotice] = useState('');
+  const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('casually_dismissed_app_popups');
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
     } catch {
@@ -858,6 +881,106 @@ export default function App() {
     }
   };
 
+  const dismissAppPopup = (requestId: string) => {
+    setDismissedPopupIds((prev) => {
+      if (prev.includes(requestId)) return prev;
+      const next = [...prev, requestId];
+      try {
+        localStorage.setItem('casually_dismissed_app_popups', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const handleOpenApplyGig = (row: { id: string; data: Record<string, any> }) => {
+    const d = row.data || {};
+    const rawPrice = d.price ?? d.rate ?? d.pay ?? d.amount ?? '';
+    setApplyError('');
+    setApplyNotice('');
+    setApplyMessage('');
+    setApplyPhone(
+      isBusiness
+        ? businessProfile.phone || ''
+        : onboardingProfile?.contactInfo.phone || ''
+    );
+    setApplyRate(
+      rawPrice !== '' && rawPrice !== null && rawPrice !== undefined ? String(rawPrice) : ''
+    );
+    setApplyGigRow(row);
+  };
+
+  const handleSubmitGigApplication = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!applyGigRow || !user) return;
+    if (!applyMessage.trim()) {
+      setApplyError('Please write a short message about why you are applying.');
+      return;
+    }
+    setApplyError('');
+    setApplySubmitting(true);
+    try {
+      const d = applyGigRow.data || {};
+      const title = String(d.title || d.serviceName || 'Gig').trim();
+      const loc = String(d.locationLabel || d.locationName || d.address || '').trim();
+      const ownerRow = findServiceOwnerRow(d);
+      const ownerId =
+        ownerRow?.id ||
+        String(d.ownerId || d.userId || d.posterId || d.businessId || d.authorId || d.uid || '').trim();
+      if (!ownerId) {
+        setApplyError('Could not identify the business that posted this gig.');
+        return;
+      }
+      const od = ownerRow?.data || {};
+      const obp = od.businessProfile || {};
+      const providerName =
+        obp.businessName ||
+        od.businessName ||
+        od.displayName ||
+        d.posterName ||
+        'Business';
+      const providerLogo = resolveGigPosterLogo(d) || getBusinessLogo(od);
+      const clientName = isBusiness
+        ? businessProfile.businessName || user.displayName || user.email || 'Business'
+        : onboardingProfile?.basicInfo.fullName || user.displayName || user.email || 'User';
+      const clientLogo = isBusiness
+        ? businessProfile.logoURL || ''
+        : onboardingProfile?.photoURL || '';
+      const clientEmail = isBusiness
+        ? businessProfile.email || user.email || ''
+        : onboardingProfile?.contactInfo.email || user.email || '';
+      const nowIso = new Date().toISOString();
+      await addDoc(collection(db, 'hireRequests'), {
+        kind: 'gig_application',
+        serviceId: applyGigRow.id,
+        serviceProviderId: ownerId,
+        providerName,
+        providerLogo,
+        providerTrade: String(d.category || d.trade || obp.category || ''),
+        clientId: user.uid,
+        clientName,
+        clientLogo,
+        clientEmail,
+        clientPhone: applyPhone.trim(),
+        clientType: isBusiness ? 'business' : 'seeker',
+        serviceTitle: title,
+        preferredDate: '',
+        location: loc,
+        budget: applyRate.trim(),
+        notes: applyMessage.trim(),
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      setApplyGigRow(null);
+      setApplyNotice(`Application sent for "${title}".`);
+      window.setTimeout(() => setApplyNotice(''), 3500);
+    } catch (err: any) {
+      setApplyError(err?.message || 'Could not submit application.');
+    } finally {
+      setApplySubmitting(false);
+    }
+  };
+
   if (onboardingLoading) {
     return (
       <div className="relative flex min-h-dvh items-center justify-center bg-slate-100 text-xs font-medium text-slate-600">
@@ -994,8 +1117,27 @@ export default function App() {
     return hay.includes(normalizedQuery);
   });
 
+  const matchesTradeFilter = (
+    selectedTrade: string,
+    fields: Array<string | undefined | null>
+  ): boolean => {
+    const target = selectedTrade.trim().toLowerCase();
+    if (!target) return true;
+    const targetStem = target.replace(/(er|ist|ian|ing)$/i, '').slice(0, 5);
+    return fields.some((raw) => {
+      if (!raw || typeof raw !== 'string') return false;
+      const val = raw.trim().toLowerCase();
+      if (!val) return false;
+      if (val === target || val.includes(target) || target.includes(val)) return true;
+      return targetStem.length >= 4 && val.includes(targetStem);
+    });
+  };
+
   const gigsList = serviceRows.filter((row) => {
     const d = row.data || {};
+    if (gigTradeFilter && !matchesTradeFilter(gigTradeFilter, [d.category, d.trade, d.title])) {
+      return false;
+    }
     if (!normalizedQuery) return true;
     const hay = [
       d.title,
@@ -1231,20 +1373,25 @@ export default function App() {
           const isIncoming = String(r.serviceProviderId || '') === user.uid;
           const isClient = String(r.clientId || '') === user.uid;
 
+          const isGigApp = r.kind === 'gig_application';
+
           if (isIncoming) {
             const msgId = `in_${req.id}_${status}`;
             if (clearedSet.has(msgId)) continue;
             const meta = [
+              r.clientPhone ? `Phone: ${r.clientPhone}` : '',
               r.preferredDate ? `Date: ${r.preferredDate}` : '',
               r.location || '',
-              r.budget ? `Budget: ${r.budget}` : '',
+              r.budget ? `${isGigApp ? 'Rate' : 'Budget'}: ${r.budget}` : '',
             ]
               .filter(Boolean)
               .join(' · ');
             bellMessages.push({
               id: msgId,
               kind: 'incoming',
-              title: r.serviceTitle || 'Service request',
+              title: isGigApp
+                ? `Gig application: ${r.serviceTitle || 'Gig'}`
+                : r.serviceTitle || 'Service request',
               subtitle: `From ${r.clientName || r.clientEmail || 'User'}`,
               meta: meta || undefined,
               notes: r.notes || undefined,
@@ -1257,14 +1404,20 @@ export default function App() {
               busy: updatingRequestId === req.id,
               onAccept:
                 status === 'pending'
-                  ? () => void handleUpdateHireStatus(req.id, 'accepted')
+                  ? () => {
+                      dismissAppPopup(req.id);
+                      void handleUpdateHireStatus(req.id, 'accepted');
+                    }
                   : undefined,
               onDecline:
                 status === 'pending'
-                  ? () => void handleUpdateHireStatus(req.id, 'declined')
+                  ? () => {
+                      dismissAppPopup(req.id);
+                      void handleUpdateHireStatus(req.id, 'declined');
+                    }
                   : undefined,
               onSelect: () => {
-                setActiveTab('hire');
+                setActiveTab(isGigApp ? 'gigs' : 'hire');
                 setSearchFocused(false);
                 markAllRead();
               },
@@ -1275,8 +1428,10 @@ export default function App() {
             bellMessages.push({
               id: msgId,
               kind: 'update',
-              title: `${r.providerName || 'Provider'} ${status} your request`,
-              subtitle: r.serviceTitle || 'Service request',
+              title: isGigApp
+                ? `${r.providerName || 'Business'} ${status} your application`
+                : `${r.providerName || 'Provider'} ${status} your request`,
+              subtitle: r.serviceTitle || (isGigApp ? 'Gig application' : 'Service request'),
               avatarUrl: typeof r.providerLogo === 'string' ? r.providerLogo : '',
               initials: getInitials(r.providerName || 'B'),
               avatarClass: 'bg-emerald-700',
@@ -1284,7 +1439,7 @@ export default function App() {
               timestamp: ts,
               unread: !seenMs || tsMs > seenMs,
               onSelect: () => {
-                setActiveTab('hire');
+                setActiveTab(isGigApp ? 'gigs' : 'hire');
                 setSearchFocused(false);
                 markAllRead();
               },
@@ -1443,26 +1598,50 @@ export default function App() {
 
           {activeTab === 'gigs' && (
             <section aria-label="GiGs">
-              <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
                 <h2 className="font-display text-base font-bold text-slate-900">GiGs</h2>
-                {isBusiness && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <TradeFilterSelect
+                    value={gigTradeFilter}
+                    onChange={setGigTradeFilter}
+                    ariaLabel="Filter gigs by work trade"
+                  />
+                  {isBusiness && (
+                    <button
+                      type="button"
+                      onClick={handleOpenPostGig}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-black px-3.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs transition hover:bg-slate-800"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Post gig</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {applyNotice && (
+                <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                  <span>{applyNotice}</span>
                   <button
                     type="button"
-                    onClick={handleOpenPostGig}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-black px-3.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs transition hover:bg-slate-800"
+                    onClick={() => setApplyNotice('')}
+                    aria-label="Dismiss notice"
+                    className="shrink-0 opacity-70 hover:opacity-100"
                   >
-                    <Plus className="h-4 w-4" />
-                    <span>Post gig</span>
+                    <X className="h-3.5 w-3.5" />
                   </button>
-                )}
-              </div>
+                </div>
+              )}
+
               {loadingDirectory ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
                 </div>
               ) : gigsList.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                  No gigs found.
+                  {gigTradeFilter
+                    ? `No gigs found for ${gigTradeFilter}.`
+                    : 'No gigs found.'}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1477,6 +1656,26 @@ export default function App() {
                     const logoKey = `gig_logo_${row.id}`;
                     const showPosterLogo = Boolean(posterLogo && !failedImgIds[logoKey]);
                     const description = d.description || d.details || '';
+                    const ownerRow = findServiceOwnerRow(d);
+                    const ownerId =
+                      ownerRow?.id ||
+                      String(
+                        d.ownerId ||
+                          d.userId ||
+                          d.posterId ||
+                          d.businessId ||
+                          d.authorId ||
+                          d.uid ||
+                          ''
+                      );
+                    const isOwnGig = Boolean(ownerId && ownerId === user.uid);
+                    const canApply = Boolean(ownerId && !isOwnGig);
+                    const alreadyApplied = hireRequests.some(
+                      (req) =>
+                        req.data?.kind === 'gig_application' &&
+                        String(req.data?.serviceId || '') === row.id &&
+                        String(req.data?.clientId || '') === user.uid
+                    );
                     return (
                       <article
                         key={row.id}
@@ -1517,6 +1716,22 @@ export default function App() {
                                 {description}
                               </p>
                             )}
+                            {canApply && (
+                              <div className="mt-3 flex items-center justify-end">
+                                <button
+                                  type="button"
+                                  disabled={alreadyApplied}
+                                  onClick={() => handleOpenApplyGig(row)}
+                                  className={`inline-flex h-10 items-center justify-center rounded-xl px-4 text-xs font-semibold transition ${
+                                    alreadyApplied
+                                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default'
+                                      : 'bg-black text-white shadow-xs hover:bg-slate-800'
+                                  }`}
+                                >
+                                  {alreadyApplied ? 'Applied' : 'Apply'}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </article>
@@ -1527,64 +1742,83 @@ export default function App() {
             </section>
           )}
 
-          {activeTab === 'businesses' && (
-            <section aria-label="Businesses">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="font-display text-base font-bold text-slate-900">Businesses</h2>
-              </div>
+          {activeTab === 'businesses' && (() => {
+            const filteredBusinesses = businessesList.filter((row) => {
+              if (!businessTradeFilter) return true;
+              const d = row.data || {};
+              const bp = d.businessProfile || {};
+              return matchesTradeFilter(businessTradeFilter, [
+                bp.category,
+                d.trade,
+                bp.isPrivate ? '' : bp.description,
+              ]);
+            });
+            return (
+              <section aria-label="Businesses">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <h2 className="font-display text-base font-bold text-slate-900">Businesses</h2>
+                  <TradeFilterSelect
+                    value={businessTradeFilter}
+                    onChange={setBusinessTradeFilter}
+                    ariaLabel="Filter businesses by work trade"
+                  />
+                </div>
 
-              {hireNotice && (
-                <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
-                  <span>{hireNotice}</span>
-                  <button
-                    type="button"
-                    onClick={() => setHireNotice('')}
-                    aria-label="Dismiss notice"
-                    className="shrink-0 opacity-70 hover:opacity-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
+                {hireNotice && (
+                  <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                    <span>{hireNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setHireNotice('')}
+                      aria-label="Dismiss notice"
+                      className="shrink-0 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
 
-              {loadingDirectory ? (
-                <div className="flex justify-center py-12">
-                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
-                </div>
-              ) : businessesList.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                  No businesses found.
-                </div>
-              ) : (
-                <CircleSlideshow
-                  ariaLabel="Businesses slideshow"
-                  items={businessesList.map((row) => {
-                    const d = row.data || {};
-                    const bp = d.businessProfile || {};
-                    const isBizPrivate = Boolean(bp.isPrivate);
-                    const canHire = !isBizPrivate && row.id !== user.uid;
-                    const name =
-                      bp.businessName || d.businessName || d.displayName || 'Business';
-                    const photo = getBusinessLogo(d);
-                    const trade = bp.category || d.trade || '';
-                    const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
-                    return {
-                      id: row.id,
-                      name,
-                      subtitle: [trade, loc].filter(Boolean).join(' · '),
-                      imageUrl: photo,
-                      initials: getInitials(name),
-                      accentClass: 'bg-emerald-700',
-                      isPrivate: isBizPrivate,
-                      onSelect: () => setSelectedBusinessRow(row),
-                      actionLabel: canHire ? 'Hire service' : undefined,
-                      onAction: canHire ? () => handleOpenHireModal(row) : undefined,
-                    };
-                  })}
-                />
-              )}
-            </section>
-          )}
+                {loadingDirectory ? (
+                  <div className="flex justify-center py-12">
+                    <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                  </div>
+                ) : filteredBusinesses.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                    {businessTradeFilter
+                      ? `No businesses found for ${businessTradeFilter}.`
+                      : 'No businesses found.'}
+                  </div>
+                ) : (
+                  <CircleSlideshow
+                    ariaLabel="Businesses slideshow"
+                    items={filteredBusinesses.map((row) => {
+                      const d = row.data || {};
+                      const bp = d.businessProfile || {};
+                      const isBizPrivate = Boolean(bp.isPrivate);
+                      const canHire = !isBizPrivate && row.id !== user.uid;
+                      const name =
+                        bp.businessName || d.businessName || d.displayName || 'Business';
+                      const photo = getBusinessLogo(d);
+                      const trade = bp.category || d.trade || '';
+                      const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
+                      return {
+                        id: row.id,
+                        name,
+                        subtitle: [trade, loc].filter(Boolean).join(' · '),
+                        imageUrl: photo,
+                        initials: getInitials(name),
+                        accentClass: 'bg-emerald-700',
+                        isPrivate: isBizPrivate,
+                        onSelect: () => setSelectedBusinessRow(row),
+                        actionLabel: canHire ? 'Hire service' : undefined,
+                        onAction: canHire ? () => handleOpenHireModal(row) : undefined,
+                      };
+                    })}
+                  />
+                )}
+              </section>
+            );
+          })()}
 
           {activeTab === 'hire' && (() => {
             const seenOwnerIds = new Set<string>();
@@ -1618,6 +1852,12 @@ export default function App() {
                     ? String(rawPrice)
                     : '';
                 const category = String(d.category || d.trade || obp.category || od.trade || '');
+                if (
+                  hireTradeFilter &&
+                  !matchesTradeFilter(hireTradeFilter, [category, serviceTitle])
+                ) {
+                  return null;
+                }
                 if (normalizedQuery) {
                   const hay = [
                     serviceTitle,
@@ -1677,7 +1917,14 @@ export default function App() {
                 const bp = row.data?.businessProfile || {};
                 if (Boolean(bp.isPrivate)) return false;
                 const serviceLabel = String(bp.category || row.data?.trade || '').trim();
-                return Boolean(serviceLabel);
+                if (!serviceLabel) return false;
+                if (
+                  hireTradeFilter &&
+                  !matchesTradeFilter(hireTradeFilter, [serviceLabel, bp.description])
+                ) {
+                  return false;
+                }
+                return true;
               })
               .map((row) => {
                 const d = row.data || {};
@@ -1710,8 +1957,13 @@ export default function App() {
 
             return (
               <section aria-label="Hire Services">
-                <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
                   <h2 className="font-display text-base font-bold text-slate-900">Hire Services</h2>
+                  <TradeFilterSelect
+                    value={hireTradeFilter}
+                    onChange={setHireTradeFilter}
+                    ariaLabel="Filter hire services by work trade"
+                  />
                 </div>
 
                 {hireNotice && (
@@ -1734,7 +1986,9 @@ export default function App() {
                   </div>
                 ) : hireableServiceItems.length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                    No services available to hire right now.
+                    {hireTradeFilter
+                      ? `No services available for ${hireTradeFilter} right now.`
+                      : 'No services available to hire right now.'}
                   </div>
                 ) : (
                   <CircleSlideshow
@@ -2156,6 +2410,255 @@ export default function App() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Apply to Gig Modal */}
+      {applyGigRow && (() => {
+        const d = applyGigRow.data || {};
+        const title = d.title || d.serviceName || 'Gig';
+        const poster = d.posterName || 'Business';
+        const category = d.category || d.trade || '';
+        const loc = d.locationLabel || d.locationName || d.address || '';
+        const posterLogo = resolveGigPosterLogo(d);
+        const modalKey = `apply_gig_${applyGigRow.id}`;
+        const showLogo = Boolean(posterLogo && !failedImgIds[modalKey]);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Apply to ${title}`}
+            onClick={() => {
+              if (!applySubmitting) setApplyGigRow(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white">
+                    {showLogo ? (
+                      <img
+                        src={posterLogo}
+                        alt={`${poster} logo`}
+                        referrerPolicy="no-referrer"
+                        onError={() => markImgFailed(modalKey)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      getInitials(poster || title)
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                      Apply to {title}
+                    </h3>
+                    <p className="truncate text-xs text-slate-500">
+                      {[poster, category, loc].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={applySubmitting}
+                  onClick={() => setApplyGigRow(null)}
+                  aria-label="Close application form"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-60"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSubmitGigApplication(e)} className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Message to business *
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={applyMessage}
+                    onChange={(e) => setApplyMessage(e.target.value)}
+                    placeholder="Introduce yourself and share your relevant experience"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Phone number
+                    </label>
+                    <input
+                      type="tel"
+                      value={applyPhone}
+                      onChange={(e) => setApplyPhone(e.target.value)}
+                      placeholder="Your contact number"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Proposed rate
+                    </label>
+                    <input
+                      type="text"
+                      value={applyRate}
+                      onChange={(e) => setApplyRate(e.target.value)}
+                      placeholder="e.g. R800"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                {applyError && (
+                  <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {applyError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={applySubmitting}
+                    onClick={() => setApplyGigRow(null)}
+                    className="inline-flex h-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={applySubmitting}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-black px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    {applySubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Submit application</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Incoming Gig Application Pop-up Alert for Business */}
+      {!notifOpen && (() => {
+        const popupReq = hireRequests.find((req) => {
+          const r = req.data || {};
+          return (
+            r.kind === 'gig_application' &&
+            String(r.serviceProviderId || '') === user.uid &&
+            String(r.status || 'pending').toLowerCase() === 'pending' &&
+            !dismissedPopupIds.includes(req.id)
+          );
+        });
+        if (!popupReq) return null;
+        const r = popupReq.data || {};
+        const busyRow = updatingRequestId === popupReq.id;
+        const applicantPhoto = typeof r.clientLogo === 'string' ? r.clientLogo : '';
+        const popupImgKey = `popup_app_${popupReq.id}`;
+        const showPhoto = Boolean(applicantPhoto && !failedImgIds[popupImgKey]);
+        const meta = [
+          r.clientPhone ? `Phone: ${r.clientPhone}` : '',
+          r.location || '',
+          r.budget ? `Rate: ${r.budget}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+        return (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="New gig application"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          >
+            <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  New gig application
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => dismissAppPopup(popupReq.id)}
+                  aria-label="Dismiss popup"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 flex items-center gap-3">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-xs font-bold text-white">
+                  {showPhoto ? (
+                    <img
+                      src={applicantPhoto}
+                      alt={r.clientName || 'Applicant'}
+                      referrerPolicy="no-referrer"
+                      onError={() => markImgFailed(popupImgKey)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    getInitials(r.clientName || 'U')
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-display text-sm font-bold text-slate-900">
+                    {r.clientName || r.clientEmail || 'Applicant'}
+                  </p>
+                  <p className="truncate text-xs text-slate-600">
+                    Applied to {r.serviceTitle || 'your gig'}
+                  </p>
+                </div>
+              </div>
+
+              {meta && (
+                <p className="mt-3 text-xs text-slate-600 tabular-nums">{meta}</p>
+              )}
+
+              {r.notes && (
+                <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700">
+                  {r.notes}
+                </p>
+              )}
+
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busyRow}
+                  onClick={() => dismissAppPopup(popupReq.id)}
+                  className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  disabled={busyRow}
+                  onClick={() => {
+                    dismissAppPopup(popupReq.id);
+                    void handleUpdateHireStatus(popupReq.id, 'declined');
+                  }}
+                  className="inline-flex h-10 items-center rounded-xl border border-red-200 bg-white px-3.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+                >
+                  Decline
+                </button>
+                <button
+                  type="button"
+                  disabled={busyRow}
+                  onClick={() => {
+                    dismissAppPopup(popupReq.id);
+                    void handleUpdateHireStatus(popupReq.id, 'accepted');
+                  }}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {busyRow && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Accept</span>
+                </button>
+              </div>
             </div>
           </div>
         );
