@@ -51,6 +51,15 @@ export interface CasualGigMarkerItem {
   category: string;
 }
 
+export interface MapUserMarkerItem {
+  id: string;
+  name: string;
+  photoURL?: string;
+  lat: number;
+  lng: number;
+  locationLabel?: string;
+}
+
 interface UserAvatarOsmMapProps {
   trade: string;
   initialLocation: SelectedLocation;
@@ -67,6 +76,8 @@ interface UserAvatarOsmMapProps {
   navigationTarget?: NavigationTarget | null;
   onStopNavigation?: () => void;
   casualGigs?: CasualGigMarkerItem[];
+  otherUsers?: MapUserMarkerItem[];
+  onExactLocationDetected?: (loc: SelectedLocation) => void;
   onSelectGig?: (gig: CasualGigMarkerItem) => void;
   onEditGig?: (gig: CasualGigMarkerItem) => void;
   onDeleteGig?: (gigId: string) => Promise<void> | void;
@@ -199,6 +210,45 @@ function formatRouteDuration(seconds: number): string {
   return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
 }
 
+function approxDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const r = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function reverseGeocodeExactCoords(
+  lat: number,
+  lng: number
+): Promise<{ label: string; countryCode?: string }> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error('Reverse geocode failed');
+    const data = await res.json();
+    const addr = data?.address || {};
+    const parts = [
+      addr.road || addr.neighbourhood || addr.suburb,
+      addr.city || addr.town || addr.village || addr.county,
+      addr.country,
+    ].filter(Boolean);
+    const label =
+      parts.join(', ') ||
+      (typeof data?.display_name === 'string' &&
+        data.display_name.split(',').slice(0, 3).join(',').trim()) ||
+      `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    const countryCode =
+      typeof addr.country_code === 'string' ? addr.country_code.toUpperCase() : undefined;
+    return { label, countryCode };
+  } catch {
+    return { label: `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+  }
+}
+
 const STREET_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 const SATELLITE_TILE_URL =
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -217,6 +267,8 @@ export function UserAvatarOsmMap({
   navigationTarget = null,
   onStopNavigation,
   casualGigs = [],
+  otherUsers = [],
+  onExactLocationDetected,
   onSelectGig,
   onEditGig,
   onDeleteGig,
@@ -225,21 +277,35 @@ export function UserAvatarOsmMap({
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const accuracyCircleRef = useRef<L.Circle | null>(null);
+  const exactDotRef = useRef<L.CircleMarker | null>(null);
   const gigMarkerRef = useRef<L.CircleMarker | null>(null);
   const navMarkerRef = useRef<L.Marker | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
   const gigMarkersGroupRef = useRef<L.LayerGroup | null>(null);
+  const usersMarkersGroupRef = useRef<L.LayerGroup | null>(null);
   const onSelectGigRef = useRef(onSelectGig);
   onSelectGigRef.current = onSelectGig;
+  const onExactLocationDetectedRef = useRef(onExactLocationDetected);
+  onExactLocationDetectedRef.current = onExactLocationDetected;
 
   const [mapStyle, setMapStyle] = useState<'street' | 'satellite'>('street');
   const [pillImgFailed, setPillImgFailed] = useState(false);
   const [selectedOwnMapGig, setSelectedOwnMapGig] = useState<CasualGigMarkerItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingGigId, setDeletingGigId] = useState<string | null>(null);
+  const [recentering, setRecentering] = useState(false);
+  const [liveAccuracyMeters, setLiveAccuracyMeters] = useState<number | null>(null);
+  const [displayLocation, setDisplayLocation] = useState<SelectedLocation>(initialLocation);
 
   const canManageRef = useRef({ canManageGigs, currentUserId });
   canManageRef.current = { canManageGigs, currentUserId };
+  const focusTargetRef = useRef(focusTarget);
+  focusTargetRef.current = focusTarget;
+  const navigationTargetRef = useRef(navigationTarget);
+  navigationTargetRef.current = navigationTarget;
+  const hasGpsFixRef = useRef(false);
+  const lastReverseGeocodeRef = useRef<{ lat: number; lng: number } | null>(null);
 
   useEffect(() => {
     if (!selectedOwnMapGig) return;
@@ -339,7 +405,7 @@ export function UserAvatarOsmMap({
     };
   }, []);
 
-  // Initialize Leaflet map with user's locked location marker
+  // Initialize Leaflet map with user's exact location marker, accuracy ring & coordinate dot
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
@@ -347,13 +413,33 @@ export function UserAvatarOsmMap({
     const startLoc = lockedLocationRef.current;
     const map = L.map(el, {
       center: [startLoc.lat, startLoc.lng],
-      zoom: 15,
+      zoom: 16,
       zoomControl: false,
       attributionControl: false,
     });
 
     const tile = L.tileLayer(STREET_TILE_URL, { maxZoom: 19 }).addTo(map);
     tileLayerRef.current = tile;
+
+    const accuracyCircle = L.circle([startLoc.lat, startLoc.lng], {
+      radius: 35,
+      color: '#10b981',
+      weight: 1.5,
+      fillColor: '#10b981',
+      fillOpacity: 0.12,
+      interactive: false,
+    }).addTo(map);
+    accuracyCircleRef.current = accuracyCircle;
+
+    const exactDot = L.circleMarker([startLoc.lat, startLoc.lng], {
+      radius: 5.5,
+      color: '#ffffff',
+      weight: 2.5,
+      fillColor: '#059669',
+      fillOpacity: 1,
+      interactive: false,
+    }).addTo(map);
+    exactDotRef.current = exactDot;
 
     const marker = L.marker([startLoc.lat, startLoc.lng], {
       icon: buildAvatarMarkerIcon(
@@ -362,11 +448,15 @@ export function UserAvatarOsmMap({
         '#10b981',
         true
       ),
+      zIndexOffset: 500,
     }).addTo(map);
-    marker.bindTooltip(`${userInfoRef.current.name || 'You'} (Locked)`, {
-      direction: 'top',
-      offset: [0, -58],
-    });
+    marker.bindTooltip(
+      `${userInfoRef.current.name || 'You'} · ${startLoc.lat.toFixed(5)}, ${startLoc.lng.toFixed(5)}`,
+      {
+        direction: 'top',
+        offset: [0, -58],
+      }
+    );
     markerRef.current = marker;
 
     mapRef.current = map;
@@ -378,11 +468,128 @@ export function UserAvatarOsmMap({
       mapRef.current = null;
       tileLayerRef.current = null;
       markerRef.current = null;
+      accuracyCircleRef.current = null;
+      exactDotRef.current = null;
       gigMarkerRef.current = null;
       navMarkerRef.current = null;
       routeLineRef.current = null;
+      gigMarkersGroupRef.current = null;
+      usersMarkersGroupRef.current = null;
     };
   }, []);
+
+  // Sync marker position if initialLocation changes from parent
+  useEffect(() => {
+    const prev = lockedLocationRef.current;
+    const coordsChanged =
+      Math.abs(prev.lat - initialLocation.lat) > 1e-6 ||
+      Math.abs(prev.lng - initialLocation.lng) > 1e-6;
+    const labelChanged = prev.label !== initialLocation.label;
+    if (!coordsChanged && !labelChanged) return;
+
+    lockedLocationRef.current = initialLocation;
+    setDisplayLocation(initialLocation);
+    markerRef.current?.setLatLng([initialLocation.lat, initialLocation.lng]);
+    markerRef.current?.setTooltipContent(
+      `${userInfoRef.current.name || 'You'} · ${initialLocation.lat.toFixed(5)}, ${initialLocation.lng.toFixed(5)}`
+    );
+    exactDotRef.current?.setLatLng([initialLocation.lat, initialLocation.lng]);
+    accuracyCircleRef.current?.setLatLng([initialLocation.lat, initialLocation.lng]);
+  }, [initialLocation.lat, initialLocation.lng, initialLocation.label, initialLocation.countryCode]);
+
+  // Live high-accuracy device GPS tracking so the user's exact location is plotted on the map
+  useEffect(() => {
+    if (isMinimized) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+    let cancelled = false;
+
+    const handleCoords = async (lat: number, lng: number, accuracy?: number, shouldCenter?: boolean) => {
+      if (cancelled || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+      const updatedBase: SelectedLocation = {
+        ...lockedLocationRef.current,
+        lat,
+        lng,
+      };
+      lockedLocationRef.current = updatedBase;
+      setDisplayLocation(updatedBase);
+
+      markerRef.current?.setLatLng([lat, lng]);
+      markerRef.current?.setTooltipContent(
+        `${userInfoRef.current.name || 'You'} · ${lat.toFixed(5)}, ${lng.toFixed(5)}`
+      );
+      exactDotRef.current?.setLatLng([lat, lng]);
+      exactDotRef.current?.bringToFront();
+      accuracyCircleRef.current?.setLatLng([lat, lng]);
+      if (typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0) {
+        accuracyCircleRef.current?.setRadius(Math.max(8, Math.min(accuracy, 200)));
+        setLiveAccuracyMeters(Math.round(accuracy));
+      }
+
+      if (shouldCenter && mapRef.current && !focusTargetRef.current && !navigationTargetRef.current) {
+        mapRef.current.setView([lat, lng], Math.max(mapRef.current.getZoom(), 16), {
+          animate: true,
+        });
+      }
+
+      const lastGeo = lastReverseGeocodeRef.current;
+      const movedEnough =
+        !lastGeo || approxDistanceMeters(lastGeo.lat, lastGeo.lng, lat, lng) > 50;
+
+      if (movedEnough) {
+        lastReverseGeocodeRef.current = { lat, lng };
+        const resolved = await reverseGeocodeExactCoords(lat, lng);
+        if (cancelled) return;
+        const enriched: SelectedLocation = {
+          lat,
+          lng,
+          label: resolved.label,
+          countryCode: resolved.countryCode ?? lockedLocationRef.current.countryCode,
+        };
+        lockedLocationRef.current = enriched;
+        setDisplayLocation(enriched);
+        onExactLocationDetectedRef.current?.(enriched);
+      } else {
+        onExactLocationDetectedRef.current?.(updatedBase);
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const isFirst = !hasGpsFixRef.current;
+        hasGpsFixRef.current = true;
+        void handleCoords(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          pos.coords.accuracy,
+          isFirst
+        );
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 12000 }
+    );
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const isFirst = !hasGpsFixRef.current;
+        hasGpsFixRef.current = true;
+        void handleCoords(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          pos.coords.accuracy,
+          isFirst
+        );
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+    );
+
+    return () => {
+      cancelled = true;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [isMinimized]);
 
   // Switch between street and satellite tiles
   useEffect(() => {
@@ -573,6 +780,49 @@ export function UserAvatarOsmMap({
     };
   }, [casualGigs]);
 
+  // Plot other active users at their exact coordinates on the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (usersMarkersGroupRef.current) {
+      usersMarkersGroupRef.current.remove();
+      usersMarkersGroupRef.current = null;
+    }
+    if (!Array.isArray(otherUsers) || otherUsers.length === 0) return;
+
+    const group = L.layerGroup();
+    for (const u of otherUsers) {
+      if (!Number.isFinite(u.lat) || !Number.isFinite(u.lng) || (u.lat === 0 && u.lng === 0)) continue;
+      const exactUserDot = L.circleMarker([u.lat, u.lng], {
+        radius: 4.5,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#0f172a',
+        fillOpacity: 1,
+        interactive: false,
+      });
+      const userPin = L.marker([u.lat, u.lng], {
+        icon: buildAvatarMarkerIcon(u.name, u.photoURL, '#0f172a', false),
+        zIndexOffset: 250,
+      });
+      const tipText = u.locationLabel
+        ? `${u.name} · ${u.locationLabel} (${u.lat.toFixed(5)}, ${u.lng.toFixed(5)})`
+        : `${u.name} · ${u.lat.toFixed(5)}, ${u.lng.toFixed(5)}`;
+      userPin.bindTooltip(tipText, { direction: 'top', offset: [0, -58] });
+      group.addLayer(exactUserDot);
+      group.addLayer(userPin);
+    }
+    group.addTo(map);
+    usersMarkersGroupRef.current = group;
+
+    return () => {
+      if (usersMarkersGroupRef.current) {
+        usersMarkersGroupRef.current.remove();
+        usersMarkersGroupRef.current = null;
+      }
+    };
+  }, [otherUsers]);
+
   // Re-invalidate map size when restored from minimized state
   useEffect(() => {
     if (!isMinimized && mapRef.current) {
@@ -587,7 +837,10 @@ export function UserAvatarOsmMap({
       markerRef.current.setIcon(
         buildAvatarMarkerIcon(userName, userPhotoURL, '#10b981', true)
       );
-      markerRef.current.setTooltipContent(`${userName || 'You'} (Locked)`);
+      const cur = lockedLocationRef.current;
+      markerRef.current.setTooltipContent(
+        `${userName || 'You'} · ${cur.lat.toFixed(5)}, ${cur.lng.toFixed(5)}`
+      );
     }
   }, [userName, userPhotoURL]);
 
@@ -614,9 +867,53 @@ export function UserAvatarOsmMap({
         maxZoom: 16,
         animate: true,
       });
-    } else {
-      mapRef.current?.setView([startLoc.lat, startLoc.lng], 15, { animate: true });
+      return;
     }
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      setRecentering(true);
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          const accuracy = pos.coords.accuracy;
+          hasGpsFixRef.current = true;
+          markerRef.current?.setLatLng([lat, lng]);
+          markerRef.current?.setTooltipContent(
+            `${userInfoRef.current.name || 'You'} · ${lat.toFixed(5)}, ${lng.toFixed(5)}`
+          );
+          exactDotRef.current?.setLatLng([lat, lng]);
+          exactDotRef.current?.bringToFront();
+          accuracyCircleRef.current?.setLatLng([lat, lng]);
+          if (typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0) {
+            accuracyCircleRef.current?.setRadius(Math.max(8, Math.min(accuracy, 200)));
+            setLiveAccuracyMeters(Math.round(accuracy));
+          }
+          mapRef.current?.setView([lat, lng], 17, { animate: true });
+
+          const resolved = await reverseGeocodeExactCoords(lat, lng);
+          lastReverseGeocodeRef.current = { lat, lng };
+          const exactLoc: SelectedLocation = {
+            lat,
+            lng,
+            label: resolved.label,
+            countryCode: resolved.countryCode ?? lockedLocationRef.current.countryCode,
+          };
+          lockedLocationRef.current = exactLoc;
+          setDisplayLocation(exactLoc);
+          onExactLocationDetectedRef.current?.(exactLoc);
+          setRecentering(false);
+        },
+        () => {
+          setRecentering(false);
+          mapRef.current?.setView([startLoc.lat, startLoc.lng], 16, { animate: true });
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      );
+      return;
+    }
+
+    mapRef.current?.setView([startLoc.lat, startLoc.lng], 16, { animate: true });
   };
 
   return (
@@ -730,11 +1027,15 @@ export function UserAvatarOsmMap({
           <button
             type="button"
             onClick={handleRecenter}
-            aria-label="Center on my location"
-            title="Center on my location"
+            aria-label="Center on my exact location"
+            title="Center on my exact location"
             className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-black shadow-md backdrop-blur-md transition hover:bg-slate-50 active:scale-95"
           >
-            <Crosshair className="h-4 w-4" />
+            {recentering ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Crosshair className="h-4 w-4" />
+            )}
           </button>
         </div>
 
@@ -875,10 +1176,20 @@ export function UserAvatarOsmMap({
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
+                  {liveAccuracyMeters !== null && (
+                    <span className="shrink-0 text-[10px] font-semibold text-emerald-700">
+                      ±{liveAccuracyMeters}m
+                    </span>
+                  )}
+                </div>
                 <p className="flex items-center gap-1 truncate text-[11px] text-slate-500">
                   <Lock className="h-3 w-3 shrink-0 text-emerald-600" />
-                  <span className="truncate">{initialLocation.label}</span>
+                  <span className="truncate">{displayLocation.label}</span>
+                </p>
+                <p className="truncate font-mono text-[10px] text-slate-400">
+                  {displayLocation.lat.toFixed(5)}, {displayLocation.lng.toFixed(5)}
                 </p>
               </div>
             </div>

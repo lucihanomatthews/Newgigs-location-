@@ -19,7 +19,11 @@ import {
   GigTradeLocationPopup,
   type SelectedLocation,
 } from './components/GigTradeLocationPopup';
-import { UserAvatarOsmMap, type NavigationTarget } from './components/UserAvatarOsmMap';
+import {
+  UserAvatarOsmMap,
+  type MapUserMarkerItem,
+  type NavigationTarget,
+} from './components/UserAvatarOsmMap';
 import { NearbyGigsSheet, type NearbyGigItem } from './components/NearbyGigsSheet';
 import { CreateGigModal, type EditableGigData, type NewGigPayload } from './components/CreateGigModal';
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
@@ -595,6 +599,66 @@ export default function App() {
   };
 
   const currentApplicantId = user?.uid || 'guest_admin';
+
+  const otherUsersOnMap = useMemo<MapUserMarkerItem[]>(() => {
+    return userRows
+      .map((row) => {
+        if (row.id === currentApplicantId) return null;
+        const d = row.data || {};
+        const coords = extractGigCoords(d);
+        if (!coords) return null;
+        const name =
+          (typeof d.displayName === 'string' && d.displayName.trim()) ||
+          (typeof d.email === 'string' && d.email.split('@')[0]) ||
+          'User';
+        const photoURL =
+          typeof d.photoURL === 'string' && d.photoURL.trim() ? d.photoURL.trim() : undefined;
+        const locationLabel =
+          (typeof d.locationLabel === 'string' && d.locationLabel.trim()) ||
+          (typeof d.seekerProfile?.city === 'string' && d.seekerProfile.city.trim()) ||
+          (typeof d.businessProfile?.address === 'string' && d.businessProfile.address.trim()) ||
+          '';
+        return {
+          id: row.id,
+          name,
+          photoURL,
+          lat: coords.lat,
+          lng: coords.lng,
+          locationLabel,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [userRows, currentApplicantId]);
+
+  const lastSyncedLocationRef = useRef<{ lat: number; lng: number; label: string } | null>(null);
+  const handleExactLocationDetected = (loc: SelectedLocation) => {
+    setSelectedLocation(loc);
+    saveLockedLocation(loc);
+    if (loc.countryCode) {
+      setUserCurrency(currencyFromCountryCode(loc.countryCode, true));
+    }
+
+    const prev = lastSyncedLocationRef.current;
+    const moved =
+      !prev ||
+      Math.abs(prev.lat - loc.lat) > 0.00015 ||
+      Math.abs(prev.lng - loc.lng) > 0.00015 ||
+      prev.label !== loc.label;
+    if (!moved || !isEntered) return;
+
+    lastSyncedLocationRef.current = { lat: loc.lat, lng: loc.lng, label: loc.label };
+    const uid = currentApplicantId;
+    void updateDoc(doc(db, 'users', uid), {
+      id: uid,
+      email: user?.email || 'admin@newgigs.app',
+      displayName: currentUserProfile.name,
+      photoURL: currentUserProfile.photoURL || null,
+      lat: loc.lat,
+      lng: loc.lng,
+      locationLabel: loc.label,
+      locationUpdatedAt: new Date().toISOString(),
+    });
+  };
 
   useEffect(() => {
     const localSeeker = loadLocalSeekerProfile(currentApplicantId);
@@ -1798,6 +1862,8 @@ export default function App() {
           focusTarget={focusTarget}
           navigationTarget={navigationTarget}
           casualGigs={casualGigsList}
+          otherUsers={otherUsersOnMap}
+          onExactLocationDetected={handleExactLocationDetected}
           onSelectGig={(gig) => {
             setFocusTarget({ lat: gig.lat, lng: gig.lng, label: gig.title, nonce: Date.now() });
             setGigsOpen(true);
