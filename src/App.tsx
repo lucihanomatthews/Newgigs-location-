@@ -212,11 +212,21 @@ function clearLockedLocation() {
   } catch {}
 }
 
+interface NotificationTarget {
+  kind: 'candidate_list' | 'chat' | 'gig' | 'profile';
+  requestId?: string;
+  gigId?: string;
+  contactId?: string;
+  contactName?: string;
+  contactPhotoURL?: string;
+}
+
 interface AppNotificationMessage {
   id: string;
   text: string;
   time: string;
   tone: 'ok' | 'info' | 'warn';
+  target?: NotificationTarget;
 }
 
 const NOTIFICATIONS_PREFIX = 'casually_notifications_';
@@ -380,6 +390,7 @@ export default function App() {
   const [cancelingRequest, setCancelingRequest] = useState(false);
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
   const [incomingOpen, setIncomingOpen] = useState(false);
+  const [selectedCandidateIdForOpen, setSelectedCandidateIdForOpen] = useState<string | null>(null);
   const [candidateListTab, setCandidateListTab] = useState<'all' | 'pending' | 'shortlist' | 'hired'>('all');
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
@@ -763,6 +774,7 @@ export default function App() {
           text: 'Profile picture logo updated successfully.',
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           tone: 'ok',
+          target: { kind: 'profile' },
         },
         ...prev,
       ];
@@ -786,7 +798,11 @@ export default function App() {
   }, [currentApplicantId, clearedNotificationIds]);
 
   const lastNoticeRef = useRef<{ text: string; at: number } | null>(null);
-  const pushNotice = (text: string, tone: 'ok' | 'info' | 'warn' = 'ok') => {
+  const pushNotice = (
+    text: string,
+    tone: 'ok' | 'info' | 'warn' = 'ok',
+    target?: NotificationTarget
+  ) => {
     const now = Date.now();
     const isRecentDup =
       lastNoticeRef.current?.text === text && now - lastNoticeRef.current.at < 800;
@@ -802,10 +818,123 @@ export default function App() {
           text,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           tone,
+          target,
         },
         ...prev,
       ];
     });
+  };
+
+  const openGigById = (gigId?: string) => {
+    if (!selectedLocation) {
+      const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
+      setSelectedLocation(defaultLoc);
+      saveLockedLocation(defaultLoc);
+    }
+    setActiveTab('gigs');
+    setMapOpen(true);
+    setGigsOpen(true);
+    if (!gigId) {
+      setGigsMinimized(false);
+      return;
+    }
+    const found = casualGigsList.find((g) => g.id === gigId);
+    if (found) {
+      const rawRow = serviceRows.find((r) => r.id === gigId);
+      const rawData = rawRow?.data || {};
+      setGigsMinimized(true);
+      setFullScreenGig({
+        id: found.id,
+        ownerId: found.ownerId || '',
+        ownerName: found.ownerName,
+        ownerPhotoURL: found.ownerPhotoURL,
+        title: found.title,
+        description:
+          found.description || (typeof rawData.description === 'string' ? rawData.description : '') || '',
+        category: found.category,
+        rawPrice: found.rawPrice,
+        priceLabel: found.priceLabel || '',
+        locationLabel: found.locationLabel || '',
+        lat: found.lat,
+        lng: found.lng,
+        createdAt: typeof rawData.createdAt === 'string' ? rawData.createdAt : undefined,
+      });
+      return;
+    }
+    const rawRow = serviceRows.find((r) => r.id === gigId);
+    if (rawRow) {
+      const d = rawRow.data || {};
+      const coords =
+        extractGigCoords(d) ||
+        geocodedGigCoords[rawRow.id] ||
+        selectedLocation ||
+        { lat: 51.5074, lng: -0.1278 };
+      const rawPrice = d.price ?? d.rate ?? d.pay ?? d.amount ?? d.budget;
+      setGigsMinimized(true);
+      setFullScreenGig({
+        id: rawRow.id,
+        ownerId: String(d.userId || d.ownerId || ''),
+        ownerName: String(d.posterName || 'Gig Provider'),
+        ownerPhotoURL: typeof d.posterPhotoURL === 'string' ? d.posterPhotoURL : undefined,
+        title: String(d.title || d.serviceName || 'Casual Gig'),
+        description: String(d.description || d.details || ''),
+        category: String(d.category || d.trade || 'General'),
+        rawPrice: rawPrice !== undefined && rawPrice !== null ? String(rawPrice) : '',
+        priceLabel: formatGigPrice(rawPrice, userCurrency),
+        locationLabel: String(d.locationLabel || d.locationName || d.address || ''),
+        lat: coords.lat,
+        lng: coords.lng,
+        createdAt: typeof d.createdAt === 'string' ? d.createdAt : undefined,
+      });
+      return;
+    }
+    setGigsMinimized(false);
+  };
+
+  const handleOpenNotificationTarget = (notif: AppNotificationMessage) => {
+    playTapSound(soundEnabled);
+    const target = notif.target;
+    if (target) {
+      if (target.kind === 'candidate_list') {
+        if (profileType === 'business') {
+          if (target.requestId) setSelectedCandidateIdForOpen(target.requestId);
+          setIncomingOpen(true);
+        } else {
+          openGigById(target.gigId);
+        }
+        return;
+      }
+      if (target.kind === 'chat') {
+        if (target.contactId) {
+          setActiveChatContact({
+            id: target.contactId,
+            name: target.contactName || 'Contact',
+            photoURL: target.contactPhotoURL,
+          });
+        }
+        setActiveTab('chat');
+        return;
+      }
+      if (target.kind === 'gig') {
+        openGigById(target.gigId);
+        return;
+      }
+      if (target.kind === 'profile') {
+        setActiveTab('profile');
+        return;
+      }
+    }
+    // Smart fallback for older persisted notifications
+    const txt = notif.text.toLowerCase();
+    if (txt.includes('profile')) {
+      setActiveTab('profile');
+    } else if (profileType === 'business' && (txt.includes('application') || txt.includes('shortlist') || txt.includes('request'))) {
+      setIncomingOpen(true);
+    } else if (txt.includes('message')) {
+      setActiveTab('chat');
+    } else {
+      openGigById();
+    }
   };
 
   const clearNoticeById = (id: string) => {
@@ -1010,7 +1139,7 @@ export default function App() {
       seekerProfile: profile,
       updatedAt: new Date().toISOString(),
     });
-    pushNotice('Seeker profile saved & locked.', 'ok');
+    pushNotice('Seeker profile saved & locked.', 'ok', { kind: 'profile' });
   };
 
   const handleSaveBusinessProfile = async (profile: BusinessProfileData) => {
@@ -1027,7 +1156,7 @@ export default function App() {
       businessProfile: profile,
       updatedAt: new Date().toISOString(),
     });
-    pushNotice('Business profile updated.', 'ok');
+    pushNotice('Business profile updated.', 'ok', { kind: 'profile' });
   };
 
   const appliedServiceIds = useMemo(() => {
@@ -1210,7 +1339,11 @@ export default function App() {
         seen.add(req.id);
         const applicantName = req.data?.clientName || 'An applicant';
         const gigTitle = req.data?.serviceTitle || 'your gig';
-        pushNotice(`New application from ${applicantName} for ${gigTitle}.`, 'info');
+        pushNotice(`New application from ${applicantName} for ${gigTitle}.`, 'info', {
+          kind: 'candidate_list',
+          requestId: req.id,
+          gigId: String(req.data?.serviceId || req.data?.service_id || '') || undefined,
+        });
       }
     }
   }, [isEntered, profileType, incomingRequests, soundEnabled]);
@@ -1236,15 +1369,32 @@ export default function App() {
       if (prevStatus !== undefined && prevStatus !== status) {
         const owner = row.data?.providerName || 'Business';
         const title = row.data?.serviceTitle || 'Casual Gig';
+        const gigId = String(row.data?.serviceId || row.data?.service_id || '').trim() || undefined;
         if (waitingApp?.requestId === row.id) continue;
         if (status === 'shortlisted') {
-          pushNotice(`${owner} added you to their shortlist for ${title} before hiring!`, 'info');
+          pushNotice(`${owner} added you to their shortlist for ${title} before hiring!`, 'info', {
+            kind: 'gig',
+            gigId,
+            requestId: row.id,
+          });
         } else if (status === 'accepted') {
-          pushNotice(`${owner} accepted your request for ${title}! Expect a video call anytime.`, 'ok');
+          pushNotice(`${owner} accepted your request for ${title}! Expect a video call anytime.`, 'ok', {
+            kind: 'gig',
+            gigId,
+            requestId: row.id,
+          });
         } else if (status === 'hired') {
-          pushNotice(`Congratulations! ${owner} hired you for ${title}.`, 'ok');
+          pushNotice(`Congratulations! ${owner} hired you for ${title}.`, 'ok', {
+            kind: 'gig',
+            gigId,
+            requestId: row.id,
+          });
         } else if (status === 'declined' || status === 'rejected') {
-          pushNotice(`${owner} rejected your request for ${title}. You can apply again anytime.`, 'warn');
+          pushNotice(`${owner} rejected your request for ${title}. You can apply again anytime.`, 'warn', {
+            kind: 'gig',
+            gigId,
+            requestId: row.id,
+          });
         }
       }
     }
@@ -1284,9 +1434,19 @@ export default function App() {
         if (m?.id && !seen.has(m.id)) {
           seen.add(m.id);
           if (m.senderId && m.senderId !== currentApplicantId) {
+            const target: NotificationTarget =
+              profileType === 'business'
+                ? { kind: 'candidate_list', requestId: row.id }
+                : {
+                    kind: 'chat',
+                    contactId: String(row.data?.serviceProviderId || row.data?.service_provider_id || m.senderId),
+                    contactName: row.data?.providerName || m.senderName || 'Business Owner',
+                    contactPhotoURL: row.data?.providerPhotoURL || undefined,
+                  };
             pushNotice(
               `New message from ${m.senderName || 'Contact'}: "${m.text}"`,
-              'info'
+              'info',
+              target
             );
           }
         }
@@ -1300,11 +1460,15 @@ export default function App() {
     const row = applicationRows.find((r) => r.id === waitingApp.requestId);
     if (!row) return;
     const status = String(row.data?.status || '').toLowerCase();
-    if (status === 'shortlisted') {
+      if (status === 'shortlisted') {
       const owner = waitingApp.ownerName;
+      const gigId = waitingApp.gigId;
       setWaitingApp(null);
       setWaitingMinimized(false);
-      pushNotice(`${owner} added you to their shortlist before hiring! Stay ready for a video call.`, 'info');
+      pushNotice(`${owner} added you to their shortlist before hiring! Stay ready for a video call.`, 'info', {
+        kind: 'gig',
+        gigId,
+      });
     } else if (status === 'accepted' || status === 'hired') {
       const app = waitingApp;
       setWaitingApp(null);
@@ -1358,7 +1522,8 @@ export default function App() {
               status === 'hired'
                 ? `Congratulations! ${app.ownerName} hired you!`
                 : `${app.ownerName} accepted your request!`,
-              'ok'
+              'ok',
+              { kind: 'gig', gigId: app.gigId }
             );
             return;
           }
@@ -1377,16 +1542,21 @@ export default function App() {
           status === 'hired'
             ? `${app.ownerName} hired you! Navigating to destination.`
             : `${app.ownerName} accepted! Navigating to destination.`,
-          'ok'
+          'ok',
+          { kind: 'gig', gigId: app.gigId }
         );
       };
 
       void startNav();
     } else if (status === 'declined' || status === 'rejected') {
       const owner = waitingApp.ownerName;
+      const gigId = waitingApp.gigId;
       setWaitingApp(null);
       setWaitingMinimized(false);
-      pushNotice(`${owner} rejected this request. You can apply again anytime.`, 'warn');
+      pushNotice(`${owner} rejected this request. You can apply again anytime.`, 'warn', {
+        kind: 'gig',
+        gigId,
+      });
     }
   }, [applicationRows, waitingApp, selectedLocation]);
 
@@ -1462,7 +1632,10 @@ export default function App() {
       setWaitingApp(null);
       setWaitingMinimized(false);
     }
-    pushNotice('Unapplied from gig. You can apply again anytime.', 'info');
+    pushNotice('Unapplied from gig. You can apply again anytime.', 'info', {
+      kind: 'gig',
+      gigId: gig.id,
+    });
   };
 
   const handleCancelWaitingRequest = async () => {
@@ -1491,13 +1664,22 @@ export default function App() {
         setIncomingOpen(false);
       }
       if (nextStatus === 'shortlisted') {
-        pushNotice('Added applicant to your shortlist before hiring.', 'info');
+        pushNotice('Added applicant to your shortlist before hiring.', 'info', {
+          kind: 'candidate_list',
+          requestId,
+        });
       } else if (nextStatus === 'accepted') {
-        pushNotice('Request accepted! You can still video call or hire anytime.', 'ok');
+        pushNotice('Request accepted! You can still video call or hire anytime.', 'ok', {
+          kind: 'candidate_list',
+          requestId,
+        });
       } else if (nextStatus === 'hired') {
-        pushNotice('Applicant hired!', 'ok');
+        pushNotice('Applicant hired!', 'ok', {
+          kind: 'candidate_list',
+          requestId,
+        });
       } else {
-        pushNotice('Request rejected.', 'warn');
+        pushNotice('Request rejected.', 'warn', { kind: 'candidate_list' });
       }
     } finally {
       setUpdatingRequestId(null);
@@ -1647,7 +1829,7 @@ export default function App() {
 
   const handleCreateGig = async (payload: NewGigPayload) => {
     const ownerId = user?.uid || 'guest_admin';
-    await addDoc(collection(db, 'services'), {
+    const createdGig = await addDoc(collection(db, 'services'), {
       userId: ownerId,
       ownerId,
       posterName: currentUserProfile.name,
@@ -1668,7 +1850,10 @@ export default function App() {
     if (payload.location?.countryCode) {
       setUserCurrency(currencyFromCountryCode(payload.location.countryCode, true));
     }
-    pushNotice('Gig post published! Others can now view and apply.', 'ok');
+    pushNotice('Gig post published! Others can now view and apply.', 'ok', {
+      kind: 'gig',
+      gigId: createdGig.id,
+    });
   };
 
   const handleUpdateGig = async (gigId: string, payload: NewGigPayload) => {
@@ -1694,12 +1879,12 @@ export default function App() {
     if (payload.location?.countryCode) {
       setUserCurrency(currencyFromCountryCode(payload.location.countryCode, true));
     }
-    pushNotice('Gig post updated.', 'ok');
+    pushNotice('Gig post updated.', 'ok', { kind: 'gig', gigId });
   };
 
   const handleDeleteGig = async (gigId: string) => {
     await deleteDoc(doc(db, 'services', gigId));
-    pushNotice('Gig post deleted.', 'info');
+    pushNotice('Gig post deleted.', 'info', { kind: 'gig' });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -2270,7 +2455,16 @@ export default function App() {
                     {appNotifications.map((notif) => (
                       <div
                         key={notif.id}
-                        className="my-2.5 flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/90 p-3.5"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleOpenNotificationTarget(notif)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleOpenNotificationTarget(notif);
+                          }
+                        }}
+                        className="my-2.5 flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 transition hover:border-slate-400 hover:bg-slate-100/80"
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
                           <span
@@ -2286,12 +2480,17 @@ export default function App() {
                           </span>
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-semibold text-slate-900">{notif.text}</p>
-                            <p className="mt-0.5 text-[10px] text-slate-400">{notif.time}</p>
+                            <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
+                              {notif.time} · Tap to open
+                            </p>
                           </div>
                         </div>
                         <button
                           type="button"
-                          onClick={() => clearNoticeById(notif.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            clearNoticeById(notif.id);
+                          }}
                           aria-label="Clear notification"
                           className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
                         >
@@ -2314,7 +2513,33 @@ export default function App() {
                               ? { label: 'Hired', cls: 'bg-blue-100 text-blue-800 border-blue-200' }
                               : { label: 'New Request', cls: 'bg-slate-200 text-slate-800 border-slate-300' };
                       return (
-                        <div key={req.id} className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 my-2.5 transition hover:border-slate-300">
+                        <div
+                          key={req.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            playTapSound(soundEnabled);
+                            if (profileType === 'business') {
+                              setSelectedCandidateIdForOpen(req.id);
+                              setIncomingOpen(true);
+                            } else {
+                              setViewingRequestProfile(profileDetails);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              playTapSound(soundEnabled);
+                              if (profileType === 'business') {
+                                setSelectedCandidateIdForOpen(req.id);
+                                setIncomingOpen(true);
+                              } else {
+                                setViewingRequestProfile(profileDetails);
+                              }
+                            }
+                          }}
+                          className="my-2.5 cursor-pointer rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 transition hover:border-slate-400 hover:bg-slate-100/70"
+                        >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex items-center gap-2.5 min-w-0 flex-1">
                               {profileDetails.clientPhotoURL ? (
@@ -2349,7 +2574,8 @@ export default function App() {
                             </div>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 playTapSound(soundEnabled);
                                 setViewingRequestProfile(profileDetails);
                               }}
@@ -2366,7 +2592,7 @@ export default function App() {
                             </p>
                           )}
 
-                          <div className="mt-3 flex items-center gap-1.5 flex-wrap">
+                          <div className="mt-3 flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
                             {profileType === 'business' && (
                               <button
                                 type="button"
@@ -2444,6 +2670,7 @@ export default function App() {
                       const statusLower = String(d.status || 'pending').toLowerCase();
                       const ac = d.activeCall as ActiveCallSignal | undefined;
                       const isRingingForMe = Boolean(ac && ac.status === 'ringing' && !dismissedCallIds.includes(ac.callId));
+                      const gigId = String(d.serviceId || d.service_id || '').trim() || undefined;
                       const badge =
                         statusLower === 'shortlisted'
                           ? { label: 'Shortlisted', cls: 'bg-amber-100 text-amber-800 border-amber-200' }
@@ -2455,7 +2682,23 @@ export default function App() {
                                 ? { label: 'Rejected', cls: 'bg-red-100 text-red-700 border-red-200' }
                                 : { label: 'Pending', cls: 'bg-slate-200 text-slate-700 border-slate-300' };
                       return (
-                        <div key={req.id} className="my-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+                        <div
+                          key={req.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            playTapSound(soundEnabled);
+                            openGigById(gigId);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              playTapSound(soundEnabled);
+                              openGigById(gigId);
+                            }
+                          }}
+                          className="my-2.5 cursor-pointer rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 transition hover:border-slate-400 hover:bg-slate-100/70"
+                        >
                           <div className="flex items-start justify-between gap-2.5">
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5 flex-wrap">
@@ -2467,7 +2710,7 @@ export default function App() {
                                 </span>
                               </div>
                               <p className="mt-0.5 truncate text-[11px] text-slate-600">
-                                Business: {d.providerName || 'Gig Provider'}
+                                Business: {d.providerName || 'Gig Provider'} · Tap to view gig
                               </p>
                               {(statusLower === 'declined' || statusLower === 'rejected') && (
                                 <p className="mt-1 text-[10px] font-medium text-amber-700">
@@ -2477,7 +2720,8 @@ export default function App() {
                             </div>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 playTapSound(soundEnabled);
                                 setClearedNotificationIds((prev) => [...prev, req.id]);
                               }}
@@ -2487,7 +2731,7 @@ export default function App() {
                               Clear
                             </button>
                           </div>
-                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => {
@@ -2522,16 +2766,34 @@ export default function App() {
                       );
                     })}
                     {waitingApp && (
-                      <div className="flex items-center justify-between gap-2 py-3">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          playTapSound(soundEnabled);
+                          openGigById(waitingApp.gigId);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            playTapSound(soundEnabled);
+                            openGigById(waitingApp.gigId);
+                          }
+                        }}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-3 transition hover:bg-slate-50"
+                      >
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-bold text-slate-900">
                             Waiting for {waitingApp.ownerName}
                           </p>
-                          <p className="truncate text-[11px] text-slate-500">{waitingApp.gigTitle}</p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            {waitingApp.gigTitle} · Tap to view gig
+                          </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             playTapSound(soundEnabled);
                             setWaitingApp(null);
                           }}
@@ -3501,12 +3763,17 @@ export default function App() {
           filterTab={candidateListTab}
           onChangeFilterTab={setCandidateListTab}
           updatingRequestId={updatingRequestId}
+          initialSelectedId={selectedCandidateIdForOpen}
+          onConsumeInitialSelected={() => setSelectedCandidateIdForOpen(null)}
           getProfileDetails={getRequestProfileDetails}
           onViewProfile={(details) => setViewingRequestProfile(details)}
           onVideoCall={handleStartVideoCall}
           onRespond={handleRespondToIncoming}
           onSendChatMessage={handleSendCandidateChatMessage}
-          onClose={() => setIncomingOpen(false)}
+          onClose={() => {
+            setSelectedCandidateIdForOpen(null);
+            setIncomingOpen(false);
+          }}
           onPlaySound={() => playTapSound(soundEnabled)}
         />
       )}
