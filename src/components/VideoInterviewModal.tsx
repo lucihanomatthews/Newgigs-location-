@@ -4,180 +4,554 @@ import {
   CameraOff,
   Check,
   CheckCircle2,
+  ListPlus,
   Mic,
   MicOff,
   PhoneOff,
+  RefreshCw,
   Sparkles,
   User,
   Video,
   Volume2,
-  X,
 } from 'lucide-react';
+import { doc, db, getDoc, onSnapshot, updateDoc } from '../lib/supabaseData';
+
+export interface ActiveCallSignal {
+  callId: string;
+  status: 'ringing' | 'accepted' | 'rejected' | 'ended';
+  mode?: 'video' | 'audio';
+  callerId?: string;
+  callerName?: string;
+  callerPhotoURL?: string | null;
+  calleeId?: string;
+  calleeName?: string;
+  calleePhotoURL?: string | null;
+  serviceTitle?: string;
+  offerSdp?: { type: RTCSdpType; sdp: string } | null;
+  answerSdp?: { type: RTCSdpType; sdp: string } | null;
+  callerIce?: Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }>;
+  calleeIce?: Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }>;
+  callerMuted?: boolean;
+  callerCameraOff?: boolean;
+  calleeMuted?: boolean;
+  calleeCameraOff?: boolean;
+  updatedAt?: string;
+}
 
 interface VideoInterviewModalProps {
-  applicantName: string;
-  applicantPhotoURL?: string;
-  applicantTrade?: string;
+  requestId: string;
+  callId: string;
+  role: 'caller' | 'callee';
+  localUser: {
+    id: string;
+    name: string;
+    photoURL?: string;
+  };
+  remoteUser: {
+    id: string;
+    name: string;
+    photoURL?: string;
+    trade?: string;
+  };
   gigTitle?: string;
+  initialActiveCall?: ActiveCallSignal | null;
   onEndCall: () => void;
-  onAccept?: () => void;
+  onShortlist?: () => Promise<void> | void;
+  onAccept?: () => Promise<void> | void;
+  onHire?: () => Promise<void> | void;
+  requestStatus?: string;
   onPlaySound?: () => void;
 }
 
 type DeviceQualityLevel = 'detecting' | 'hd' | 'sd' | 'low' | 'audio-only';
 
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ],
+};
+
 export function VideoInterviewModal({
-  applicantName,
-  applicantPhotoURL,
-  applicantTrade,
+  requestId,
+  callId,
+  role,
+  localUser,
+  remoteUser,
   gigTitle,
+  initialActiveCall,
   onEndCall,
+  onShortlist,
   onAccept,
+  onHire,
+  requestStatus,
   onPlaySound,
 }: VideoInterviewModalProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+
+  const remoteDescSetRef = useRef(false);
+  const offerHandledRef = useRef(false);
+  const answerHandledRef = useRef(false);
+  const endedBySelfRef = useRef(false);
+  const endedHandledRef = useRef(false);
+  const appliedIceKeysRef = useRef<Set<string>>(new Set());
+  const queuedIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const localIceBufferRef = useRef<
+    Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }>
+  >([]);
+  const iceFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const broadcastRef = useRef<BroadcastChannel | null>(null);
 
   const [deviceQuality, setDeviceQuality] = useState<DeviceQualityLevel>('detecting');
   const [qualityLabel, setQualityLabel] = useState<string>('Detecting camera & mic...');
   const [micMuted, setMicMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
-  const [connected, setConnected] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const [acceptedInsideCall, setAcceptedInsideCall] = useState(false);
+  const [callState, setCallState] = useState<'ringing' | 'connecting' | 'connected' | 'rejected' | 'ended'>(
+    role === 'caller' ? 'ringing' : 'connecting'
+  );
+  const [hasRemoteStream, setHasRemoteStream] = useState(false);
+  const [hasRemoteVideoTrack, setHasRemoteVideoTrack] = useState(false);
+  const [remoteMuted, setRemoteMuted] = useState(false);
+  const [remoteCameraOff, setRemoteCameraOff] = useState(false);
+  const [swappedView, setSwappedView] = useState(false);
+  const [actionTaken, setActionTaken] = useState<'shortlisted' | 'accepted' | 'hired' | null>(null);
 
-  // Call timer
+  const normalizedStatus = String(requestStatus || '').toLowerCase();
+  const isShortlisted = actionTaken === 'shortlisted' || normalizedStatus === 'shortlisted';
+  const isAccepted = actionTaken === 'accepted' || normalizedStatus === 'accepted';
+  const isHired = actionTaken === 'hired' || normalizedStatus === 'hired';
+
+  // Keep video elements attached whenever swappedView or streams change
+  const syncVideoElements = () => {
+    const localEl = localVideoRef.current;
+    const remoteEl = remoteVideoRef.current;
+    if (localEl && localStreamRef.current) {
+      if (localEl.srcObject !== localStreamRef.current) {
+        localEl.srcObject = localStreamRef.current;
+      }
+      localEl.play().catch(() => {});
+    }
+    if (remoteEl && remoteStreamRef.current) {
+      if (remoteEl.srcObject !== remoteStreamRef.current) {
+        remoteEl.srcObject = remoteStreamRef.current;
+      }
+      remoteEl.play().catch(() => {});
+    }
+  };
+
   useEffect(() => {
+    syncVideoElements();
+  }, [swappedView, hasRemoteStream, hasRemoteVideoTrack, cameraOff, remoteCameraOff]);
+
+  // Call duration timer (starts ticking once connected, or immediately in call)
+  useEffect(() => {
+    if (callState !== 'connected') return;
     const timer = setInterval(() => {
       setCallDuration((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [callState]);
 
-  // Simulated peer audio activity indicator
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setSpeaking(Math.random() > 0.45);
-    }, 2400);
-    return () => clearInterval(interval);
-  }, []);
+  const flushPendingRemoteIce = async (pc: RTCPeerConnection) => {
+    if (!remoteDescSetRef.current) return;
+    const list = queuedIceRef.current.splice(0, queuedIceRef.current.length);
+    for (const candidate of list) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch {}
+    }
+  };
 
-  // Camera acquisition with adaptive device quality detection
+  const applyRemoteIceList = async (
+    pc: RTCPeerConnection,
+    iceList?: Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }>
+  ) => {
+    if (!Array.isArray(iceList)) return;
+    for (const item of iceList) {
+      if (!item || typeof item.candidate !== 'string' || !item.candidate) continue;
+      if (appliedIceKeysRef.current.has(item.candidate)) continue;
+      appliedIceKeysRef.current.add(item.candidate);
+      const init: RTCIceCandidateInit = {
+        candidate: item.candidate,
+        sdpMid: item.sdpMid ?? null,
+        sdpMLineIndex: item.sdpMLineIndex ?? null,
+      };
+      if (remoteDescSetRef.current) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(init));
+        } catch {}
+      } else {
+        queuedIceRef.current.push(init);
+      }
+    }
+  };
+
+  const pushActiveCallPatch = async (patch: Partial<ActiveCallSignal>) => {
+    const payload = {
+      ...patch,
+      callId,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      broadcastRef.current?.postMessage({ type: 'signal', callId, patch: payload });
+    } catch {}
+    try {
+      await updateDoc(doc(db, 'hireRequests', requestId), {
+        activeCall: payload,
+      });
+    } catch {}
+  };
+
+  const scheduleFlushLocalIce = () => {
+    if (iceFlushTimerRef.current) return;
+    iceFlushTimerRef.current = setTimeout(() => {
+      iceFlushTimerRef.current = null;
+      const batch = localIceBufferRef.current.slice();
+      if (batch.length === 0) return;
+      if (role === 'caller') {
+        void pushActiveCallPatch({ callerIce: batch });
+      } else {
+        void pushActiveCallPatch({ calleeIce: batch });
+      }
+    }, 280);
+  };
+
+  const processIncomingCallSignal = async (signal?: ActiveCallSignal | null) => {
+    if (!signal || signal.callId !== callId) return;
+
+    if (role === 'caller') {
+      setRemoteMuted(Boolean(signal.calleeMuted));
+      setRemoteCameraOff(Boolean(signal.calleeCameraOff));
+    } else {
+      setRemoteMuted(Boolean(signal.callerMuted));
+      setRemoteCameraOff(Boolean(signal.callerCameraOff));
+    }
+
+    if (signal.status === 'rejected' && !endedBySelfRef.current) {
+      setCallState('rejected');
+      if (!endedHandledRef.current) {
+        endedHandledRef.current = true;
+        setTimeout(() => onEndCall(), 1100);
+      }
+      return;
+    }
+
+    if (signal.status === 'ended' && !endedBySelfRef.current) {
+      setCallState('ended');
+      if (!endedHandledRef.current) {
+        endedHandledRef.current = true;
+        setTimeout(() => onEndCall(), 600);
+      }
+      return;
+    }
+
+    const pc = pcRef.current;
+    if (!pc) return;
+
+    if (role === 'caller') {
+      if (signal.status === 'accepted') {
+        setCallState((prev) => (prev === 'ringing' ? 'connecting' : prev));
+      }
+      if (signal.answerSdp?.sdp && !answerHandledRef.current) {
+        answerHandledRef.current = true;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(signal.answerSdp));
+          remoteDescSetRef.current = true;
+          await flushPendingRemoteIce(pc);
+        } catch (err) {
+          console.warn('Failed setting remote answer SDP:', err);
+        }
+      }
+      await applyRemoteIceList(pc, signal.calleeIce);
+    } else {
+      if (signal.offerSdp?.sdp && !offerHandledRef.current) {
+        offerHandledRef.current = true;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(signal.offerSdp));
+          remoteDescSetRef.current = true;
+          await flushPendingRemoteIce(pc);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await pushActiveCallPatch({
+            status: 'accepted',
+            answerSdp: { type: answer.type, sdp: answer.sdp || '' },
+            calleeMuted: micMuted,
+            calleeCameraOff: cameraOff,
+          });
+        } catch (err) {
+          console.warn('Failed answering WebRTC offer:', err);
+        }
+      }
+      await applyRemoteIceList(pc, signal.callerIce);
+    }
+  };
+
+  // Setup local media + RTCPeerConnection + live signaling listener
   useEffect(() => {
     let cancelled = false;
+    endedBySelfRef.current = false;
+    endedHandledRef.current = false;
+    remoteDescSetRef.current = false;
+    offerHandledRef.current = false;
+    answerHandledRef.current = false;
+    appliedIceKeysRef.current.clear();
+    queuedIceRef.current = [];
+    localIceBufferRef.current = [];
 
-    const acquireMedia = async () => {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel(`casually_webrtc_${requestId}`);
+      broadcastRef.current = bc;
+      bc.onmessage = (ev) => {
+        if (ev?.data?.type === 'signal' && ev.data.patch) {
+          void processIncomingCallSignal(ev.data.patch as ActiveCallSignal);
+        }
+      };
+    }
+
+    const setupCall = async () => {
+      let acquiredStream: MediaStream | null = null;
+      let initialCamOff = false;
+
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          acquiredStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: 'user',
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: { ideal: 30 },
+            },
+            audio: true,
+          });
+          const width = acquiredStream.getVideoTracks()[0]?.getSettings?.()?.width || 1280;
+          if (!cancelled) {
+            if (width >= 1080) {
+              setDeviceQuality('hd');
+              setQualityLabel('Full HD (1080p) · Two-Way Live Video');
+            } else if (width >= 720) {
+              setDeviceQuality('hd');
+              setQualityLabel('HD Quality (720p) · Two-Way Live Video');
+            } else {
+              setDeviceQuality('sd');
+              setQualityLabel('Standard Quality (480p) · Live Video');
+            }
+          }
+        } catch {
+          try {
+            acquiredStream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+              audio: true,
+            });
+            if (!cancelled) {
+              setDeviceQuality('sd');
+              setQualityLabel('Standard Definition · Live Video');
+            }
+          } catch {
+            try {
+              acquiredStream = await navigator.mediaDevices.getUserMedia({
+                video: false,
+                audio: true,
+              });
+              initialCamOff = true;
+              if (!cancelled) {
+                setCameraOff(true);
+                setDeviceQuality('audio-only');
+                setQualityLabel('Audio Connected · Camera unavailable');
+              }
+            } catch {
+              initialCamOff = true;
+              if (!cancelled) {
+                setCameraOff(true);
+                setDeviceQuality('audio-only');
+                setQualityLabel('Receiving Video · No local mic/camera');
+              }
+            }
+          }
+        }
+      } else {
+        initialCamOff = true;
+        setCameraOff(true);
         setDeviceQuality('audio-only');
-        setQualityLabel('No camera support on device');
-        setConnected(true);
+        setQualityLabel('No camera API on device');
+      }
+
+      if (cancelled) {
+        acquiredStream?.getTracks().forEach((t) => t.stop());
         return;
       }
 
-      // Try HD 720p first
-      try {
-        const hdStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: 'user',
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30 },
-          },
-          audio: true,
+      localStreamRef.current = acquiredStream;
+      syncVideoElements();
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      pcRef.current = pc;
+
+      const remoteStream = new MediaStream();
+      remoteStreamRef.current = remoteStream;
+
+      if (acquiredStream) {
+        acquiredStream.getTracks().forEach((track) => {
+          pc.addTrack(track, acquiredStream!);
         });
-
-        if (cancelled) {
-          hdStream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-
-        streamRef.current = hdStream;
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = hdStream;
-        }
-
-        const videoTrack = hdStream.getVideoTracks()[0];
-        const settings = videoTrack?.getSettings?.() || {};
-        const width = settings.width || 1280;
-
-        if (width >= 1080) {
-          setDeviceQuality('hd');
-          setQualityLabel('Full HD (1080p) · High Quality');
-        } else if (width >= 720) {
-          setDeviceQuality('hd');
-          setQualityLabel('HD Quality (720p) · Clear Video');
-        } else {
-          setDeviceQuality('sd');
-          setQualityLabel('Standard Quality (480p) · Stable');
-        }
-        setConnected(true);
-        return;
-      } catch (hdErr) {
-        // Fallback to standard definition
+      } else {
+        // Ensure we can still receive the other party's audio & video even without a local camera
         try {
-          const sdStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: true,
-          });
+          pc.addTransceiver('video', { direction: 'recvonly' });
+          pc.addTransceiver('audio', { direction: 'recvonly' });
+        } catch {}
+      }
 
-          if (cancelled) {
-            sdStream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-
-          streamRef.current = sdStream;
-          if (localVideoRef.current) {
-            localVideoRef.current.srcObject = sdStream;
-          }
-          setDeviceQuality('sd');
-          setQualityLabel('Standard Definition · Optimized for bandwidth');
-          setConnected(true);
-          return;
-        } catch (sdErr) {
-          // Fallback to audio-only if video fails or permission was denied
-          try {
-            const audioStream = await navigator.mediaDevices.getUserMedia({
-              video: false,
-              audio: true,
-            });
-            if (cancelled) {
-              audioStream.getTracks().forEach((t) => t.stop());
-              return;
+      pc.ontrack = (event) => {
+        if (cancelled) return;
+        const incomingStreams = event.streams && event.streams.length > 0 ? event.streams[0] : null;
+        if (incomingStreams) {
+          incomingStreams.getTracks().forEach((t) => {
+            if (!remoteStream.getTracks().some((ex) => ex.id === t.id)) {
+              remoteStream.addTrack(t);
             }
-            streamRef.current = audioStream;
-            setDeviceQuality('audio-only');
-            setQualityLabel('Audio Interview · Camera unavailable');
-            setCameraOff(true);
-            setConnected(true);
-          } catch {
-            setDeviceQuality('audio-only');
-            setQualityLabel('Virtual Interview Session');
-            setConnected(true);
+          });
+        } else if (event.track) {
+          if (!remoteStream.getTracks().some((ex) => ex.id === event.track.id)) {
+            remoteStream.addTrack(event.track);
           }
         }
+        setHasRemoteStream(true);
+        if (event.track?.kind === 'video' || remoteStream.getVideoTracks().length > 0) {
+          setHasRemoteVideoTrack(true);
+        }
+        setCallState('connected');
+        syncVideoElements();
+      };
+
+      pc.onicecandidate = (event) => {
+        if (cancelled || !event.candidate) return;
+        const serialized = {
+          candidate: event.candidate.candidate,
+          sdpMid: event.candidate.sdpMid,
+          sdpMLineIndex: event.candidate.sdpMLineIndex,
+        };
+        localIceBufferRef.current.push(serialized);
+        scheduleFlushLocalIce();
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (cancelled) return;
+        if (pc.connectionState === 'connected') {
+          setCallState('connected');
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (cancelled) return;
+        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+          setCallState('connected');
+        }
+      };
+
+      if (role === 'caller') {
+        try {
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: true,
+          });
+          await pc.setLocalDescription(offer);
+          if (cancelled) return;
+          await pushActiveCallPatch({
+            callId,
+            status: 'ringing',
+            mode: 'video',
+            callerId: localUser.id,
+            callerName: localUser.name,
+            callerPhotoURL: localUser.photoURL || null,
+            calleeId: remoteUser.id,
+            calleeName: remoteUser.name,
+            calleePhotoURL: remoteUser.photoURL || null,
+            serviceTitle: gigTitle || 'Casual Gig',
+            offerSdp: { type: offer.type, sdp: offer.sdp || '' },
+            answerSdp: null,
+            callerIce: [],
+            calleeIce: [],
+            callerMuted: false,
+            callerCameraOff: initialCamOff,
+            calleeMuted: false,
+            calleeCameraOff: false,
+          });
+        } catch (err) {
+          console.warn('Failed creating WebRTC offer:', err);
+        }
+      } else if (initialActiveCall) {
+        await processIncomingCallSignal(initialActiveCall);
       }
     };
 
-    void acquireMedia();
+    void setupCall();
+
+    // Real-time document listener on hireRequests/{requestId}
+    const unsubDoc = onSnapshot(doc(db, 'hireRequests', requestId), (snap) => {
+      if (cancelled || !snap.exists()) return;
+      const data = snap.data();
+      if (data?.activeCall) {
+        void processIncomingCallSignal(data.activeCall as ActiveCallSignal);
+      }
+    });
+
+    // Safety poll every 1.4s while connecting/ringing in case table Realtime publication is off
+    const pollTimer = setInterval(async () => {
+      if (cancelled) return;
+      try {
+        const snap = await getDoc(doc(db, 'hireRequests', requestId));
+        if (!cancelled && snap.exists()) {
+          const data = snap.data();
+          if (data?.activeCall) {
+            await processIncomingCallSignal(data.activeCall as ActiveCallSignal);
+          }
+        }
+      } catch {}
+    }, 1400);
 
     return () => {
       cancelled = true;
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
+      unsubDoc();
+      clearInterval(pollTimer);
+      if (iceFlushTimerRef.current) {
+        clearTimeout(iceFlushTimerRef.current);
+        iceFlushTimerRef.current = null;
       }
+      if (broadcastRef.current) {
+        broadcastRef.current.close();
+        broadcastRef.current = null;
+      }
+      if (pcRef.current) {
+        pcRef.current.close();
+        pcRef.current = null;
+      }
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
+      remoteStreamRef.current = null;
     };
-  }, []);
+  }, [requestId, callId, role]);
 
   const toggleMic = () => {
     onPlaySound?.();
     const next = !micMuted;
     setMicMuted(next);
-    if (streamRef.current) {
-      streamRef.current.getAudioTracks().forEach((t) => {
+    if (localStreamRef.current) {
+      localStreamRef.current.getAudioTracks().forEach((t) => {
         t.enabled = !next;
       });
+    }
+    if (role === 'caller') {
+      void pushActiveCallPatch({ callerMuted: next });
+    } else {
+      void pushActiveCallPatch({ calleeMuted: next });
     }
   };
 
@@ -185,11 +559,23 @@ export function VideoInterviewModal({
     onPlaySound?.();
     const next = !cameraOff;
     setCameraOff(next);
-    if (streamRef.current) {
-      streamRef.current.getVideoTracks().forEach((t) => {
+    if (localStreamRef.current) {
+      localStreamRef.current.getVideoTracks().forEach((t) => {
         t.enabled = !next;
       });
     }
+    if (role === 'caller') {
+      void pushActiveCallPatch({ callerCameraOff: next });
+    } else {
+      void pushActiveCallPatch({ calleeCameraOff: next });
+    }
+  };
+
+  const handleHangUp = async () => {
+    onPlaySound?.();
+    endedBySelfRef.current = true;
+    await pushActiveCallPatch({ status: 'ended' });
+    onEndCall();
   };
 
   const formatTimer = (sec: number) => {
@@ -198,127 +584,263 @@ export function VideoInterviewModal({
     return `${mins.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
+  const showRemoteVideo = hasRemoteStream && hasRemoteVideoTrack && !remoteCameraOff;
+  const showLocalVideo = Boolean(localStreamRef.current?.getVideoTracks().length) && !cameraOff;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Video interview call"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 p-3 backdrop-blur-md"
+      aria-label="Live two-way video call"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/90 p-2 sm:p-4 backdrop-blur-md"
     >
-      <div className="flex h-full max-h-[680px] w-full max-w-[480px] flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 text-white shadow-2xl">
+      <div className="flex h-full max-h-[720px] w-full max-w-[520px] flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 text-white shadow-2xl">
         {/* Top Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-3 backdrop-blur-sm">
-          <div>
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/95 px-4 py-3 backdrop-blur-sm">
+          <div className="min-w-0 flex-1 pr-2">
             <div className="flex items-center gap-2">
-              <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              <p className="text-xs font-bold text-white">Live Video Interview</p>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                {formatTimer(callDuration)}
-              </span>
+              <span
+                className={`flex h-2 w-2 rounded-full ${
+                  callState === 'connected'
+                    ? 'bg-emerald-400 animate-pulse'
+                    : callState === 'rejected' || callState === 'ended'
+                      ? 'bg-red-400'
+                      : 'bg-amber-400 animate-ping'
+                }`}
+              />
+              <p className="text-xs font-bold text-white">
+                {callState === 'connected'
+                  ? 'Live Video Call'
+                  : callState === 'ringing'
+                    ? `Calling ${remoteUser.name}...`
+                    : callState === 'rejected'
+                      ? 'Call Declined'
+                      : callState === 'ended'
+                        ? 'Call Ended'
+                        : 'Connecting Video...'}
+              </p>
+              {callState === 'connected' && (
+                <span className="font-mono text-[11px] text-emerald-300 tabular-nums">
+                  {formatTimer(callDuration)}
+                </span>
+              )}
             </div>
             <p className="truncate text-[11px] text-slate-400">
-              {applicantName} {gigTitle ? `· ${gigTitle}` : ''}
+              {remoteUser.name}
+              {gigTitle ? ` · ${gigTitle}` : ''}
             </p>
           </div>
 
-          {/* Device Quality Badge */}
-          <div className="flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[10px] font-semibold">
-            <Sparkles className="h-3 w-3 text-emerald-400" />
-            <span
-              className={
-                deviceQuality === 'hd'
-                  ? 'text-emerald-400 font-bold'
+          <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[10px] font-semibold">
+              <Sparkles className="h-3 w-3 text-emerald-400" />
+              <span
+                className={
+                  deviceQuality === 'hd'
+                    ? 'text-emerald-400 font-bold'
+                    : deviceQuality === 'sd'
+                      ? 'text-teal-300'
+                      : 'text-amber-300'
+                }
+              >
+                {deviceQuality === 'hd'
+                  ? 'HD'
                   : deviceQuality === 'sd'
-                    ? 'text-teal-300'
-                    : 'text-amber-300'
-              }
-            >
-              {deviceQuality === 'hd'
-                ? 'HD Quality'
-                : deviceQuality === 'sd'
-                  ? 'SD Quality'
-                  : deviceQuality === 'audio-only'
-                    ? 'Audio'
-                    : 'Testing'}
-            </span>
+                    ? 'SD'
+                    : deviceQuality === 'audio-only'
+                      ? 'Audio'
+                      : '...'}
+              </span>
+            </div>
           </div>
         </div>
 
         {/* Quality status banner */}
-        <div className="bg-slate-800/60 px-4 py-1.5 text-center text-[10px] text-slate-300">
-          Device Quality: <strong className="text-white">{qualityLabel}</strong>
+        <div className="bg-slate-800/60 px-4 py-1 text-center text-[10px] text-slate-300">
+          {qualityLabel}
         </div>
 
-        {/* Video Canvas Stage */}
+        {/* Two-Way Video Stage */}
         <div className="relative flex-1 overflow-hidden bg-slate-950">
-          {/* Main Remote Applicant Stream Tile */}
-          <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
-            <div className="relative">
-              <div
-                className={`flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-slate-700 bg-slate-800 shadow-xl transition-all duration-300 ${
-                  speaking ? 'ring-4 ring-emerald-500 scale-105' : 'ring-0'
-                }`}
-              >
-                {applicantPhotoURL ? (
-                  <img
-                    src={applicantPhotoURL}
-                    alt={applicantName}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <User className="h-12 w-12 text-slate-400" />
+          {/* Remote Video Element (main view when not swapped, PiP when swapped) */}
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            className={
+              swappedView
+                ? `absolute right-3 bottom-3 z-20 h-36 w-26 rounded-2xl border-2 border-slate-700 bg-slate-900 object-cover shadow-2xl ${
+                    showRemoteVideo ? 'block' : 'hidden'
+                  }`
+                : `h-full w-full object-cover ${showRemoteVideo ? 'block' : 'hidden'}`
+            }
+          />
+
+          {/* Local Video Element (PiP when not swapped, main view when swapped) */}
+          <video
+            ref={localVideoRef}
+            autoPlay
+            playsInline
+            muted
+            className={
+              swappedView
+                ? `h-full w-full object-cover [transform:scaleX(-1)] ${showLocalVideo ? 'block' : 'hidden'}`
+                : `absolute right-3 bottom-3 z-20 h-36 w-26 rounded-2xl border-2 border-slate-600 bg-slate-900 object-cover shadow-2xl [transform:scaleX(-1)] ${
+                    showLocalVideo ? 'block' : 'hidden'
+                  }`
+            }
+          />
+
+          {/* Remote Fallback Overlay when remote camera is off or still ringing/connecting */}
+          {!swappedView && !showRemoteVideo && (
+            <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
+              <div className="relative">
+                <div
+                  className={`flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-slate-700 bg-slate-800 shadow-xl ${
+                    callState === 'ringing' || callState === 'connecting'
+                      ? 'ring-4 ring-emerald-500/60 animate-pulse'
+                      : ''
+                  }`}
+                >
+                  {remoteUser.photoURL ? (
+                    <img
+                      src={remoteUser.photoURL}
+                      alt={remoteUser.name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <User className="h-12 w-12 text-slate-400" />
+                  )}
+                </div>
+                {callState === 'connected' && !remoteMuted && (
+                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
+                    <Volume2 className="h-2.5 w-2.5" />
+                    Connected
+                  </span>
                 )}
               </div>
-              {speaking && (
-                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                  <Volume2 className="h-2.5 w-2.5" />
-                  Speaking
-                </span>
-              )}
-            </div>
 
-            <h3 className="mt-4 font-display text-base font-bold text-white">{applicantName}</h3>
-            {applicantTrade && (
-              <p className="mt-0.5 text-xs text-emerald-400 font-semibold">{applicantTrade}</p>
+              <h3 className="mt-4 font-display text-base font-bold text-white">{remoteUser.name}</h3>
+              {remoteUser.trade && (
+                <p className="mt-0.5 text-xs font-semibold text-emerald-400">{remoteUser.trade}</p>
+              )}
+              <p className="mt-1.5 text-[11px] text-slate-400">
+                {callState === 'ringing'
+                  ? `Waiting for ${remoteUser.name} to answer...`
+                  : callState === 'connecting'
+                    ? 'Connecting two-way video...'
+                    : callState === 'rejected'
+                      ? `${remoteUser.name} declined the call`
+                      : callState === 'ended'
+                        ? 'Call ended'
+                        : remoteCameraOff
+                          ? 'Camera is turned off'
+                          : 'Audio connected · Waiting for camera feed'}
+              </p>
+            </div>
+          )}
+
+          {/* Main Stage Name + Mute Pill (Bottom-Left) */}
+          <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
+            <Video className="h-3 w-3 text-emerald-400" />
+            <span>{swappedView ? 'You (Local)' : remoteUser.name}</span>
+            {!swappedView && remoteMuted && (
+              <span className="rounded bg-amber-600/90 px-1.5 py-0.2 text-[9px]">Muted</span>
             )}
-            <p className="mt-1 text-[11px] text-slate-400">
-              {connected ? 'Applicant audio connected' : 'Connecting interview audio & video...'}
-            </p>
           </div>
 
-          {/* Local Camera Picture-in-Picture Tile (Bottom-Right) */}
-          <div className="absolute right-3 bottom-3 h-32 w-24 overflow-hidden rounded-2xl border-2 border-slate-700 bg-slate-900 shadow-2xl transition hover:border-slate-500 sm:h-36 sm:w-28">
-            <video
-              ref={localVideoRef}
-              autoPlay
-              playsInline
-              muted
-              className={`h-full w-full object-cover [transform:scaleX(-1)] ${
-                cameraOff ? 'hidden' : 'block'
-              }`}
-            />
-            {cameraOff && (
-              <div className="flex h-full w-full flex-col items-center justify-center bg-slate-800 p-2 text-center">
-                <CameraOff className="h-5 w-5 text-slate-500" />
-                <span className="mt-1 text-[9px] text-slate-400">Camera off</span>
+          {/* Clickable PiP Fallback & Swap Button (Bottom-Right) */}
+          <button
+            type="button"
+            onClick={() => {
+              onPlaySound?.();
+              setSwappedView((prev) => !prev);
+            }}
+            title="Tap to swap main & self view"
+            aria-label="Swap video views"
+            className={`absolute right-3 bottom-3 z-30 h-36 w-26 overflow-hidden rounded-2xl border-2 transition hover:border-emerald-400 ${
+              (swappedView ? showRemoteVideo : showLocalVideo)
+                ? 'border-transparent bg-transparent'
+                : 'border-slate-700 bg-slate-800/95'
+            }`}
+          >
+            {!(swappedView ? showRemoteVideo : showLocalVideo) && (
+              <div className="flex h-full w-full flex-col items-center justify-center p-2 text-center">
+                <CameraOff className="h-5 w-5 text-slate-400" />
+                <span className="mt-1 text-[9px] text-slate-300">
+                  {swappedView ? remoteUser.name : 'Camera off'}
+                </span>
               </div>
             )}
-            <div className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[8px] font-semibold text-slate-300">
-              You {micMuted ? '(Muted)' : ''}
-            </div>
-          </div>
+            <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white">
+              <RefreshCw className="h-2.5 w-2.5" />
+            </span>
+            <span className="absolute bottom-1 left-1 rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200">
+              {swappedView ? remoteUser.name : `You${micMuted ? ' · Muted' : ''}`}
+            </span>
+          </button>
         </div>
 
+        {/* Business Pre-Hire Shortlist / Accept / Hire Strip (if caller has handlers) */}
+        {role === 'caller' && (onShortlist || onAccept || onHire) && (
+          <div className="flex shrink-0 items-center justify-center gap-2 border-t border-slate-800 bg-slate-900/90 px-3 py-2">
+            {onShortlist && (
+              <button
+                type="button"
+                disabled={isShortlisted}
+                onClick={async () => {
+                  onPlaySound?.();
+                  setActionTaken('shortlisted');
+                  await onShortlist();
+                }}
+                className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 px-2.5 text-[11px] font-bold text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-70"
+              >
+                <ListPlus className="h-3.5 w-3.5" />
+                {isShortlisted ? 'On List ✓' : 'Add to List'}
+              </button>
+            )}
+            {onAccept && !isHired && (
+              <button
+                type="button"
+                disabled={isAccepted}
+                onClick={async () => {
+                  onPlaySound?.();
+                  setActionTaken('accepted');
+                  await onAccept();
+                }}
+                className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600/90 px-2.5 text-[11px] font-bold text-white transition hover:bg-emerald-500 disabled:opacity-70"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {isAccepted ? 'Accepted ✓' : 'Accept'}
+              </button>
+            )}
+            {onHire && (
+              <button
+                type="button"
+                disabled={isHired}
+                onClick={async () => {
+                  onPlaySound?.();
+                  setActionTaken('hired');
+                  await onHire();
+                }}
+                className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl bg-blue-600 px-2.5 text-[11px] font-bold text-white transition hover:bg-blue-500 disabled:opacity-70"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {isHired ? 'Hired ✓' : 'Hire Now'}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Bottom Call Controls */}
-        <div className="flex shrink-0 items-center justify-around border-t border-slate-800 bg-slate-900/95 px-4 py-3.5 backdrop-blur-sm">
-          {/* Mic Mute Button */}
+        <div className="flex shrink-0 items-center justify-around border-t border-slate-800 bg-slate-950 px-4 py-3.5">
           <button
             type="button"
             onClick={toggleMic}
             aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
             title={micMuted ? 'Unmute' : 'Mute'}
-            className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
+            className={`flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${
               micMuted
                 ? 'bg-amber-600 text-white hover:bg-amber-700'
                 : 'bg-slate-800 text-white hover:bg-slate-700'
@@ -327,13 +849,12 @@ export function VideoInterviewModal({
             {micMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
           </button>
 
-          {/* Camera Toggle Button */}
           <button
             type="button"
             onClick={toggleCamera}
             aria-label={cameraOff ? 'Turn camera on' : 'Turn camera off'}
             title={cameraOff ? 'Camera On' : 'Camera Off'}
-            className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 ${
+            className={`flex h-12 w-12 items-center justify-center rounded-full transition active:scale-95 ${
               cameraOff
                 ? 'bg-amber-600 text-white hover:bg-amber-700'
                 : 'bg-slate-800 text-white hover:bg-slate-700'
@@ -342,43 +863,12 @@ export function VideoInterviewModal({
             {cameraOff ? <CameraOff className="h-5 w-5" /> : <Camera className="h-5 w-5" />}
           </button>
 
-          {/* Accept Applicant during interview */}
-          {onAccept && (
-            <button
-              type="button"
-              disabled={acceptedInsideCall}
-              onClick={() => {
-                onPlaySound?.();
-                setAcceptedInsideCall(true);
-                onAccept();
-              }}
-              title="Accept applicant"
-              className="inline-flex h-11 items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white shadow-md transition hover:bg-emerald-500 active:scale-95 disabled:opacity-70"
-            >
-              {acceptedInsideCall ? (
-                <>
-                  <CheckCircle2 className="h-4 w-4" />
-                  Accepted
-                </>
-              ) : (
-                <>
-                  <Check className="h-4 w-4" />
-                  Hire / Accept
-                </>
-              )}
-            </button>
-          )}
-
-          {/* End Call Button */}
           <button
             type="button"
-            onClick={() => {
-              onPlaySound?.();
-              onEndCall();
-            }}
-            aria-label="End interview call"
+            onClick={() => void handleHangUp()}
+            aria-label="End video call"
             title="End call"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-red-600 text-white shadow-md transition hover:bg-red-700 active:scale-95"
+            className="flex h-12 w-14 items-center justify-center rounded-full bg-red-600 text-white shadow-md transition hover:bg-red-700 active:scale-95"
           >
             <PhoneOff className="h-5 w-5" />
           </button>

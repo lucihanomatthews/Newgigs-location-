@@ -4,12 +4,12 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
+  ListPlus,
   Loader2,
   Mail,
   MapPin,
   Phone,
   User,
-  UserCheck,
   Video,
   X,
 } from 'lucide-react';
@@ -37,7 +37,9 @@ interface RequestProfileDetailsModalProps {
   canVideoCall?: boolean;
   isProcessing?: boolean;
   onVideoCall?: () => void;
+  onShortlist?: () => Promise<void> | void;
   onAccept?: () => Promise<void> | void;
+  onHire?: () => Promise<void> | void;
   onDecline?: () => Promise<void> | void;
   onClose: () => void;
   onPlaySound?: () => void;
@@ -67,11 +69,14 @@ export function RequestProfileDetailsModal({
   canVideoCall = false,
   isProcessing = false,
   onVideoCall,
+  onShortlist,
   onAccept,
+  onHire,
   onDecline,
   onClose,
   onPlaySound,
 }: RequestProfileDetailsModalProps) {
+  const statusLower = String(details.status || 'pending').toLowerCase();
   const validExperiences = Array.isArray(details.experiences)
     ? details.experiences.filter((e) => e.role || e.details)
     : [];
@@ -276,7 +281,7 @@ export function RequestProfileDetailsModal({
 
         {/* Action Buttons in Footer */}
         <div className="shrink-0 space-y-2 border-t border-slate-100 bg-white p-4">
-          {/* Business Video Call Interview Button */}
+          {/* Business Video Call Interview Button (available before & after accepting) */}
           {canVideoCall && onVideoCall && (
             <button
               type="button"
@@ -287,16 +292,30 @@ export function RequestProfileDetailsModal({
               className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-bold text-white shadow-sm transition hover:bg-black active:scale-[0.99]"
             >
               <Video className="h-4 w-4 text-emerald-400" />
-              <span>Video Call Interview</span>
+              <span>Video Call</span>
               <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-semibold text-emerald-300">
-                Camera &amp; Audio
+                Two-Way Video
               </span>
             </button>
           )}
 
-          {/* Accept / Decline Action Buttons */}
-          <div className="flex items-center gap-2">
-            {onAccept && (
+          {/* Add to List / Accept / Hire / Reject Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2">
+            {onShortlist && statusLower !== 'shortlisted' && statusLower !== 'hired' && (
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={async () => {
+                  onPlaySound?.();
+                  await onShortlist();
+                }}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
+              >
+                <ListPlus className="h-4 w-4" />
+                Add to List
+              </button>
+            )}
+            {onAccept && statusLower !== 'accepted' && statusLower !== 'hired' && (
               <button
                 type="button"
                 disabled={isProcessing}
@@ -304,17 +323,31 @@ export function RequestProfileDetailsModal({
                   onPlaySound?.();
                   await onAccept();
                 }}
-                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
               >
                 {isProcessing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Check className="h-4 w-4" />
                 )}
-                Accept Request
+                Accept
               </button>
             )}
-            {onDecline && (
+            {onHire && statusLower !== 'hired' && (statusLower === 'shortlisted' || statusLower === 'accepted') && (
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={async () => {
+                  onPlaySound?.();
+                  await onHire();
+                }}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Hire Now
+              </button>
+            )}
+            {onDecline && statusLower !== 'hired' && (
               <button
                 type="button"
                 disabled={isProcessing}
@@ -322,7 +355,7 @@ export function RequestProfileDetailsModal({
                   onPlaySound?.();
                   await onDecline();
                 }}
-                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
               >
                 <X className="h-4 w-4" />
                 Reject

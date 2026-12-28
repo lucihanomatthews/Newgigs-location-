@@ -9,12 +9,15 @@ import {
   Eye,
   EyeOff,
   Gift,
+  ListPlus,
   Loader2,
   LogOut,
   Mail,
   Maximize2,
   MessageSquare,
   Pencil,
+  PhoneIncoming,
+  PhoneOff,
   Plus,
   Search,
   Settings,
@@ -32,6 +35,7 @@ import {
   db,
   deleteDoc,
   doc,
+  getDocs,
   onAuthStateChanged,
   onSnapshot,
   signInWithEmailPassword,
@@ -55,7 +59,7 @@ import { GigDetailFullScreen } from './components/GigDetailFullScreen';
 import { CreateGigModal, type EditableGigData, type NewGigPayload } from './components/CreateGigModal';
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
 import { AvatarPickerModal } from './components/AvatarPickerModal';
-import { VideoInterviewModal } from './components/VideoInterviewModal';
+import { VideoInterviewModal, type ActiveCallSignal } from './components/VideoInterviewModal';
 import {
   RequestProfileDetailsModal,
   type RequestProfileDetails,
@@ -372,11 +376,21 @@ export default function App() {
   const [cancelingRequest, setCancelingRequest] = useState(false);
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
   const [incomingOpen, setIncomingOpen] = useState(false);
+  const [candidateListTab, setCandidateListTab] = useState<'all' | 'pending' | 'shortlist' | 'hired'>('all');
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [seekerAvatarActive, setSeekerAvatarActive] = useState(false);
   const [viewingRequestProfile, setViewingRequestProfile] = useState<RequestProfileDetails | null>(null);
-  const [activeInterviewRequest, setActiveInterviewRequest] = useState<RequestProfileDetails | null>(null);
+  const [activeCallSession, setActiveCallSession] = useState<{
+    requestId: string;
+    callId: string;
+    role: 'caller' | 'callee';
+    remoteUser: { id: string; name: string; photoURL?: string; trade?: string };
+    gigTitle?: string;
+    initialActiveCall?: ActiveCallSignal | null;
+  } | null>(null);
+  const [dismissedCallIds, setDismissedCallIds] = useState<string[]>([]);
+  const seenMyRequestStatusesRef = useRef<Map<string, string> | null>(null);
   const isAvatarInteracting = Boolean(avatarModalOpen || seekerAvatarActive);
   const [activeTab, setActiveTab] = useState<'chat' | 'notifications' | 'gigs' | 'settings' | 'profile' | null>('gigs');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
@@ -1018,16 +1032,57 @@ export default function App() {
     return ids;
   }, [applicationRows, currentApplicantId, appliedServiceIds]);
 
-  const incomingRequests = useMemo(() => {
+  const businessCandidateRequests = useMemo(() => {
     return applicationRows.filter((row) => {
       const d = row.data || {};
-      const status = String(d.status || '').toLowerCase();
-      if (status !== 'pending') return false;
+      const status = String(d.status || 'pending').toLowerCase();
+      if (status === 'declined' || status === 'rejected' || status === 'withdrawn') return false;
       const providerId = String(d.serviceProviderId || d.service_provider_id || '').trim();
       if (adminBypass && !user) return true;
       return Boolean(providerId && providerId === currentApplicantId);
     });
   }, [applicationRows, adminBypass, user, currentApplicantId]);
+
+  const incomingRequests = useMemo(() => {
+    return businessCandidateRequests.filter((row) => {
+      const status = String(row.data?.status || 'pending').toLowerCase();
+      return status === 'pending';
+    });
+  }, [businessCandidateRequests]);
+
+  const myApplicationRows = useMemo(() => {
+    return applicationRows.filter((row) => {
+      const d = row.data || {};
+      const cid = String(d.clientId || d.client_id || '').trim();
+      return Boolean(cid && cid === currentApplicantId);
+    });
+  }, [applicationRows, currentApplicantId]);
+
+  const incomingVideoCall = useMemo(() => {
+    for (const row of applicationRows) {
+      const d = row.data || {};
+      const ac = d.activeCall as ActiveCallSignal | undefined;
+      if (!ac || !ac.callId || ac.status !== 'ringing') continue;
+      if (dismissedCallIds.includes(ac.callId)) continue;
+      if (activeCallSession && activeCallSession.callId === ac.callId) continue;
+      const cid = String(d.clientId || d.client_id || '').trim();
+      const calleeId = String(ac.calleeId || '').trim();
+      const callerId = String(ac.callerId || '').trim();
+      if (callerId && callerId === currentApplicantId) continue;
+      if (cid === currentApplicantId || calleeId === currentApplicantId) {
+        return {
+          requestId: row.id,
+          callId: ac.callId,
+          callerName: ac.callerName || d.providerName || 'Business Owner',
+          callerPhotoURL: ac.callerPhotoURL || d.providerPhotoURL || undefined,
+          callerId: callerId || String(d.serviceProviderId || d.service_provider_id || ''),
+          gigTitle: ac.serviceTitle || d.serviceTitle || 'Casual Gig',
+          activeCall: ac,
+        };
+      }
+    }
+    return null;
+  }, [applicationRows, dismissedCallIds, activeCallSession, currentApplicantId]);
 
   const getRequestProfileDetails = (req: { id: string; data: Record<string, any> }): RequestProfileDetails => {
     const d = req.data || {};
@@ -1079,13 +1134,79 @@ export default function App() {
     };
   };
 
-  // Watch active waiting application — launch map navigation the instant the gig owner accepts
+  // Keep hireRequests synced via lightweight background check so incoming video calls & status updates arrive promptly
+  useEffect(() => {
+    if (!isEntered || activeCallSession) return;
+    const syncTimer = setInterval(async () => {
+      try {
+        const snap = await getDocs(collection(db, 'hireRequests'));
+        const nextRows = snap.docs.map((d) => ({ id: d.id, data: d.data() || {} }));
+        setApplicationRows((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(nextRows)) return prev;
+          return nextRows;
+        });
+      } catch {}
+    }, 3000);
+    return () => clearInterval(syncTimer);
+  }, [isEntered, activeCallSession]);
+
+  // Play subtle notification sound when an incoming video call starts ringing
+  const lastRungCallIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (incomingVideoCall && lastRungCallIdRef.current !== incomingVideoCall.callId) {
+      lastRungCallIdRef.current = incomingVideoCall.callId;
+      playTapSound(soundEnabled);
+    }
+  }, [incomingVideoCall, soundEnabled]);
+
+  // Detect seeker application status transitions globally so notification bell & alerts stay updated
+  useEffect(() => {
+    if (!isEntered) return;
+    if (seenMyRequestStatusesRef.current === null) {
+      const initial = new Map<string, string>();
+      for (const row of myApplicationRows) {
+        initial.set(row.id, String(row.data?.status || 'pending').toLowerCase());
+      }
+      seenMyRequestStatusesRef.current = initial;
+      return;
+    }
+
+    const prevMap = seenMyRequestStatusesRef.current;
+    const nextMap = new Map<string, string>();
+    for (const row of myApplicationRows) {
+      const status = String(row.data?.status || 'pending').toLowerCase();
+      nextMap.set(row.id, status);
+      const prevStatus = prevMap.get(row.id);
+      if (prevStatus !== undefined && prevStatus !== status) {
+        const owner = row.data?.providerName || 'Business';
+        const title = row.data?.serviceTitle || 'Casual Gig';
+        if (waitingApp?.requestId === row.id) continue;
+        if (status === 'shortlisted') {
+          pushNotice(`${owner} added you to their shortlist for ${title} before hiring!`, 'info');
+        } else if (status === 'accepted') {
+          pushNotice(`${owner} accepted your request for ${title}! Expect a video call anytime.`, 'ok');
+        } else if (status === 'hired') {
+          pushNotice(`Congratulations! ${owner} hired you for ${title}.`, 'ok');
+        } else if (status === 'declined' || status === 'rejected') {
+          pushNotice(`${owner} rejected your request for ${title}. You can apply again anytime.`, 'warn');
+        }
+      }
+    }
+    seenMyRequestStatusesRef.current = nextMap;
+  }, [isEntered, myApplicationRows, waitingApp]);
+
+  // Watch active waiting application — launch map navigation when accepted/hired, or clear on shortlist/reject
   useEffect(() => {
     if (!waitingApp) return;
     const row = applicationRows.find((r) => r.id === waitingApp.requestId);
     if (!row) return;
     const status = String(row.data?.status || '').toLowerCase();
-    if (status === 'accepted') {
+    if (status === 'shortlisted') {
+      const owner = waitingApp.ownerName;
+      setWaitingApp(null);
+      setWaitingMinimized(false);
+      pushNotice(`${owner} added you to their shortlist before hiring! Stay ready for a video call.`, 'info');
+    } else if (status === 'accepted' || status === 'hired') {
       const app = waitingApp;
       setWaitingApp(null);
       setWaitingMinimized(false);
@@ -1130,12 +1251,16 @@ export default function App() {
           !Number.isFinite(destLng) ||
           (destLat === 0 && destLng === 0)
         ) {
-          // Fallback to user's area offset slightly if no destination coordinates exist at all
           if (selectedLocation) {
             destLat = selectedLocation.lat + 0.012;
             destLng = selectedLocation.lng + 0.012;
           } else {
-            pushNotice(`${app.ownerName} accepted your request!`, 'ok');
+            pushNotice(
+              status === 'hired'
+                ? `Congratulations! ${app.ownerName} hired you!`
+                : `${app.ownerName} accepted your request!`,
+              'ok'
+            );
             return;
           }
         }
@@ -1149,7 +1274,12 @@ export default function App() {
           gigTitle: app.gigTitle,
         });
         setMapOpen(true);
-        pushNotice(`${app.ownerName} accepted! Navigating to destination.`, 'ok');
+        pushNotice(
+          status === 'hired'
+            ? `${app.ownerName} hired you! Navigating to destination.`
+            : `${app.ownerName} accepted! Navigating to destination.`,
+          'ok'
+        );
       };
 
       void startNav();
@@ -1247,23 +1377,81 @@ export default function App() {
     setCancelingRequest(false);
   };
 
-  const handleRespondToIncoming = async (requestId: string, nextStatus: 'accepted' | 'declined') => {
+  const handleRespondToIncoming = async (
+    requestId: string,
+    nextStatus: 'shortlisted' | 'accepted' | 'hired' | 'declined'
+  ) => {
     setUpdatingRequestId(requestId);
     try {
       await updateDoc(doc(db, 'hireRequests', requestId), {
         status: nextStatus,
         respondedAt: new Date().toISOString(),
       });
-      if (incomingRequests.length <= 1) {
+      if (nextStatus === 'declined' && businessCandidateRequests.length <= 1) {
         setIncomingOpen(false);
       }
-      pushNotice(
-        nextStatus === 'accepted' ? 'Request accepted!' : 'Request rejected.',
-        nextStatus === 'accepted' ? 'ok' : 'warn'
-      );
+      if (nextStatus === 'shortlisted') {
+        pushNotice('Added applicant to your shortlist before hiring.', 'info');
+      } else if (nextStatus === 'accepted') {
+        pushNotice('Request accepted! You can still video call or hire anytime.', 'ok');
+      } else if (nextStatus === 'hired') {
+        pushNotice('Applicant hired!', 'ok');
+      } else {
+        pushNotice('Request rejected.', 'warn');
+      }
     } finally {
       setUpdatingRequestId(null);
     }
+  };
+
+  const handleStartVideoCall = (details: RequestProfileDetails) => {
+    playTapSound(soundEnabled);
+    const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setActiveCallSession({
+      requestId: details.requestId,
+      callId,
+      role: 'caller',
+      remoteUser: {
+        id: details.clientId,
+        name: details.clientName,
+        photoURL: details.clientPhotoURL,
+        trade: details.trade,
+      },
+      gigTitle: details.serviceTitle,
+    });
+  };
+
+  const handleAnswerIncomingCall = () => {
+    if (!incomingVideoCall) return;
+    playTapSound(soundEnabled);
+    setActiveCallSession({
+      requestId: incomingVideoCall.requestId,
+      callId: incomingVideoCall.callId,
+      role: 'callee',
+      remoteUser: {
+        id: incomingVideoCall.callerId,
+        name: incomingVideoCall.callerName,
+        photoURL: incomingVideoCall.callerPhotoURL,
+      },
+      gigTitle: incomingVideoCall.gigTitle,
+      initialActiveCall: incomingVideoCall.activeCall,
+    });
+  };
+
+  const handleDeclineIncomingCall = async () => {
+    if (!incomingVideoCall) return;
+    playTapSound(soundEnabled);
+    const { requestId, callId } = incomingVideoCall;
+    setDismissedCallIds((prev) => [...prev, callId]);
+    try {
+      await updateDoc(doc(db, 'hireRequests', requestId), {
+        activeCall: {
+          callId,
+          status: 'rejected',
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    } catch {}
   };
 
   const businessOwnedGigs = useMemo<BusinessGigSummary[]>(() => {
@@ -1447,6 +1635,10 @@ export default function App() {
       setWaitingMinimized(false);
       setNavigationTarget(null);
       setIncomingOpen(false);
+      setCandidateListTab('all');
+      setActiveCallSession(null);
+      setDismissedCallIds([]);
+      seenMyRequestStatusesRef.current = null;
       setAvatarModalOpen(false);
       setCreateGigOpen(false);
       setEditingGig(null);
@@ -1674,11 +1866,11 @@ export default function App() {
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
-      {/* Discreet top bar: incoming requests bubble (left only) */}
-      {(activeTab === 'gigs' || incomingRequests.length > 0) && (
+      {/* Discreet top bar: incoming requests & candidate shortlist bubble (left only) */}
+      {(activeTab === 'gigs' || businessCandidateRequests.length > 0) && (
         <div className="relative z-30 flex shrink-0 items-center justify-between px-4 pt-3">
           <div>
-            {incomingRequests.length > 0 && (
+            {businessCandidateRequests.length > 0 && (
               <button
                 type="button"
                 onClick={() => setIncomingOpen(true)}
@@ -1686,8 +1878,8 @@ export default function App() {
               >
                 <Bell className="h-3.5 w-3.5" />
                 <span className="tabular-nums">
-                  {incomingRequests.length}{' '}
-                  {incomingRequests.length === 1 ? 'request' : 'requests'}
+                  {businessCandidateRequests.length}{' '}
+                  {businessCandidateRequests.length === 1 ? 'candidate' : 'candidates'}
                 </span>
               </button>
             )}
@@ -1812,8 +2004,18 @@ export default function App() {
           )}
         </main>
       ) : activeTab === 'notifications' ? (() => {
-        const visibleIncoming = incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id));
-        const hasAnyAlerts = visibleIncoming.length > 0 || appNotifications.length > 0 || Boolean(waitingApp);
+        const visibleBusinessCandidates = businessCandidateRequests.filter(
+          (r) => !clearedNotificationIds.includes(r.id)
+        );
+        const visibleMyApps =
+          profileType !== 'business'
+            ? myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id))
+            : [];
+        const hasAnyAlerts =
+          visibleBusinessCandidates.length > 0 ||
+          visibleMyApps.length > 0 ||
+          appNotifications.length > 0 ||
+          Boolean(waitingApp);
         return (
           <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
             <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
@@ -1826,9 +2028,13 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     playTapSound(soundEnabled);
-                    if (visibleIncoming.length > 0) {
+                    const allIds = [
+                      ...visibleBusinessCandidates.map((r) => r.id),
+                      ...visibleMyApps.map((r) => r.id),
+                    ];
+                    if (allIds.length > 0) {
                       setClearedNotificationIds((prev) => [
-                        ...Array.from(new Set([...prev, ...visibleIncoming.map((r) => r.id)])),
+                        ...Array.from(new Set([...prev, ...allIds])),
                       ]);
                     }
                     setAppNotifications([]);
@@ -1880,9 +2086,19 @@ export default function App() {
                         </button>
                       </div>
                     ))}
-                    {visibleIncoming.map((req) => {
+                    {visibleBusinessCandidates.map((req) => {
+                      const d = req.data || {};
+                      const statusLower = String(d.status || 'pending').toLowerCase();
                       const busyReq = updatingRequestId === req.id;
                       const profileDetails = getRequestProfileDetails(req);
+                      const statusBadge =
+                        statusLower === 'shortlisted'
+                          ? { label: 'On Shortlist', cls: 'bg-amber-100 text-amber-800 border-amber-200' }
+                          : statusLower === 'accepted'
+                            ? { label: 'Accepted', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+                            : statusLower === 'hired'
+                              ? { label: 'Hired', cls: 'bg-blue-100 text-blue-800 border-blue-200' }
+                              : { label: 'New Request', cls: 'bg-slate-200 text-slate-800 border-slate-300' };
                       return (
                         <div key={req.id} className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 my-2.5 transition hover:border-slate-300">
                           <div className="flex items-start justify-between gap-3">
@@ -1903,6 +2119,9 @@ export default function App() {
                                   <p className="truncate text-xs font-bold text-slate-900">
                                     {profileDetails.clientName}
                                   </p>
+                                  <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${statusBadge.cls}`}>
+                                    {statusBadge.label}
+                                  </span>
                                   {profileDetails.trade && (
                                     <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 border border-slate-200">
                                       {profileDetails.trade}
@@ -1923,7 +2142,7 @@ export default function App() {
                               className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-sm hover:bg-slate-100"
                             >
                               <User className="h-3 w-3" />
-                              Profile Details
+                              Profile
                             </button>
                           </div>
 
@@ -1933,53 +2152,139 @@ export default function App() {
                             </p>
                           )}
 
-                          <div className="mt-3 flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                          <div className="mt-3 flex items-center gap-1.5 flex-wrap">
                             {profileType === 'business' && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  playTapSound(soundEnabled);
-                                  setActiveInterviewRequest(profileDetails);
-                                }}
-                                className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2.5 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700"
+                                onClick={() => handleStartVideoCall(profileDetails)}
+                                className="inline-flex h-8 flex-1 min-w-[96px] items-center justify-center gap-1 rounded-lg bg-blue-600 px-2.5 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700"
                               >
                                 <Video className="h-3.5 w-3.5" />
                                 Video Call
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={busyReq}
-                              onClick={() => void handleRespondToIncoming(req.id, 'accepted')}
-                              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
-                            >
-                              {busyReq ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Check className="h-3.5 w-3.5" />
-                              )}
-                              Accept
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyReq}
-                              onClick={() => void handleRespondToIncoming(req.id, 'declined')}
-                              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                              Reject
-                            </button>
+                            {statusLower !== 'shortlisted' && statusLower !== 'hired' && (
+                              <button
+                                type="button"
+                                disabled={busyReq}
+                                onClick={() => void handleRespondToIncoming(req.id, 'shortlisted')}
+                                className="inline-flex h-8 flex-1 min-w-[92px] items-center justify-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+                              >
+                                <ListPlus className="h-3.5 w-3.5" />
+                                Add to List
+                              </button>
+                            )}
+                            {statusLower !== 'accepted' && statusLower !== 'hired' && (
+                              <button
+                                type="button"
+                                disabled={busyReq}
+                                onClick={() => void handleRespondToIncoming(req.id, 'accepted')}
+                                className="inline-flex h-8 flex-1 min-w-[82px] items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                              >
+                                {busyReq ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Check className="h-3.5 w-3.5" />
+                                )}
+                                Accept
+                              </button>
+                            )}
+                            {(statusLower === 'shortlisted' || statusLower === 'accepted') && (
+                              <button
+                                type="button"
+                                disabled={busyReq}
+                                onClick={() => void handleRespondToIncoming(req.id, 'hired')}
+                                className="inline-flex h-8 flex-1 min-w-[82px] items-center justify-center gap-1 rounded-lg bg-slate-900 px-2.5 text-[11px] font-semibold text-white shadow-sm hover:bg-black disabled:opacity-60"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Hire
+                              </button>
+                            )}
+                            {statusLower !== 'hired' && (
+                              <button
+                                type="button"
+                                disabled={busyReq}
+                                onClick={() => void handleRespondToIncoming(req.id, 'declined')}
+                                className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                Reject
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
                                 playTapSound(soundEnabled);
                                 setClearedNotificationIds((prev) => [...prev, req.id]);
                               }}
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50"
+                              className="inline-flex h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-100"
                             >
                               Dismiss
                             </button>
                           </div>
+                        </div>
+                      );
+                    })}
+                    {visibleMyApps.map((req) => {
+                      const d = req.data || {};
+                      const statusLower = String(d.status || 'pending').toLowerCase();
+                      const ac = d.activeCall as ActiveCallSignal | undefined;
+                      const isRingingForMe = Boolean(ac && ac.status === 'ringing' && !dismissedCallIds.includes(ac.callId));
+                      const badge =
+                        statusLower === 'shortlisted'
+                          ? { label: 'Shortlisted', cls: 'bg-amber-100 text-amber-800 border-amber-200' }
+                          : statusLower === 'accepted'
+                            ? { label: 'Accepted', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+                            : statusLower === 'hired'
+                              ? { label: 'Hired', cls: 'bg-blue-100 text-blue-800 border-blue-200' }
+                              : statusLower === 'declined' || statusLower === 'rejected'
+                                ? { label: 'Rejected', cls: 'bg-red-100 text-red-700 border-red-200' }
+                                : { label: 'Pending', cls: 'bg-slate-200 text-slate-700 border-slate-300' };
+                      return (
+                        <div key={req.id} className="my-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="truncate text-xs font-bold text-slate-900">
+                                  {d.serviceTitle || 'Casual Gig'}
+                                </p>
+                                <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${badge.cls}`}>
+                                  {badge.label}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 truncate text-[11px] text-slate-600">
+                                Business: {d.providerName || 'Gig Provider'}
+                              </p>
+                              {(statusLower === 'declined' || statusLower === 'rejected') && (
+                                <p className="mt-1 text-[10px] font-medium text-amber-700">
+                                  You can apply again on this gig anytime.
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTapSound(soundEnabled);
+                                setClearedNotificationIds((prev) => [...prev, req.id]);
+                              }}
+                              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <X className="h-3 w-3" />
+                              Clear
+                            </button>
+                          </div>
+                          {isRingingForMe && (
+                            <div className="mt-2.5">
+                              <button
+                                type="button"
+                                onClick={handleAnswerIncomingCall}
+                                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-700"
+                              >
+                                <Video className="h-3.5 w-3.5" />
+                                Answer Video Call from {ac?.callerName || d.providerName || 'Business'}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -2567,14 +2872,20 @@ export default function App() {
             >
               <div className="relative">
                 <Bell className="h-5 w-5 text-black" />
-                {appNotifications.length +
-                  incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length >
-                  0 && (
-                  <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white shadow-xs">
-                    {appNotifications.length +
-                      incomingRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length}
-                  </span>
-                )}
+                {(() => {
+                  const visibleBellCount =
+                    appNotifications.length +
+                    businessCandidateRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length +
+                    (profileType !== 'business'
+                      ? myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id)).length
+                      : 0);
+                  if (visibleBellCount <= 0) return null;
+                  return (
+                    <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white shadow-xs">
+                      {visibleBellCount}
+                    </span>
+                  );
+                })()}
               </div>
               <span className="text-[10px] leading-none text-black">Alerts</span>
             </button>
@@ -2987,143 +3298,229 @@ export default function App() {
         </div>
       )}
 
-      {incomingOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Incoming gig requests"
-          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => setIncomingOpen(false)}
-        >
+      {incomingOpen && (() => {
+        const filteredCandidates = businessCandidateRequests.filter((row) => {
+          const st = String(row.data?.status || 'pending').toLowerCase();
+          if (candidateListTab === 'pending') return st === 'pending';
+          if (candidateListTab === 'shortlist') return st === 'shortlisted' || st === 'accepted';
+          if (candidateListTab === 'hired') return st === 'hired';
+          return true;
+        });
+        const pendingCount = businessCandidateRequests.filter(
+          (r) => String(r.data?.status || 'pending').toLowerCase() === 'pending'
+        ).length;
+        const shortlistCount = businessCandidateRequests.filter((r) => {
+          const st = String(r.data?.status || 'pending').toLowerCase();
+          return st === 'shortlisted' || st === 'accepted';
+        }).length;
+        const hiredCount = businessCandidateRequests.filter(
+          (r) => String(r.data?.status || 'pending').toLowerCase() === 'hired'
+        ).length;
+
+        return (
           <div
-            className="flex max-h-[85dvh] w-full max-w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Gig requests and candidate list"
+            className="fixed inset-0 z-[65] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => setIncomingOpen(false)}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <div>
-                <h2 className="font-display text-sm font-bold text-slate-900">
-                  Gig Requests
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  Inspect profile details, interview, or accept
-                </p>
+            <div
+              className="flex max-h-[85dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <div>
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Requests &amp; Candidate List
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Shortlist before hiring &amp; video call candidates anytime
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIncomingOpen(false)}
+                  aria-label="Close requests"
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setIncomingOpen(false)}
-                aria-label="Close requests"
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div className="flex-1 space-y-3 overflow-y-auto p-4">
-              {incomingRequests.length === 0 ? (
-                <p className="py-8 text-center text-xs text-slate-500">
-                  No pending requests right now.
-                </p>
-              ) : (
-                incomingRequests.map((req) => {
-                  const d = req.data || {};
-                  const busyReq = updatingRequestId === req.id;
-                  const profileDetails = getRequestProfileDetails(req);
-                  return (
-                    <div
-                      key={req.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 transition hover:border-slate-300"
-                    >
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          {profileDetails.clientPhotoURL ? (
-                            <img
-                              src={profileDetails.clientPhotoURL}
-                              alt={profileDetails.clientName}
-                              className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover shadow-sm"
-                            />
-                          ) : (
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-white shadow-sm">
-                              {profileDetails.clientName.slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-bold text-slate-900">
-                              {profileDetails.clientName}
-                            </p>
-                            <p className="truncate text-[11px] text-slate-600">
-                              {profileDetails.serviceTitle}
-                            </p>
-                            {profileDetails.trade && (
-                              <span className="mt-1 inline-block rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 border border-slate-200">
-                                {profileDetails.trade}
-                              </span>
+
+              {/* Filter Tabs */}
+              <div className="grid grid-cols-4 gap-1 border-b border-slate-100 bg-slate-50 px-3 py-2">
+                {(
+                  [
+                    { id: 'all', label: `All (${businessCandidateRequests.length})` },
+                    { id: 'pending', label: `Pending (${pendingCount})` },
+                    { id: 'shortlist', label: `List (${shortlistCount})` },
+                    { id: 'hired', label: `Hired (${hiredCount})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      playTapSound(soundEnabled);
+                      setCandidateListTab(tab.id);
+                    }}
+                    className={`rounded-lg py-1.5 text-[10px] font-bold transition ${
+                      candidateListTab === tab.id
+                        ? 'bg-black text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white hover:text-black'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                {filteredCandidates.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    No applicants in this list yet.
+                  </p>
+                ) : (
+                  filteredCandidates.map((req) => {
+                    const d = req.data || {};
+                    const statusLower = String(d.status || 'pending').toLowerCase();
+                    const busyReq = updatingRequestId === req.id;
+                    const profileDetails = getRequestProfileDetails(req);
+                    const statusBadge =
+                      statusLower === 'shortlisted'
+                        ? { label: 'On Shortlist', cls: 'bg-amber-100 text-amber-800 border-amber-200' }
+                        : statusLower === 'accepted'
+                          ? { label: 'Accepted', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+                          : statusLower === 'hired'
+                            ? { label: 'Hired', cls: 'bg-blue-100 text-blue-800 border-blue-200' }
+                            : { label: 'Pending', cls: 'bg-slate-200 text-slate-700 border-slate-300' };
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 transition hover:border-slate-300"
+                      >
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            {profileDetails.clientPhotoURL ? (
+                              <img
+                                src={profileDetails.clientPhotoURL}
+                                alt={profileDetails.clientName}
+                                className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover shadow-sm"
+                              />
+                            ) : (
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-white shadow-sm">
+                                {profileDetails.clientName.slice(0, 2).toUpperCase()}
+                              </div>
                             )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="truncate text-xs font-bold text-slate-900">
+                                  {profileDetails.clientName}
+                                </p>
+                                <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${statusBadge.cls}`}>
+                                  {statusBadge.label}
+                                </span>
+                              </div>
+                              <p className="truncate text-[11px] text-slate-600">
+                                {profileDetails.serviceTitle}
+                              </p>
+                              {profileDetails.trade && (
+                                <span className="mt-1 inline-block rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 border border-slate-200">
+                                  {profileDetails.trade}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playTapSound(soundEnabled);
-                            setViewingRequestProfile(profileDetails);
-                          }}
-                          className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-sm hover:bg-slate-100"
-                        >
-                          <User className="h-3 w-3" />
-                          Profile
-                        </button>
-                      </div>
-
-                      {profileDetails.note && (
-                        <p className="mt-2 rounded-lg bg-white p-2 text-[11px] text-slate-700 border border-slate-100 italic">
-                          &ldquo;{profileDetails.note}&rdquo;
-                        </p>
-                      )}
-
-                      <div className="mt-3 flex items-center gap-2">
-                        {profileType === 'business' && (
                           <button
                             type="button"
                             onClick={() => {
                               playTapSound(soundEnabled);
-                              setActiveInterviewRequest(profileDetails);
+                              setViewingRequestProfile(profileDetails);
                             }}
-                            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700"
+                            className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-sm hover:bg-slate-100"
                           >
-                            <Video className="h-3.5 w-3.5" />
-                            Interview
+                            <User className="h-3 w-3" />
+                            Profile
                           </button>
+                        </div>
+
+                        {profileDetails.note && (
+                          <p className="mt-2 rounded-lg bg-white p-2 text-[11px] text-slate-700 border border-slate-100 italic">
+                            &ldquo;{profileDetails.note}&rdquo;
+                          </p>
                         )}
-                        <button
-                          type="button"
-                          disabled={busyReq}
-                          onClick={() => void handleRespondToIncoming(req.id, 'accepted')}
-                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
-                        >
-                          {busyReq ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Check className="h-3.5 w-3.5" />
+
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          {profileType === 'business' && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartVideoCall(profileDetails)}
+                              className="inline-flex h-8 flex-1 min-w-[94px] items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700"
+                            >
+                              <Video className="h-3.5 w-3.5" />
+                              Video Call
+                            </button>
                           )}
-                          Accept
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyReq}
-                          onClick={() => void handleRespondToIncoming(req.id, 'declined')}
-                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                          Reject
-                        </button>
+                          {statusLower !== 'shortlisted' && statusLower !== 'hired' && (
+                            <button
+                              type="button"
+                              disabled={busyReq}
+                              onClick={() => void handleRespondToIncoming(req.id, 'shortlisted')}
+                              className="inline-flex h-8 flex-1 min-w-[90px] items-center justify-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+                            >
+                              <ListPlus className="h-3.5 w-3.5" />
+                              Add to List
+                            </button>
+                          )}
+                          {statusLower !== 'accepted' && statusLower !== 'hired' && (
+                            <button
+                              type="button"
+                              disabled={busyReq}
+                              onClick={() => void handleRespondToIncoming(req.id, 'accepted')}
+                              className="inline-flex h-8 flex-1 min-w-[78px] items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                              {busyReq ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                              Accept
+                            </button>
+                          )}
+                          {(statusLower === 'shortlisted' || statusLower === 'accepted') && (
+                            <button
+                              type="button"
+                              disabled={busyReq}
+                              onClick={() => void handleRespondToIncoming(req.id, 'hired')}
+                              className="inline-flex h-8 flex-1 min-w-[78px] items-center justify-center gap-1 rounded-lg bg-slate-900 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-black disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Hire
+                            </button>
+                          )}
+                          {statusLower !== 'hired' && (
+                            <button
+                              type="button"
+                              disabled={busyReq}
+                              onClick={() => void handleRespondToIncoming(req.id, 'declined')}
+                              className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Reject
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
+                    );
+                  })
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {viewingRequestProfile && (
         <RequestProfileDetailsModal
@@ -3131,10 +3528,18 @@ export default function App() {
           canVideoCall={profileType === 'business'}
           isProcessing={updatingRequestId === viewingRequestProfile.requestId}
           onVideoCall={() => {
-            setActiveInterviewRequest(viewingRequestProfile);
+            handleStartVideoCall(viewingRequestProfile);
+          }}
+          onShortlist={async () => {
+            await handleRespondToIncoming(viewingRequestProfile.requestId, 'shortlisted');
+            setViewingRequestProfile((prev) => (prev ? { ...prev, status: 'shortlisted' } : null));
           }}
           onAccept={async () => {
             await handleRespondToIncoming(viewingRequestProfile.requestId, 'accepted');
+            setViewingRequestProfile((prev) => (prev ? { ...prev, status: 'accepted' } : null));
+          }}
+          onHire={async () => {
+            await handleRespondToIncoming(viewingRequestProfile.requestId, 'hired');
             setViewingRequestProfile(null);
           }}
           onDecline={async () => {
@@ -3146,21 +3551,109 @@ export default function App() {
         />
       )}
 
-      {activeInterviewRequest && (
-        <VideoInterviewModal
-          applicantName={activeInterviewRequest.clientName}
-          applicantPhotoURL={activeInterviewRequest.clientPhotoURL}
-          applicantTrade={activeInterviewRequest.trade}
-          gigTitle={activeInterviewRequest.serviceTitle}
-          onEndCall={() => setActiveInterviewRequest(null)}
-          onAccept={() => {
-            void handleRespondToIncoming(activeInterviewRequest.requestId, 'accepted');
-            setActiveInterviewRequest(null);
-            setViewingRequestProfile(null);
-          }}
-          onPlaySound={() => playTapSound(soundEnabled)}
-        />
+      {/* Incoming Video Call Ringing Popup for User / Seeker */}
+      {incomingVideoCall && !activeCallSession && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Incoming video call"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-[340px] rounded-3xl border border-slate-700 bg-slate-900 p-6 text-center text-white shadow-2xl">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-emerald-500 bg-slate-800 shadow-lg ring-4 ring-emerald-500/30 animate-pulse">
+              {incomingVideoCall.callerPhotoURL ? (
+                <img
+                  src={incomingVideoCall.callerPhotoURL}
+                  alt={incomingVideoCall.callerName}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <PhoneIncoming className="h-8 w-8 text-emerald-400" />
+              )}
+            </div>
+            <p className="mt-4 text-[11px] font-bold tracking-wider text-emerald-400 uppercase">
+              Incoming Video Call
+            </p>
+            <h3 className="mt-1 font-display text-lg font-bold text-white">
+              {incomingVideoCall.callerName}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-400">
+              {incomingVideoCall.gigTitle}
+            </p>
+
+            <div className="mt-6 flex items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => void handleDeclineIncomingCall()}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-red-600 px-4 py-3 text-xs font-bold text-white shadow-md transition hover:bg-red-700 active:scale-95"
+              >
+                <PhoneOff className="h-4 w-4" />
+                Decline
+              </button>
+              <button
+                type="button"
+                onClick={handleAnswerIncomingCall}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-md transition hover:bg-emerald-500 active:scale-95"
+              >
+                <Video className="h-4 w-4" />
+                Answer
+              </button>
+            </div>
+          </div>
+        </div>
       )}
+
+      {activeCallSession && (() => {
+        const currentRow = applicationRows.find((r) => r.id === activeCallSession.requestId);
+        const currentReqStatus = String(currentRow?.data?.status || 'pending').toLowerCase();
+        return (
+          <VideoInterviewModal
+            requestId={activeCallSession.requestId}
+            callId={activeCallSession.callId}
+            role={activeCallSession.role}
+            localUser={{
+              id: currentApplicantId,
+              name: currentUserProfile.name,
+              photoURL: currentUserProfile.photoURL,
+            }}
+            remoteUser={activeCallSession.remoteUser}
+            gigTitle={activeCallSession.gigTitle}
+            initialActiveCall={
+              activeCallSession.initialActiveCall ||
+              (currentRow?.data?.activeCall as ActiveCallSignal | undefined) ||
+              null
+            }
+            requestStatus={currentReqStatus}
+            onEndCall={() => {
+              setDismissedCallIds((prev) => [...prev, activeCallSession.callId]);
+              setActiveCallSession(null);
+            }}
+            onShortlist={
+              activeCallSession.role === 'caller'
+                ? () => {
+                    void handleRespondToIncoming(activeCallSession.requestId, 'shortlisted');
+                  }
+                : undefined
+            }
+            onAccept={
+              activeCallSession.role === 'caller'
+                ? () => {
+                    void handleRespondToIncoming(activeCallSession.requestId, 'accepted');
+                  }
+                : undefined
+            }
+            onHire={
+              activeCallSession.role === 'caller'
+                ? () => {
+                    void handleRespondToIncoming(activeCallSession.requestId, 'hired');
+                  }
+                : undefined
+            }
+            onPlaySound={() => playTapSound(soundEnabled)}
+          />
+        );
+      })()}
     </div>
   );
 }
