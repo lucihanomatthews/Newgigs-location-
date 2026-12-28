@@ -47,6 +47,7 @@ import {
   FullScreenSeekerTimeline,
   SeekerOwnProfileTimeline,
 } from './components/TimelineProfileViews';
+import { CircleSlideshow } from './components/CircleSlideshow';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -1230,53 +1231,25 @@ export default function App() {
                   No seekers found.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {seekersList.map((row) => {
+                <CircleSlideshow
+                  ariaLabel="Seekers slideshow"
+                  items={seekersList.map((row) => {
                     const d = row.data || {};
                     const name = d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
                     const photo = getSeekerPhoto(d);
-                    const imgKey = `seeker_${row.id}`;
-                    const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
                     const trade = d.trade || '';
                     const loc = d.basicInfo?.location || '';
-                    const bio = d.basicInfo?.bio || '';
-                    return (
-                      <button
-                        key={row.id}
-                        type="button"
-                        onClick={() => setSelectedSeekerRow(row)}
-                        className="flex w-full items-start gap-3.5 rounded-2xl border border-slate-200 bg-white/95 p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
-                      >
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-900 text-xs font-bold text-white shadow-sm ring-1 ring-slate-200">
-                          {showPhoto ? (
-                            <img
-                              src={photo}
-                              alt={`${name} profile picture`}
-                              referrerPolicy="no-referrer"
-                              onError={() => markImgFailed(imgKey)}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            getInitials(name)
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-display text-sm font-bold text-slate-900">
-                            {name}
-                          </p>
-                          {(trade || loc) && (
-                            <p className="mt-0.5 truncate text-xs text-slate-500">
-                              {[trade, loc].filter(Boolean).join(' · ')}
-                            </p>
-                          )}
-                          {bio && (
-                            <p className="mt-1 line-clamp-2 text-xs text-slate-600">{bio}</p>
-                          )}
-                        </div>
-                      </button>
-                    );
+                    return {
+                      id: row.id,
+                      name,
+                      subtitle: [trade, loc].filter(Boolean).join(' · '),
+                      imageUrl: photo,
+                      initials: getInitials(name),
+                      accentClass: 'bg-slate-900',
+                      onSelect: () => setSelectedSeekerRow(row),
+                    };
                   })}
-                </div>
+                />
               )}
             </section>
           )}
@@ -1396,106 +1369,33 @@ export default function App() {
                   No businesses found.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      {businessesList.map((row) => {
-                        const d = row.data || {};
-                        const bp = d.businessProfile || {};
-                        const isBizPrivate = Boolean(bp.isPrivate);
-                        const canHire = !isBizPrivate && row.id !== user.uid;
-                        const name =
-                          bp.businessName || d.businessName || d.displayName || 'Business';
-                        const photo = getBusinessLogo(d);
-                        const backcover =
-                          typeof bp.backcoverURL === 'string' ? bp.backcoverURL : '';
-                        const imgKey = `biz_${row.id}`;
-                        const coverKey = `biz_card_cover_${row.id}`;
-                        const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
-                        const showCover = Boolean(backcover && !failedImgIds[coverKey]);
-                        const trade = bp.category || d.trade || '';
-                        const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
-                        const desc = isBizPrivate ? '' : bp.description || d.basicInfo?.bio || '';
-                        return (
-                          <div
-                            key={row.id}
-                            className="flex w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedBusinessRow(row)}
-                              className="flex w-full flex-1 flex-col text-left"
-                            >
-                              {/* Backcover preview (separated from logo below) */}
-                              <div className="relative h-24 w-full bg-gradient-to-br from-emerald-800 via-slate-800 to-slate-900">
-                                {showCover ? (
-                                  <img
-                                    src={backcover}
-                                    alt={`${name} backcover`}
-                                    referrerPolicy="no-referrer"
-                                    onError={() => markImgFailed(coverKey)}
-                                    className="h-full w-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="flex h-full w-full items-center justify-center text-white/35">
-                                    <Building2 className="h-6 w-6" />
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="flex items-start gap-3.5 p-4">
-                                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white shadow-xs">
-                                  {showPhoto ? (
-                                    <img
-                                      src={photo}
-                                      alt={`${name} logo`}
-                                      referrerPolicy="no-referrer"
-                                      onError={() => markImgFailed(imgKey)}
-                                      className="h-full w-full object-cover"
-                                    />
-                                  ) : (
-                                    getInitials(name)
-                                  )}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <h3 className="truncate font-display text-sm font-bold text-slate-900">
-                                    {name}
-                                  </h3>
-                                  {(trade || loc) && (
-                                    <p className="mt-0.5 truncate text-xs text-slate-500">
-                                      {[trade, loc].filter(Boolean).join(' · ')}
-                                    </p>
-                                  )}
-                                  {isBizPrivate ? (
-                                    <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
-                                      <Lock className="h-3 w-3 shrink-0" />
-                                      <span>Private profile</span>
-                                    </p>
-                                  ) : (
-                                    desc && (
-                                      <p className="mt-1 line-clamp-2 text-xs text-slate-600">
-                                        {desc}
-                                      </p>
-                                    )
-                                  )}
-                                </div>
-                              </div>
-                            </button>
-
-                            {canHire && (
-                              <div className="border-t border-slate-100 px-4 py-2.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenHireModal(row)}
-                                  className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-black text-xs font-semibold text-white transition hover:bg-slate-800"
-                                >
-                                  Hire service
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
+                <CircleSlideshow
+                  ariaLabel="Businesses slideshow"
+                  items={businessesList.map((row) => {
+                    const d = row.data || {};
+                    const bp = d.businessProfile || {};
+                    const isBizPrivate = Boolean(bp.isPrivate);
+                    const canHire = !isBizPrivate && row.id !== user.uid;
+                    const name =
+                      bp.businessName || d.businessName || d.displayName || 'Business';
+                    const photo = getBusinessLogo(d);
+                    const trade = bp.category || d.trade || '';
+                    const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
+                    return {
+                      id: row.id,
+                      name,
+                      subtitle: [trade, loc].filter(Boolean).join(' · '),
+                      imageUrl: photo,
+                      initials: getInitials(name),
+                      accentClass: 'bg-emerald-700',
+                      isPrivate: isBizPrivate,
+                      onSelect: () => setSelectedBusinessRow(row),
+                      actionLabel: canHire ? 'Hire service' : undefined,
+                      onAction: canHire ? () => handleOpenHireModal(row) : undefined,
+                    };
+                  })}
+                />
+              )}
             </section>
           )}
 
@@ -1563,62 +1463,29 @@ export default function App() {
                           No businesses available to hire right now.
                         </div>
                       ) : (
-                        <div className="space-y-2.5">
-                          {hireableBusinesses.map((row) => {
+                        <CircleSlideshow
+                          ariaLabel="Hire services slideshow"
+                          items={hireableBusinesses.map((row) => {
                             const d = row.data || {};
                             const bp = d.businessProfile || {};
                             const name =
                               bp.businessName || d.businessName || d.displayName || 'Business';
                             const photo = getBusinessLogo(d);
-                            const imgKey = `hire_biz_${row.id}`;
-                            const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
                             const trade = bp.category || d.trade || '';
                             const loc = bp.address || d.basicInfo?.location || '';
-                            return (
-                              <div
-                                key={row.id}
-                                className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-xs"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedBusinessRow(row)}
-                                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                                >
-                                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white">
-                                    {showPhoto ? (
-                                      <img
-                                        src={photo}
-                                        alt={`${name} logo`}
-                                        referrerPolicy="no-referrer"
-                                        onError={() => markImgFailed(imgKey)}
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      getInitials(name)
-                                    )}
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <p className="truncate font-display text-sm font-bold text-slate-900">
-                                      {name}
-                                    </p>
-                                    {(trade || loc) && (
-                                      <p className="truncate text-xs text-slate-500">
-                                        {[trade, loc].filter(Boolean).join(' · ')}
-                                      </p>
-                                    )}
-                                  </div>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenHireModal(row)}
-                                  className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-black px-4 text-xs font-semibold whitespace-nowrap text-white transition hover:bg-slate-800"
-                                >
-                                  Hire service
-                                </button>
-                              </div>
-                            );
+                            return {
+                              id: row.id,
+                              name,
+                              subtitle: [trade, loc].filter(Boolean).join(' · '),
+                              imageUrl: photo,
+                              initials: getInitials(name),
+                              accentClass: 'bg-emerald-700',
+                              onSelect: () => setSelectedBusinessRow(row),
+                              actionLabel: 'Hire service',
+                              onAction: () => handleOpenHireModal(row),
+                            };
                           })}
-                        </div>
+                        />
                       )}
                     </div>
 
