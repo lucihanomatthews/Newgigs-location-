@@ -180,11 +180,29 @@ export default function App() {
   const [gigPrice, setGigPrice] = useState('');
   const [gigDescription, setGigDescription] = useState('');
   const [gigError, setGigError] = useState('');
+  const [businessViewMode, setBusinessViewMode] = useState<'directory' | 'hire'>('directory');
+  const [hireRequests, setHireRequests] = useState<Array<{ id: string; data: Record<string, any> }>>(
+    []
+  );
+  const [hireTargetRow, setHireTargetRow] = useState<{
+    id: string;
+    data: Record<string, any>;
+  } | null>(null);
+  const [hireServiceTitle, setHireServiceTitle] = useState('');
+  const [hireDate, setHireDate] = useState('');
+  const [hireLocation, setHireLocation] = useState('');
+  const [hireBudget, setHireBudget] = useState('');
+  const [hireNotes, setHireNotes] = useState('');
+  const [hireSubmitting, setHireSubmitting] = useState(false);
+  const [hireError, setHireError] = useState('');
+  const [hireNotice, setHireNotice] = useState('');
+  const [updatingRequestId, setUpdatingRequestId] = useState('');
 
   useEffect(() => {
     if (!user) {
       setUserRows([]);
       setServiceRows([]);
+      setHireRequests([]);
       return;
     }
     setLoadingDirectory(true);
@@ -217,9 +235,23 @@ export default function App() {
         finish();
       }
     );
+    const unsubHireRequests = onSnapshot(
+      collection(db, 'hireRequests'),
+      (snap) => {
+        const rows = snap.docs.map((d) => ({ id: d.id, data: d.data() || {} }));
+        rows.sort((a, b) => {
+          const ta = Date.parse(a.data?.createdAt || '') || 0;
+          const tb = Date.parse(b.data?.createdAt || '') || 0;
+          return tb - ta;
+        });
+        setHireRequests(rows);
+      },
+      () => {}
+    );
     return () => {
       unsubUsers();
       unsubServices();
+      unsubHireRequests();
     };
   }, [user]);
 
@@ -708,6 +740,96 @@ export default function App() {
       setGigError(err?.message || 'Could not post gig.');
     } finally {
       setPostingGig(false);
+    }
+  };
+
+  const handleOpenHireModal = (row: { id: string; data: Record<string, any> }) => {
+    const d = row.data || {};
+    const bp = d.businessProfile || {};
+    setHireError('');
+    setHireNotice('');
+    setHireServiceTitle(bp.category || d.trade || '');
+    setHireDate('');
+    setHireLocation(
+      isBusiness
+        ? businessProfile.address || ''
+        : onboardingProfile?.basicInfo.location || ''
+    );
+    setHireBudget('');
+    setHireNotes('');
+    setHireTargetRow(row);
+  };
+
+  const handleSubmitHireRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hireTargetRow) return;
+    if (!hireServiceTitle.trim()) {
+      setHireError('Please enter the service you want to hire.');
+      return;
+    }
+    setHireError('');
+    setHireSubmitting(true);
+    try {
+      const targetData = hireTargetRow.data || {};
+      const targetBp = targetData.businessProfile || {};
+      const providerName =
+        targetBp.businessName || targetData.businessName || targetData.displayName || 'Business';
+      const providerLogo = getBusinessLogo(targetData);
+      const clientName = isBusiness
+        ? businessProfile.businessName || user.displayName || user.email || 'Business'
+        : onboardingProfile?.basicInfo.fullName || user.displayName || user.email || 'User';
+      const clientLogo = isBusiness
+        ? businessProfile.logoURL || ''
+        : onboardingProfile?.photoURL || '';
+      const nowIso = new Date().toISOString();
+      await addDoc(collection(db, 'hireRequests'), {
+        serviceProviderId: hireTargetRow.id,
+        providerName,
+        providerLogo,
+        providerTrade: targetBp.category || targetData.trade || '',
+        clientId: user.uid,
+        clientName,
+        clientLogo,
+        clientEmail: isBusiness
+          ? businessProfile.email || user.email || ''
+          : onboardingProfile?.contactInfo.email || user.email || '',
+        clientType: isBusiness ? 'business' : 'seeker',
+        serviceTitle: hireServiceTitle.trim(),
+        preferredDate: hireDate.trim(),
+        location: hireLocation.trim(),
+        budget: hireBudget.trim(),
+        notes: hireNotes.trim(),
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      setHireTargetRow(null);
+      setBusinessViewMode('hire');
+      setHireNotice(`Hire request sent to ${providerName}.`);
+      window.setTimeout(() => setHireNotice(''), 3500);
+    } catch (err: any) {
+      setHireError(err?.message || 'Could not send hire request.');
+    } finally {
+      setHireSubmitting(false);
+    }
+  };
+
+  const handleUpdateHireStatus = async (
+    requestId: string,
+    status: 'accepted' | 'declined' | 'cancelled'
+  ) => {
+    setUpdatingRequestId(requestId);
+    try {
+      await setDoc(
+        doc(db, 'hireRequests', requestId),
+        {
+          status,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    } finally {
+      setUpdatingRequestId('');
     }
   };
 
@@ -1246,100 +1368,463 @@ export default function App() {
             </section>
           )}
 
-          {activeTab === 'businesses' && (
-            <section aria-label="Businesses">
-              <h2 className="mb-3 font-display text-base font-bold text-slate-900">Businesses</h2>
-              {loadingDirectory ? (
-                <div className="flex justify-center py-12">
-                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
-                </div>
-              ) : businessesList.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                  No businesses found.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {businessesList.map((row) => {
-                    const d = row.data || {};
-                    const bp = d.businessProfile || {};
-                    const isBizPrivate = Boolean(bp.isPrivate);
-                    const name =
-                      bp.businessName || d.businessName || d.displayName || 'Business';
-                    const photo = getBusinessLogo(d);
-                    const backcover = typeof bp.backcoverURL === 'string' ? bp.backcoverURL : '';
-                    const imgKey = `biz_${row.id}`;
-                    const coverKey = `biz_card_cover_${row.id}`;
-                    const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
-                    const showCover = Boolean(backcover && !failedImgIds[coverKey]);
-                    const trade = bp.category || d.trade || '';
-                    const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
-                    const desc = isBizPrivate ? '' : bp.description || d.basicInfo?.bio || '';
-                    return (
-                      <button
-                        key={row.id}
-                        type="button"
-                        onClick={() => setSelectedBusinessRow(row)}
-                        className="flex w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
-                      >
-                        {/* Backcover preview (separated from logo below) */}
-                        <div className="relative h-24 w-full bg-gradient-to-br from-emerald-800 via-slate-800 to-slate-900">
-                          {showCover ? (
-                            <img
-                              src={backcover}
-                              alt={`${name} backcover`}
-                              referrerPolicy="no-referrer"
-                              onError={() => markImgFailed(coverKey)}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-white/35">
-                              <Building2 className="h-6 w-6" />
-                            </div>
-                          )}
-                        </div>
+          {activeTab === 'businesses' && (() => {
+            const hireableBusinesses = businessesList.filter((row) => {
+              const bp = row.data?.businessProfile || {};
+              return !bp.isPrivate && row.id !== user.uid;
+            });
+            const sentHireRequests = hireRequests.filter(
+              (r) => String(r.data?.clientId || '') === user.uid
+            );
+            const incomingHireRequests = hireRequests.filter(
+              (r) => String(r.data?.serviceProviderId || '') === user.uid
+            );
+            const pendingIncomingCount = incomingHireRequests.filter(
+              (r) => (r.data?.status || 'pending') === 'pending'
+            ).length;
 
-                        <div className="flex items-start gap-3.5 p-4">
-                          <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white shadow-xs">
-                            {showPhoto ? (
-                              <img
-                                src={photo}
-                                alt={`${name} logo`}
-                                referrerPolicy="no-referrer"
-                                onError={() => markImgFailed(imgKey)}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              getInitials(name)
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h3 className="truncate font-display text-sm font-bold text-slate-900">
-                              {name}
-                            </h3>
-                            {(trade || loc) && (
-                              <p className="mt-0.5 truncate text-xs text-slate-500">
-                                {[trade, loc].filter(Boolean).join(' · ')}
-                              </p>
-                            )}
-                            {isBizPrivate ? (
-                              <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
-                                <Lock className="h-3 w-3 shrink-0" />
-                                <span>Private profile</span>
-                              </p>
-                            ) : (
-                              desc && (
-                                <p className="mt-1 line-clamp-2 text-xs text-slate-600">{desc}</p>
-                              )
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+            const renderStatusLabel = (status: string) => {
+              const normalized = (status || 'pending').toLowerCase();
+              if (normalized === 'accepted') {
+                return <span className="text-xs font-semibold text-emerald-700">Accepted</span>;
+              }
+              if (normalized === 'declined') {
+                return <span className="text-xs font-semibold text-red-700">Declined</span>;
+              }
+              if (normalized === 'cancelled') {
+                return <span className="text-xs font-semibold text-slate-500">Cancelled</span>;
+              }
+              return <span className="text-xs font-semibold text-amber-700">Pending</span>;
+            };
+
+            return (
+              <section aria-label="Businesses">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="font-display text-base font-bold text-slate-900">Businesses</h2>
+                  <div className="flex items-center gap-1 rounded-xl bg-white/90 p-1 shadow-xs ring-1 ring-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setBusinessViewMode('directory')}
+                      className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition ${
+                        businessViewMode === 'directory'
+                          ? 'bg-black text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Directory
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBusinessViewMode('hire')}
+                      className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition ${
+                        businessViewMode === 'hire'
+                          ? 'bg-black text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {pendingIncomingCount > 0
+                        ? `Hire services (${pendingIncomingCount})`
+                        : 'Hire services'}
+                    </button>
+                  </div>
                 </div>
-              )}
-            </section>
-          )}
+
+                {hireNotice && (
+                  <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+                    <span>{hireNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setHireNotice('')}
+                      aria-label="Dismiss notice"
+                      className="shrink-0 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {businessViewMode === 'directory' ? (
+                  loadingDirectory ? (
+                    <div className="flex justify-center py-12">
+                      <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                    </div>
+                  ) : businessesList.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                      No businesses found.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {businessesList.map((row) => {
+                        const d = row.data || {};
+                        const bp = d.businessProfile || {};
+                        const isBizPrivate = Boolean(bp.isPrivate);
+                        const canHire = !isBizPrivate && row.id !== user.uid;
+                        const name =
+                          bp.businessName || d.businessName || d.displayName || 'Business';
+                        const photo = getBusinessLogo(d);
+                        const backcover =
+                          typeof bp.backcoverURL === 'string' ? bp.backcoverURL : '';
+                        const imgKey = `biz_${row.id}`;
+                        const coverKey = `biz_card_cover_${row.id}`;
+                        const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
+                        const showCover = Boolean(backcover && !failedImgIds[coverKey]);
+                        const trade = bp.category || d.trade || '';
+                        const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
+                        const desc = isBizPrivate ? '' : bp.description || d.basicInfo?.bio || '';
+                        return (
+                          <div
+                            key={row.id}
+                            className="flex w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setSelectedBusinessRow(row)}
+                              className="flex w-full flex-1 flex-col text-left"
+                            >
+                              {/* Backcover preview (separated from logo below) */}
+                              <div className="relative h-24 w-full bg-gradient-to-br from-emerald-800 via-slate-800 to-slate-900">
+                                {showCover ? (
+                                  <img
+                                    src={backcover}
+                                    alt={`${name} backcover`}
+                                    referrerPolicy="no-referrer"
+                                    onError={() => markImgFailed(coverKey)}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-white/35">
+                                    <Building2 className="h-6 w-6" />
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex items-start gap-3.5 p-4">
+                                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white shadow-xs">
+                                  {showPhoto ? (
+                                    <img
+                                      src={photo}
+                                      alt={`${name} logo`}
+                                      referrerPolicy="no-referrer"
+                                      onError={() => markImgFailed(imgKey)}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    getInitials(name)
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                                    {name}
+                                  </h3>
+                                  {(trade || loc) && (
+                                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                                      {[trade, loc].filter(Boolean).join(' · ')}
+                                    </p>
+                                  )}
+                                  {isBizPrivate ? (
+                                    <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                                      <Lock className="h-3 w-3 shrink-0" />
+                                      <span>Private profile</span>
+                                    </p>
+                                  ) : (
+                                    desc && (
+                                      <p className="mt-1 line-clamp-2 text-xs text-slate-600">
+                                        {desc}
+                                      </p>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+
+                            {canHire && (
+                              <div className="border-t border-slate-100 px-4 py-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenHireModal(row)}
+                                  className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-black text-xs font-semibold text-white transition hover:bg-slate-800"
+                                >
+                                  Hire service
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-5">
+                    {/* Available businesses to hire */}
+                    <div className="space-y-3">
+                      <h3 className="font-display text-sm font-bold text-slate-900">
+                        Available businesses to hire
+                      </h3>
+                      {loadingDirectory ? (
+                        <div className="flex justify-center py-8">
+                          <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                        </div>
+                      ) : hireableBusinesses.length === 0 ? (
+                        <div className="rounded-2xl border border-slate-200 bg-white/95 p-6 text-center text-xs text-slate-500">
+                          No businesses available to hire right now.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {hireableBusinesses.map((row) => {
+                            const d = row.data || {};
+                            const bp = d.businessProfile || {};
+                            const name =
+                              bp.businessName || d.businessName || d.displayName || 'Business';
+                            const photo = getBusinessLogo(d);
+                            const imgKey = `hire_biz_${row.id}`;
+                            const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
+                            const trade = bp.category || d.trade || '';
+                            const loc = bp.address || d.basicInfo?.location || '';
+                            return (
+                              <div
+                                key={row.id}
+                                className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-xs"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedBusinessRow(row)}
+                                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                                >
+                                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white">
+                                    {showPhoto ? (
+                                      <img
+                                        src={photo}
+                                        alt={`${name} logo`}
+                                        referrerPolicy="no-referrer"
+                                        onError={() => markImgFailed(imgKey)}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      getInitials(name)
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="truncate font-display text-sm font-bold text-slate-900">
+                                      {name}
+                                    </p>
+                                    {(trade || loc) && (
+                                      <p className="truncate text-xs text-slate-500">
+                                        {[trade, loc].filter(Boolean).join(' · ')}
+                                      </p>
+                                    )}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenHireModal(row)}
+                                  className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-black px-4 text-xs font-semibold whitespace-nowrap text-white transition hover:bg-slate-800"
+                                >
+                                  Hire service
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Incoming requests (for businesses) */}
+                    {incomingHireRequests.length > 0 && (
+                      <div className="space-y-3">
+                        <h3 className="font-display text-sm font-bold text-slate-900">
+                          Incoming hire requests
+                        </h3>
+                        <div className="space-y-2.5">
+                          {incomingHireRequests.map((req) => {
+                            const r = req.data || {};
+                            const status = String(r.status || 'pending').toLowerCase();
+                            const busyRow = updatingRequestId === req.id;
+                            const clientPhoto =
+                              typeof r.clientLogo === 'string' ? r.clientLogo : '';
+                            const clientKey = `hire_in_${req.id}`;
+                            const showClientPhoto = Boolean(
+                              clientPhoto && !failedImgIds[clientKey]
+                            );
+                            const meta = [
+                              r.preferredDate ? `Date: ${r.preferredDate}` : '',
+                              r.location || '',
+                              r.budget ? `Budget: ${r.budget}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ');
+                            return (
+                              <article
+                                key={req.id}
+                                className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
+                              >
+                                <div className="flex items-start gap-3">
+                                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-xs font-bold text-white">
+                                    {showClientPhoto ? (
+                                      <img
+                                        src={clientPhoto}
+                                        alt={r.clientName || 'Requester'}
+                                        referrerPolicy="no-referrer"
+                                        onError={() => markImgFailed(clientKey)}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      getInitials(r.clientName || 'U')
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <p className="truncate font-display text-sm font-bold text-slate-900">
+                                          {r.serviceTitle || 'Service request'}
+                                        </p>
+                                        <p className="truncate text-xs text-slate-500">
+                                          From {r.clientName || r.clientEmail || 'User'}
+                                        </p>
+                                      </div>
+                                      {renderStatusLabel(status)}
+                                    </div>
+                                    {meta && (
+                                      <p className="mt-1 text-xs text-slate-600 tabular-nums">
+                                        {meta}
+                                      </p>
+                                    )}
+                                    {r.notes && (
+                                      <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
+                                        {r.notes}
+                                      </p>
+                                    )}
+                                    {status === 'pending' && (
+                                      <div className="mt-3 flex items-center gap-2">
+                                        <button
+                                          type="button"
+                                          disabled={busyRow}
+                                          onClick={() =>
+                                            void handleUpdateHireStatus(req.id, 'accepted')
+                                          }
+                                          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                        >
+                                          {busyRow && (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                          )}
+                                          <span>Accept</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busyRow}
+                                          onClick={() =>
+                                            void handleUpdateHireStatus(req.id, 'declined')
+                                          }
+                                          className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                        >
+                                          Decline
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Sent hire requests */}
+                    <div className="space-y-3">
+                      <h3 className="font-display text-sm font-bold text-slate-900">
+                        My sent hire requests
+                      </h3>
+                      {sentHireRequests.length === 0 ? (
+                        <div className="rounded-2xl border border-slate-200 bg-white/95 p-6 text-center text-xs text-slate-500">
+                          You have not sent any hire requests yet.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {sentHireRequests.map((req) => {
+                            const r = req.data || {};
+                            const status = String(r.status || 'pending').toLowerCase();
+                            const busyRow = updatingRequestId === req.id;
+                            const providerPhoto =
+                              typeof r.providerLogo === 'string' ? r.providerLogo : '';
+                            const providerKey = `hire_out_${req.id}`;
+                            const showProviderPhoto = Boolean(
+                              providerPhoto && !failedImgIds[providerKey]
+                            );
+                            const meta = [
+                              r.preferredDate ? `Date: ${r.preferredDate}` : '',
+                              r.location || '',
+                              r.budget ? `Budget: ${r.budget}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ');
+                            return (
+                              <article
+                                key={req.id}
+                                className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
+                              >
+                                <div className="flex items-start gap-3">
+                                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white">
+                                    {showProviderPhoto ? (
+                                      <img
+                                        src={providerPhoto}
+                                        alt={r.providerName || 'Business'}
+                                        referrerPolicy="no-referrer"
+                                        onError={() => markImgFailed(providerKey)}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      getInitials(r.providerName || 'B')
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <p className="truncate font-display text-sm font-bold text-slate-900">
+                                          {r.serviceTitle || 'Service request'}
+                                        </p>
+                                        <p className="truncate text-xs text-slate-500">
+                                          {r.providerName || 'Business'}
+                                        </p>
+                                      </div>
+                                      {renderStatusLabel(status)}
+                                    </div>
+                                    {meta && (
+                                      <p className="mt-1 text-xs text-slate-600 tabular-nums">
+                                        {meta}
+                                      </p>
+                                    )}
+                                    {r.notes && (
+                                      <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
+                                        {r.notes}
+                                      </p>
+                                    )}
+                                    {status === 'pending' && (
+                                      <div className="mt-3">
+                                        <button
+                                          type="button"
+                                          disabled={busyRow}
+                                          onClick={() =>
+                                            void handleUpdateHireStatus(req.id, 'cancelled')
+                                          }
+                                          className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                        >
+                                          Cancel request
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           {activeTab === 'settings' && (
             <section aria-label="Settings" className="mx-auto max-w-xl">
@@ -1446,6 +1931,15 @@ export default function App() {
             isPrivate={Boolean(bp.isPrivate) && selectedBusinessRow.id !== user.uid}
             gigs={getBusinessGigs(selectedBusinessRow.id, name, emailVal)}
             onClose={() => setSelectedBusinessRow(null)}
+            onHireService={
+              !bp.isPrivate && selectedBusinessRow.id !== user.uid
+                ? () => {
+                    const target = selectedBusinessRow;
+                    setSelectedBusinessRow(null);
+                    handleOpenHireModal(target);
+                  }
+                : undefined
+            }
           />
         );
       })()}
@@ -1595,6 +2089,157 @@ export default function App() {
                   >
                     {postingGig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     <span>Post gig</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+      {/* Hire Service Request Modal */}
+      {hireTargetRow && (() => {
+        const d = hireTargetRow.data || {};
+        const bp = d.businessProfile || {};
+        const targetName = bp.businessName || d.businessName || d.displayName || 'Business';
+        const targetTrade = bp.category || d.trade || '';
+        const targetLogo = getBusinessLogo(d);
+        const modalKey = `hire_modal_${hireTargetRow.id}`;
+        const showModalLogo = Boolean(targetLogo && !failedImgIds[modalKey]);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Hire ${targetName}`}
+            onClick={() => {
+              if (!hireSubmitting) setHireTargetRow(null);
+            }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-2xl"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white shadow-xs">
+                    {showModalLogo ? (
+                      <img
+                        src={targetLogo}
+                        alt={`${targetName} logo`}
+                        referrerPolicy="no-referrer"
+                        onError={() => markImgFailed(modalKey)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      getInitials(targetName)
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                      Hire {targetName}
+                    </h3>
+                    {targetTrade && (
+                      <p className="truncate text-xs text-slate-500">{targetTrade}</p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={hireSubmitting}
+                  onClick={() => setHireTargetRow(null)}
+                  aria-label="Close hire request form"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-60"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSubmitHireRequest(e)} className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Service needed *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={hireServiceTitle}
+                    onChange={(e) => setHireServiceTitle(e.target.value)}
+                    placeholder="e.g. Electrical wiring repair"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Preferred date
+                    </label>
+                    <input
+                      type="date"
+                      value={hireDate}
+                      onChange={(e) => setHireDate(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Budget / rate
+                    </label>
+                    <input
+                      type="text"
+                      value={hireBudget}
+                      onChange={(e) => setHireBudget(e.target.value)}
+                      placeholder="e.g. R800"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Location / address
+                  </label>
+                  <input
+                    type="text"
+                    value={hireLocation}
+                    onChange={(e) => setHireLocation(e.target.value)}
+                    placeholder="Where is the service needed?"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Details / notes
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={hireNotes}
+                    onChange={(e) => setHireNotes(e.target.value)}
+                    placeholder="Describe the job, timing, or any requirements"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+
+                {hireError && (
+                  <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {hireError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={hireSubmitting}
+                    onClick={() => setHireTargetRow(null)}
+                    className="inline-flex h-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={hireSubmitting}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-black px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    {hireSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Send hire request</span>
                   </button>
                 </div>
               </form>

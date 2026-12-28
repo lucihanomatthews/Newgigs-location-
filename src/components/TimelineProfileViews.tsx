@@ -58,6 +58,7 @@ interface FullScreenBusinessTimelineProps {
   isPrivate?: boolean;
   gigs: TimelineGigItem[];
   onClose: () => void;
+  onHireService?: () => void;
 }
 
 export function FullScreenBusinessTimeline({
@@ -73,6 +74,7 @@ export function FullScreenBusinessTimeline({
   isPrivate = false,
   gigs,
   onClose,
+  onHireService,
 }: FullScreenBusinessTimelineProps) {
   const [logoFailed, setLogoFailed] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
@@ -151,6 +153,19 @@ export function FullScreenBusinessTimeline({
                   <p className="mt-1 text-sm text-slate-600">{metaParts.join(' · ')}</p>
                 )}
               </div>
+
+              {!isPrivate && onHireService && (
+                <div className="shrink-0">
+                  <button
+                    type="button"
+                    onClick={onHireService}
+                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-black px-4 text-xs font-semibold whitespace-nowrap text-white shadow-xs transition hover:bg-slate-800"
+                  >
+                    <Briefcase className="h-3.5 w-3.5" />
+                    <span>Hire service</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
