@@ -390,7 +390,9 @@ export default function App() {
     initialActiveCall?: ActiveCallSignal | null;
   } | null>(null);
   const [dismissedCallIds, setDismissedCallIds] = useState<string[]>([]);
+  const [dismissedPopupRequestIds, setDismissedPopupRequestIds] = useState<string[]>([]);
   const seenMyRequestStatusesRef = useRef<Map<string, string> | null>(null);
+  const seenIncomingPopupIdsRef = useRef<Set<string> | null>(null);
   const isAvatarInteracting = Boolean(avatarModalOpen || seekerAvatarActive);
   const [activeTab, setActiveTab] = useState<'chat' | 'notifications' | 'gigs' | 'settings' | 'profile' | null>('gigs');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
@@ -1050,6 +1052,13 @@ export default function App() {
     });
   }, [businessCandidateRequests]);
 
+  const pendingPopupRequests = useMemo(() => {
+    if (profileType === 'seeker') return [];
+    return incomingRequests.filter(
+      (row) => !dismissedPopupRequestIds.includes(row.id) && !clearedNotificationIds.includes(row.id)
+    );
+  }, [incomingRequests, dismissedPopupRequestIds, clearedNotificationIds, profileType]);
+
   const myApplicationRows = useMemo(() => {
     return applicationRows.filter((row) => {
       const d = row.data || {};
@@ -1158,6 +1167,25 @@ export default function App() {
       playTapSound(soundEnabled);
     }
   }, [incomingVideoCall, soundEnabled]);
+
+  // Detect brand-new incoming gig applications for business & log into notification bell
+  useEffect(() => {
+    if (!isEntered || profileType === 'seeker') return;
+    if (seenIncomingPopupIdsRef.current === null) {
+      seenIncomingPopupIdsRef.current = new Set(incomingRequests.map((r) => r.id));
+      return;
+    }
+    const seen = seenIncomingPopupIdsRef.current;
+    for (const req of incomingRequests) {
+      if (!seen.has(req.id)) {
+        seen.add(req.id);
+        const applicantName = req.data?.clientName || 'An applicant';
+        const gigTitle = req.data?.serviceTitle || 'your gig';
+        playTapSound(soundEnabled);
+        pushNotice(`New application from ${applicantName} for ${gigTitle}.`, 'info');
+      }
+    }
+  }, [isEntered, profileType, incomingRequests, soundEnabled]);
 
   // Detect seeker application status transitions globally so notification bell & alerts stay updated
   useEffect(() => {
@@ -1638,7 +1666,9 @@ export default function App() {
       setCandidateListTab('all');
       setActiveCallSession(null);
       setDismissedCallIds([]);
+      setDismissedPopupRequestIds([]);
       seenMyRequestStatusesRef.current = null;
+      seenIncomingPopupIdsRef.current = null;
       setAvatarModalOpen(false);
       setCreateGigOpen(false);
       setEditingGig(null);
@@ -2772,44 +2802,7 @@ export default function App() {
         </main>
       )}
 
-      {/* Persistent notification banners — stay visible until manually cleared */}
-      {appNotifications.length > 0 && (
-        <div className="pointer-events-none fixed top-14 right-4 left-4 z-50 flex flex-col items-center gap-1.5">
-          {appNotifications.slice(0, 3).map((notif) => (
-            <div
-              key={notif.id}
-              role="status"
-              className={`pointer-events-auto flex max-w-md items-center gap-2.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-white shadow-lg ${
-                notif.tone === 'ok'
-                  ? 'bg-emerald-600'
-                  : notif.tone === 'warn'
-                    ? 'bg-amber-600'
-                    : 'bg-slate-900'
-              }`}
-            >
-              <span className="flex-1 leading-snug">{notif.text}</span>
-              <button
-                type="button"
-                onClick={() => clearNoticeById(notif.id)}
-                aria-label="Clear notification"
-                title="Clear notification"
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/20 text-white transition hover:bg-white/35"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
-          {appNotifications.length > 1 && (
-            <button
-              type="button"
-              onClick={clearAllNotices}
-              className="pointer-events-auto rounded-full border border-slate-200 bg-white px-3 py-0.5 text-[10px] font-bold text-slate-700 shadow-sm hover:bg-slate-50"
-            >
-              Clear all ({appNotifications.length})
-            </button>
-          )}
-        </div>
-      )}
+      {/* Notification messages are shown exclusively inside the Notification Bell (Alerts) feature */}
 
       {/* Centered Create Gig icon shown ONLY in GiGs icon feature */}
       {activeTab === 'gigs' && (
@@ -3522,6 +3515,178 @@ export default function App() {
         );
       })()}
 
+      {/* Automatic Pop-Up Message for Business When Users Apply to Gig Posts */}
+      {pendingPopupRequests.length > 0 &&
+        !incomingOpen &&
+        !activeCallSession &&
+        !profileTypePromptOpen &&
+        (() => {
+          const req = pendingPopupRequests[0];
+          const busyReq = updatingRequestId === req.id;
+          const profileDetails = getRequestProfileDetails(req);
+          const dismissPopup = () => {
+            playTapSound(soundEnabled);
+            setDismissedPopupRequestIds((prev) =>
+              prev.includes(req.id) ? prev : [...prev, req.id]
+            );
+          };
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="New gig application"
+              className="fixed inset-0 z-[68] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+              onClick={dismissPopup}
+            >
+              <div
+                className="w-full max-w-[380px] overflow-hidden rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs">
+                      <Bell className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <h2 className="font-display text-sm font-bold text-slate-900">
+                        New Gig Application
+                      </h2>
+                      {pendingPopupRequests.length > 1 && (
+                        <p className="text-[10px] font-semibold text-emerald-700">
+                          1 of {pendingPopupRequests.length} new requests
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={dismissPopup}
+                    aria-label="Close application popup"
+                    className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-slate-700 shadow-xs hover:bg-slate-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-3 p-4">
+                  <div className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-3">
+                    {profileDetails.clientPhotoURL ? (
+                      <img
+                        src={profileDetails.clientPhotoURL}
+                        alt={profileDetails.clientName}
+                        className="h-12 w-12 shrink-0 rounded-full border border-slate-200 object-cover shadow-sm"
+                      />
+                    ) : (
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-black text-sm font-bold text-white shadow-sm">
+                        {profileDetails.clientName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-slate-900">
+                        {profileDetails.clientName}
+                      </p>
+                      <p className="truncate text-xs text-slate-600">
+                        Applied for <strong>{profileDetails.serviceTitle}</strong>
+                      </p>
+                      {profileDetails.trade && (
+                        <span className="mt-1 inline-block rounded bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 border border-slate-200">
+                          {profileDetails.trade}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {profileDetails.note && (
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-xs text-slate-700 italic">
+                      &ldquo;{profileDetails.note}&rdquo;
+                    </div>
+                  )}
+
+                  {/* Primary View / Approve / Reject Buttons */}
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound(soundEnabled);
+                        setViewingRequestProfile(profileDetails);
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2 text-xs font-bold text-slate-800 shadow-xs transition hover:bg-slate-50"
+                    >
+                      <User className="h-3.5 w-3.5" />
+                      View
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busyReq}
+                      onClick={async () => {
+                        setDismissedPopupRequestIds((prev) =>
+                          prev.includes(req.id) ? prev : [...prev, req.id]
+                        );
+                        await handleRespondToIncoming(req.id, 'accepted');
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      {busyReq ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      Approve
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busyReq}
+                      onClick={async () => {
+                        setDismissedPopupRequestIds((prev) =>
+                          prev.includes(req.id) ? prev : [...prev, req.id]
+                        );
+                        await handleRespondToIncoming(req.id, 'declined');
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-60"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Reject
+                    </button>
+                  </div>
+
+                  {/* Secondary Pre-Hire Shortlist & Video Call Shortcuts */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyReq}
+                      onClick={async () => {
+                        setDismissedPopupRequestIds((prev) =>
+                          prev.includes(req.id) ? prev : [...prev, req.id]
+                        );
+                        await handleRespondToIncoming(req.id, 'shortlisted');
+                      }}
+                      className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
+                    >
+                      <ListPlus className="h-3.5 w-3.5" />
+                      Add to List
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDismissedPopupRequestIds((prev) =>
+                          prev.includes(req.id) ? prev : [...prev, req.id]
+                        );
+                        handleStartVideoCall(profileDetails);
+                      }}
+                      className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-blue-600 px-2 text-[11px] font-bold text-white shadow-xs transition hover:bg-blue-700"
+                    >
+                      <Video className="h-3.5 w-3.5" />
+                      Video Call
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
       {viewingRequestProfile && (
         <RequestProfileDetailsModal
           details={viewingRequestProfile}
@@ -3531,18 +3696,38 @@ export default function App() {
             handleStartVideoCall(viewingRequestProfile);
           }}
           onShortlist={async () => {
+            setDismissedPopupRequestIds((prev) =>
+              prev.includes(viewingRequestProfile.requestId)
+                ? prev
+                : [...prev, viewingRequestProfile.requestId]
+            );
             await handleRespondToIncoming(viewingRequestProfile.requestId, 'shortlisted');
             setViewingRequestProfile((prev) => (prev ? { ...prev, status: 'shortlisted' } : null));
           }}
           onAccept={async () => {
+            setDismissedPopupRequestIds((prev) =>
+              prev.includes(viewingRequestProfile.requestId)
+                ? prev
+                : [...prev, viewingRequestProfile.requestId]
+            );
             await handleRespondToIncoming(viewingRequestProfile.requestId, 'accepted');
             setViewingRequestProfile((prev) => (prev ? { ...prev, status: 'accepted' } : null));
           }}
           onHire={async () => {
+            setDismissedPopupRequestIds((prev) =>
+              prev.includes(viewingRequestProfile.requestId)
+                ? prev
+                : [...prev, viewingRequestProfile.requestId]
+            );
             await handleRespondToIncoming(viewingRequestProfile.requestId, 'hired');
             setViewingRequestProfile(null);
           }}
           onDecline={async () => {
+            setDismissedPopupRequestIds((prev) =>
+              prev.includes(viewingRequestProfile.requestId)
+                ? prev
+                : [...prev, viewingRequestProfile.requestId]
+            );
             await handleRespondToIncoming(viewingRequestProfile.requestId, 'declined');
             setViewingRequestProfile(null);
           }}
