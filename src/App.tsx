@@ -12,6 +12,7 @@ import {
   Phone,
   Search,
   Settings,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -35,6 +36,10 @@ import {
   SignupOnboardingFlow,
   type OnboardingProfile,
 } from './components/SignupOnboardingFlow';
+import {
+  BusinessProfileView,
+  type BusinessProfileRecord,
+} from './components/BusinessProfileView';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -73,6 +78,39 @@ function saveLocalOnboardingProfile(uid: string, profile: OnboardingProfile) {
   } catch {}
 }
 
+const BUSINESS_PROFILE_PREFIX = 'casually_business_profile_';
+function emptyBusinessProfile(email = ''): BusinessProfileRecord {
+  return {
+    businessName: '',
+    category: '',
+    logoURL: '',
+    backcoverURL: '',
+    description: '',
+    address: '',
+    phone: '',
+    email,
+    website: '',
+    updatedAt: '',
+  };
+}
+function loadLocalBusinessProfile(uid: string, email = ''): BusinessProfileRecord {
+  try {
+    const raw = localStorage.getItem(`${BUSINESS_PROFILE_PREFIX}${uid}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return { ...emptyBusinessProfile(email), ...parsed };
+      }
+    }
+  } catch {}
+  return emptyBusinessProfile(email);
+}
+function saveLocalBusinessProfile(uid: string, profile: BusinessProfileRecord) {
+  try {
+    localStorage.setItem(`${BUSINESS_PROFILE_PREFIX}${uid}`, JSON.stringify(profile));
+  } catch {}
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   useEffect(() => {
@@ -98,10 +136,15 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [onboardingProfile, setOnboardingProfile] = useState<OnboardingProfile | null>(null);
+  const [businessProfile, setBusinessProfile] = useState<BusinessProfileRecord>(() =>
+    emptyBusinessProfile()
+  );
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [editingOnboarding, setEditingOnboarding] = useState(false);
-  const [activeTab, setActiveTab] = useState<'seekers' | 'gigs' | 'businesses' | 'settings'>('gigs');
+  const [activeTab, setActiveTab] = useState<
+    'seekers' | 'gigs' | 'businesses' | 'profile' | 'settings'
+  >('gigs');
   const [userRows, setUserRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [serviceRows, setServiceRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [loadingDirectory, setLoadingDirectory] = useState(false);
@@ -161,20 +204,37 @@ export default function App() {
 
       if (!nextUser) {
         setOnboardingProfile(null);
+        setBusinessProfile(emptyBusinessProfile());
         setOnboardingLoading(false);
         return;
       }
+
+      const localBiz = loadLocalBusinessProfile(nextUser.uid, nextUser.email || '');
+      setBusinessProfile(localBiz);
 
       const local = loadLocalOnboardingProfile(nextUser.uid);
       if (local) {
         setOnboardingProfile(local);
       }
 
-      setOnboardingLoading(!local);
+      setOnboardingLoading(!local && loadProfileType() !== 'business');
       try {
         const snap = await getDoc(doc(db, 'users', nextUser.uid));
         if (!active) return;
         const remote = snap.exists() ? snap.data() : null;
+        if (remote?.profileType === 'business' || remote?.profileType === 'seeker') {
+          setProfileType(remote.profileType);
+          saveProfileType(remote.profileType);
+          setProfileTypePromptOpen(false);
+        }
+        if (remote?.businessProfile && typeof remote.businessProfile === 'object') {
+          const mergedBiz: BusinessProfileRecord = {
+            ...emptyBusinessProfile(nextUser.email || ''),
+            ...remote.businessProfile,
+          };
+          setBusinessProfile(mergedBiz);
+          saveLocalBusinessProfile(nextUser.uid, mergedBiz);
+        }
         if (remote && remote.onboardingComplete && typeof remote.trade === 'string') {
           const merged: OnboardingProfile = {
             trade: remote.trade || '',
@@ -215,6 +275,9 @@ export default function App() {
     setProfileType(chosen);
     saveProfileType(chosen);
     setProfileTypePromptOpen(false);
+    if (chosen === 'business') {
+      setActiveTab('profile');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -268,6 +331,7 @@ export default function App() {
       setSearchQuery('');
       setSearchFocused(false);
       setOnboardingProfile(null);
+      setBusinessProfile(emptyBusinessProfile());
       setEditingOnboarding(false);
       setSelectedSeekerRow(null);
       setActiveTab('gigs');
@@ -321,6 +385,19 @@ export default function App() {
               <h1 className="font-display text-center text-sm font-bold tracking-tight text-slate-700">
                 {mode === 'signup' ? 'Create account' : 'Sign in'}
               </h1>
+
+              {profileType && (
+                <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                  <span className="font-medium capitalize">{profileType} account</span>
+                  <button
+                    type="button"
+                    onClick={() => setProfileTypePromptOpen(true)}
+                    className="font-semibold text-emerald-700 hover:underline"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
 
               <input
                 type="email"
@@ -524,6 +601,28 @@ export default function App() {
     }
   };
 
+  const handleSaveBusinessProfile = async (next: BusinessProfileRecord) => {
+    saveLocalBusinessProfile(user.uid, next);
+    setBusinessProfile(next);
+    try {
+      await setDoc(
+        doc(db, 'users', user.uid),
+        {
+          displayName: next.businessName,
+          email: next.email || user.email || '',
+          photoURL: next.logoURL,
+          trade: next.category,
+          profileType: 'business',
+          businessProfile: next,
+          updatedAt: next.updatedAt,
+        },
+        { merge: true }
+      );
+    } catch {
+      // Local copy persists even if remote schema differs
+    }
+  };
+
   if (onboardingLoading) {
     return (
       <div className="relative flex min-h-dvh items-center justify-center bg-slate-100 text-xs font-medium text-slate-600">
@@ -533,7 +632,9 @@ export default function App() {
     );
   }
 
-  if (!onboardingProfile?.onboardingComplete || editingOnboarding) {
+  const isBusiness = profileType === 'business';
+
+  if (!isBusiness && (!onboardingProfile?.onboardingComplete || editingOnboarding)) {
     return (
       <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
         <ToolsWallpaper />
@@ -542,7 +643,6 @@ export default function App() {
           initialProfile={onboardingProfile}
           saving={savingProfile}
           onComplete={handleCompleteOnboarding}
-          onSignOut={() => void handleExit()}
         />
       </div>
     );
@@ -565,20 +665,34 @@ export default function App() {
 
   const mergedUserRows = [...userRows];
   if (!mergedUserRows.some((r) => r.id === user.uid)) {
-    mergedUserRows.unshift({
-      id: user.uid,
-      data: {
-        displayName: onboardingProfile.basicInfo.fullName,
-        email: onboardingProfile.contactInfo.email || user.email || '',
-        photoURL: onboardingProfile.photoURL,
-        trade: onboardingProfile.trade,
-        profileType: profileType || 'seeker',
-        basicInfo: onboardingProfile.basicInfo,
-        contactInfo: onboardingProfile.contactInfo,
-        workExperiences: onboardingProfile.workExperiences,
-        references: onboardingProfile.references,
-      },
-    });
+    if (isBusiness) {
+      mergedUserRows.unshift({
+        id: user.uid,
+        data: {
+          displayName: businessProfile.businessName || user.email || 'Business',
+          email: businessProfile.email || user.email || '',
+          photoURL: businessProfile.logoURL,
+          trade: businessProfile.category,
+          profileType: 'business',
+          businessProfile,
+        },
+      });
+    } else if (onboardingProfile) {
+      mergedUserRows.unshift({
+        id: user.uid,
+        data: {
+          displayName: onboardingProfile.basicInfo.fullName,
+          email: onboardingProfile.contactInfo.email || user.email || '',
+          photoURL: onboardingProfile.photoURL,
+          trade: onboardingProfile.trade,
+          profileType: 'seeker',
+          basicInfo: onboardingProfile.basicInfo,
+          contactInfo: onboardingProfile.contactInfo,
+          workExperiences: onboardingProfile.workExperiences,
+          references: onboardingProfile.references,
+        },
+      });
+    }
   }
 
   const seekersList = mergedUserRows.filter((row) => {
@@ -652,7 +766,7 @@ export default function App() {
       <ToolsWallpaper />
 
       {/* Floating Search Bar (Filter hidden) */}
-      {activeTab !== 'settings' && (
+      {activeTab !== 'settings' && activeTab !== 'profile' && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <div className="relative">
@@ -712,7 +826,7 @@ export default function App() {
           if (searchFocused) setSearchFocused(false);
         }}
         className={`relative z-10 min-h-0 flex-1 overflow-y-auto px-4 pb-6 ${
-          activeTab === 'settings' ? 'pt-5' : 'pt-20'
+          activeTab === 'settings' || activeTab === 'profile' ? 'pt-5' : 'pt-20'
         }`}
       >
         <div className="mx-auto w-full max-w-3xl">
@@ -895,13 +1009,144 @@ export default function App() {
             </section>
           )}
 
+          {activeTab === 'profile' &&
+            (isBusiness ? (
+              <BusinessProfileView
+                userEmail={user.email || ''}
+                profile={businessProfile}
+                onSave={handleSaveBusinessProfile}
+              />
+            ) : (
+              <section aria-label="Profile" className="space-y-4">
+                <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div className="flex items-center gap-3.5">
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
+                        {onboardingProfile?.photoURL ? (
+                          <img
+                            src={onboardingProfile.photoURL}
+                            alt={onboardingProfile.basicInfo.fullName}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          getInitials(onboardingProfile?.basicInfo.fullName || user.email || 'U')
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="font-display text-lg font-bold text-slate-900">
+                          {onboardingProfile?.basicInfo.fullName || user.email}
+                        </h2>
+                        {onboardingProfile?.trade && (
+                          <p className="text-xs font-semibold text-emerald-700">
+                            {onboardingProfile.trade}
+                          </p>
+                        )}
+                        {onboardingProfile?.basicInfo.location && (
+                          <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            <span>{onboardingProfile.basicInfo.location}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setEditingOnboarding(true)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-900 hover:bg-slate-50"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span>Edit profile</span>
+                    </button>
+                  </div>
+
+                  {onboardingProfile && (
+                    <div className="mt-4 space-y-4 text-xs">
+                      {onboardingProfile.basicInfo.bio && (
+                        <p className="leading-relaxed text-slate-700">
+                          {onboardingProfile.basicInfo.bio}
+                        </p>
+                      )}
+
+                      {(onboardingProfile.contactInfo.phone ||
+                        onboardingProfile.contactInfo.email) && (
+                        <div className="space-y-1.5 border-t border-slate-100 pt-3">
+                          <h3 className="font-semibold text-slate-900">Contact</h3>
+                          {onboardingProfile.contactInfo.phone && (
+                            <p className="flex items-center gap-2 text-slate-600 tabular-nums">
+                              <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              <span>{onboardingProfile.contactInfo.phone}</span>
+                            </p>
+                          )}
+                          {onboardingProfile.contactInfo.email && (
+                            <p className="flex items-center gap-2 text-slate-600">
+                              <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              <span>{onboardingProfile.contactInfo.email}</span>
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {onboardingProfile.workExperiences.length > 0 && (
+                        <div className="space-y-2 border-t border-slate-100 pt-3">
+                          <h3 className="font-semibold text-slate-900">Work experiences</h3>
+                          {onboardingProfile.workExperiences.map((exp) => (
+                            <div key={exp.id} className="rounded-xl bg-slate-50 p-3">
+                              <p className="font-semibold text-slate-900">
+                                {exp.role} · {exp.company}
+                              </p>
+                              {(exp.startDate || exp.endDate || exp.current) && (
+                                <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                                  {exp.startDate || ''} – {exp.current ? 'Present' : exp.endDate || ''}
+                                </p>
+                              )}
+                              {exp.description && (
+                                <p className="mt-1 text-slate-600">{exp.description}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {onboardingProfile.references.length > 0 && (
+                        <div className="space-y-2 border-t border-slate-100 pt-3">
+                          <h3 className="font-semibold text-slate-900">References</h3>
+                          {onboardingProfile.references.map((ref) => (
+                            <div key={ref.id} className="rounded-xl bg-slate-50 p-3">
+                              <p className="font-semibold text-slate-900">
+                                {ref.name} · {ref.relationship}
+                              </p>
+                              {ref.company && <p className="text-slate-600">{ref.company}</p>}
+                              {(ref.phone || ref.email) && (
+                                <p className="mt-0.5 text-slate-500 tabular-nums">
+                                  {[ref.phone, ref.email].filter(Boolean).join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+            ))}
+
           {activeTab === 'settings' && (
             <section aria-label="Settings" className="space-y-4">
               <h2 className="font-display text-base font-bold text-slate-900">Settings</h2>
 
               <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs">
                 <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
-                  {onboardingProfile.photoURL ? (
+                  {isBusiness && businessProfile.logoURL ? (
+                    <img
+                      src={businessProfile.logoURL}
+                      alt={businessProfile.businessName || 'Business'}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : onboardingProfile?.photoURL ? (
                     <img
                       src={onboardingProfile.photoURL}
                       alt={onboardingProfile.basicInfo.fullName}
@@ -909,17 +1154,25 @@ export default function App() {
                       className="h-full w-full object-cover"
                     />
                   ) : (
-                    getInitials(onboardingProfile.basicInfo.fullName || user.email || 'U')
+                    getInitials(
+                      (isBusiness
+                        ? businessProfile.businessName
+                        : onboardingProfile?.basicInfo.fullName) ||
+                        user.email ||
+                        'U'
+                    )
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-display text-sm font-bold text-slate-900">
-                    {onboardingProfile.basicInfo.fullName || user.email}
+                    {(isBusiness
+                      ? businessProfile.businessName
+                      : onboardingProfile?.basicInfo.fullName) || user.email}
                   </p>
                   <p className="truncate text-xs text-slate-500">
                     {[
-                      onboardingProfile.trade,
-                      profileType === 'business' ? 'Business account' : 'Seeker account',
+                      isBusiness ? businessProfile.category : onboardingProfile?.trade,
+                      isBusiness ? 'Business account' : 'Seeker account',
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -932,17 +1185,6 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setEditingOnboarding(true)}
-                className="flex h-12 w-full items-center justify-between rounded-2xl border border-slate-200 bg-white/95 px-4 text-left text-sm font-semibold text-slate-900 shadow-xs transition hover:border-slate-300 hover:bg-white"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Pencil className="h-4 w-4 text-slate-600" />
-                  <span>Edit profile, trade &amp; references</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
                 disabled={busy}
                 onClick={() => void handleExit()}
                 className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-red-600 text-sm font-semibold text-white shadow-xs transition hover:bg-red-700 disabled:opacity-60"
@@ -952,23 +1194,24 @@ export default function App() {
                 ) : (
                   <LogOut className="h-4 w-4" />
                 )}
-                <span>Sign out</span>
+                <span>Log out</span>
               </button>
             </section>
           )}
         </div>
       </main>
 
-      {/* Bottom Menu Bar: Seekers, GiGs/Vacancies, Businesses, Settings */}
+      {/* Bottom Menu Bar: Seekers, GiGs/Vacancies, Businesses, Profile, Settings */}
       <nav
         aria-label="Bottom navigation"
         className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
       >
-        <div className="mx-auto grid h-16 max-w-xl grid-cols-4 items-center px-1">
+        <div className="mx-auto grid h-16 max-w-2xl grid-cols-5 items-center px-1">
           {[
             { id: 'seekers' as const, label: 'Seekers', icon: Users },
             { id: 'gigs' as const, label: 'GiGs/Vacancies', icon: Briefcase },
             { id: 'businesses' as const, label: 'Businesses', icon: Building2 },
+            { id: 'profile' as const, label: 'Profile', icon: User },
             { id: 'settings' as const, label: 'Settings', icon: Settings },
           ].map((item) => {
             const Icon = item.icon;

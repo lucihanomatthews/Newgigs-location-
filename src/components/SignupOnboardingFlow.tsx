@@ -132,7 +132,6 @@ interface SignupOnboardingFlowProps {
   initialProfile?: Partial<OnboardingProfile> | null;
   saving?: boolean;
   onComplete: (profile: OnboardingProfile) => Promise<void> | void;
-  onSignOut: () => void;
 }
 
 export function SignupOnboardingFlow({
@@ -140,7 +139,6 @@ export function SignupOnboardingFlow({
   initialProfile,
   saving = false,
   onComplete,
-  onSignOut,
 }: SignupOnboardingFlowProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [error, setError] = useState('');
@@ -368,13 +366,6 @@ export function SignupOnboardingFlow({
               Step {step} of 3
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            Sign out
-          </button>
         </div>
 
         <div className="mx-auto mt-2.5 grid w-full max-w-3xl grid-cols-3 gap-2">
