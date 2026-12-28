@@ -4,6 +4,7 @@ import {
   Building2,
   Check,
   ExternalLink,
+  Globe,
   ImageUp,
   Lock,
   Mail,
@@ -23,6 +24,7 @@ export interface BusinessProfileData {
   backcoverURL: string;
   phone: string;
   email: string;
+  website?: string;
   address: string;
   socialLinks: SeekerSocialLink[];
   workTrade: string;
@@ -117,6 +119,7 @@ export function BusinessProfileCard({
   const [backcoverURL, setBackcoverURL] = useState(initialProfile.backcoverURL);
   const [phone, setPhone] = useState(initialProfile.phone);
   const [email, setEmail] = useState(initialProfile.email);
+  const [website, setWebsite] = useState(initialProfile.website || '');
   const [address, setAddress] = useState(initialProfile.address);
   const [socialLinks, setSocialLinks] = useState<SeekerSocialLink[]>(
     initialProfile.socialLinks.length > 0 ? initialProfile.socialLinks : [createEmptySocialLink()]
@@ -135,6 +138,7 @@ export function BusinessProfileCard({
     setBackcoverURL(initialProfile.backcoverURL);
     setPhone(initialProfile.phone);
     setEmail(initialProfile.email);
+    setWebsite(initialProfile.website || '');
     setAddress(initialProfile.address);
     setSocialLinks(
       initialProfile.socialLinks.length > 0
@@ -153,6 +157,7 @@ export function BusinessProfileCard({
     const cleanName = businessName.trim();
     const cleanPhone = phone.trim();
     const cleanEmail = email.trim();
+    const cleanWebsite = website.trim();
     const cleanAddress = address.trim();
     const cleanTrade = workTrade.trim();
 
@@ -162,6 +167,10 @@ export function BusinessProfileCard({
     }
     if (!cleanPhone && !cleanEmail) {
       setError('Please enter contact information (phone number or email).');
+      return;
+    }
+    if (cleanWebsite && !sanitizeHref(cleanWebsite)) {
+      setError('Please enter a valid website link (e.g. https://yourbusiness.com).');
       return;
     }
     if (!cleanTrade) {
@@ -183,6 +192,7 @@ export function BusinessProfileCard({
       backcoverURL: backcoverURL.trim(),
       phone: cleanPhone,
       email: cleanEmail,
+      website: cleanWebsite,
       address: cleanAddress,
       socialLinks: cleanLinks,
       workTrade: cleanTrade,
@@ -284,6 +294,24 @@ export function BusinessProfileCard({
                   <Mail className="h-3.5 w-3.5 shrink-0 text-black" />
                   <span className="truncate">{email}</span>
                 </p>
+              )}
+              {website && (
+                <div className="flex items-center gap-2 text-xs text-slate-800">
+                  <Globe className="h-3.5 w-3.5 shrink-0 text-black" />
+                  {sanitizeHref(website) ? (
+                    <a
+                      href={sanitizeHref(website)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-w-0 items-center gap-1 truncate font-medium text-emerald-700 hover:underline"
+                    >
+                      <span className="truncate">{website}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <span className="truncate">{website}</span>
+                  )}
+                </div>
               )}
               {address && (
                 <p className="flex items-center gap-2 text-xs text-slate-800">
@@ -537,6 +565,14 @@ export function BusinessProfileCard({
                 className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
               />
             </div>
+            <input
+              type="text"
+              inputMode="url"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              placeholder="Business website link (e.g. https://yourbusiness.com, optional)"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
+            />
             <input
               type="text"
               value={address}

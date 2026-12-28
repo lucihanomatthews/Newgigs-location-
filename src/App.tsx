@@ -732,6 +732,7 @@ export default function App() {
         backcoverURL: savedBusinessProfile.backcoverURL || '',
         phone: savedBusinessProfile.phone || '',
         email: savedBusinessProfile.email || user?.email || '',
+        website: savedBusinessProfile.website || '',
         address: savedBusinessProfile.address || '',
         socialLinks: Array.isArray(savedBusinessProfile.socialLinks)
           ? savedBusinessProfile.socialLinks
@@ -747,6 +748,7 @@ export default function App() {
       backcoverURL: '',
       phone: '',
       email: user?.email || '',
+      website: '',
       address: selectedLocation?.label || '',
       socialLinks: [createEmptySocialLink()],
       workTrade: selectedTrade || '',
@@ -777,7 +779,7 @@ export default function App() {
     saveLocalBusinessProfile(uid, profile);
     setSavedBusinessProfile(profile);
     const existing = userRows.find((r) => r.id === uid)?.data || {};
-    await addDoc(collection(db, 'users'), {
+    await updateDoc(doc(db, 'users', uid), {
       ...existing,
       id: uid,
       email: profile.email || user?.email || 'admin@newgigs.app',
