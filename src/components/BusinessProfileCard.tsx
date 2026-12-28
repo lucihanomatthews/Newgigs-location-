@@ -17,6 +17,7 @@ import {
 import { GIG_TRADES } from './GigTradeLocationPopup';
 import { ToolsWallpaper } from './ToolsWallpaper';
 import { createEmptySocialLink, type SeekerSocialLink } from './SeekerProfileCard';
+import { LocationAutocompleteInput } from './LocationAutocompleteInput';
 
 export interface BusinessProfileData {
   businessName: string;
@@ -26,6 +27,8 @@ export interface BusinessProfileData {
   email: string;
   website?: string;
   address: string;
+  addressLat?: number;
+  addressLng?: number;
   socialLinks: SeekerSocialLink[];
   workTrade: string;
   isLocked: boolean;
@@ -121,6 +124,11 @@ export function BusinessProfileCard({
   const [email, setEmail] = useState(initialProfile.email);
   const [website, setWebsite] = useState(initialProfile.website || '');
   const [address, setAddress] = useState(initialProfile.address);
+  const [addressCoords, setAddressCoords] = useState<{ lat: number; lng: number } | null>(
+    typeof initialProfile.addressLat === 'number' && typeof initialProfile.addressLng === 'number'
+      ? { lat: initialProfile.addressLat, lng: initialProfile.addressLng }
+      : null
+  );
   const [socialLinks, setSocialLinks] = useState<SeekerSocialLink[]>(
     initialProfile.socialLinks.length > 0 ? initialProfile.socialLinks : [createEmptySocialLink()]
   );
@@ -140,6 +148,11 @@ export function BusinessProfileCard({
     setEmail(initialProfile.email);
     setWebsite(initialProfile.website || '');
     setAddress(initialProfile.address);
+    setAddressCoords(
+      typeof initialProfile.addressLat === 'number' && typeof initialProfile.addressLng === 'number'
+        ? { lat: initialProfile.addressLat, lng: initialProfile.addressLng }
+        : null
+    );
     setSocialLinks(
       initialProfile.socialLinks.length > 0
         ? initialProfile.socialLinks
@@ -196,6 +209,7 @@ export function BusinessProfileCard({
       email: cleanEmail,
       website: cleanWebsite,
       address: cleanAddress,
+      ...(addressCoords ? { addressLat: addressCoords.lat, addressLng: addressCoords.lng } : {}),
       socialLinks: cleanLinks,
       workTrade: cleanTrade,
       isLocked: false,
@@ -619,13 +633,29 @@ export function BusinessProfileCard({
               placeholder="Business website link (e.g. https://yourbusiness.com, optional)"
               className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
             />
-            <input
-              type="text"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="Business address or area (optional)"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
-            />
+            <div className="space-y-1">
+              <LocationAutocompleteInput
+                value={address}
+                onChange={(val) => {
+                  setAddress(val);
+                  if (!val.trim()) setAddressCoords(null);
+                }}
+                onSelectLocation={(loc) => {
+                  setAddress(loc.label);
+                  setAddressCoords({ lat: loc.lat, lng: loc.lng });
+                }}
+                placeholder="Business address or area (type for suggestions or Auto)"
+                ariaLabel="Business address or area"
+                showAutoButton={true}
+                onPlaySound={onPlaySound}
+              />
+              {addressCoords && (
+                <p className="flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+                  <MapPin className="h-3 w-3 shrink-0" />
+                  Location pinned ({addressCoords.lat.toFixed(4)}, {addressCoords.lng.toFixed(4)})
+                </p>
+              )}
+            </div>
           </div>
 
           {/* Social Media Links (Optional, add more) */}

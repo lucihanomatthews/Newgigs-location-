@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { GIG_TRADES } from './GigTradeLocationPopup';
 import { AvatarPickerModal, type AvatarPickerMode } from './AvatarPickerModal';
+import { LocationAutocompleteInput } from './LocationAutocompleteInput';
 
 export interface SeekerSocialLink {
   id: string;
@@ -495,12 +496,14 @@ export function SeekerProfileCard({
               className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
             />
           </div>
-          <input
-            type="text"
+          <LocationAutocompleteInput
             value={city}
-            onChange={(e) => setCity(e.target.value)}
-            placeholder="City or neighborhood (optional)"
-            className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-black"
+            onChange={(val) => setCity(val)}
+            onSelectLocation={(loc) => setCity(loc.label)}
+            placeholder="City or neighborhood (type for suggestions or Auto)"
+            ariaLabel="City or neighborhood"
+            showAutoButton={true}
+            onPlaySound={onPlaySound}
           />
         </div>
 

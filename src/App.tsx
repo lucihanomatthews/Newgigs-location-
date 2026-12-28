@@ -827,6 +827,8 @@ export default function App() {
         email: savedBusinessProfile.email || user?.email || '',
         website: savedBusinessProfile.website || '',
         address: savedBusinessProfile.address || '',
+        addressLat: savedBusinessProfile.addressLat,
+        addressLng: savedBusinessProfile.addressLng,
         socialLinks: Array.isArray(savedBusinessProfile.socialLinks)
           ? savedBusinessProfile.socialLinks
           : [createEmptySocialLink()],
@@ -843,6 +845,8 @@ export default function App() {
       email: user?.email || '',
       website: '',
       address: selectedLocation?.label || '',
+      addressLat: selectedLocation?.lat,
+      addressLng: selectedLocation?.lng,
       socialLinks: [createEmptySocialLink()],
       workTrade: selectedTrade || '',
       isLocked: false,
