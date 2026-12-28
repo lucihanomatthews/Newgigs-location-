@@ -3779,7 +3779,7 @@ export default function App() {
                 }
                 setActiveTab('gigs');
                 setMapOpen(true);
-                setGigsOpen(true);
+                setGigsOpen(false);
                 setGigsMinimized(false);
               }}
               aria-label="GiGs"
