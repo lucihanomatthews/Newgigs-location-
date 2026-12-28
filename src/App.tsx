@@ -1448,47 +1448,42 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="space-y-5">
-                    {/* Available businesses to hire */}
-                    <div className="space-y-3">
-                      <h3 className="font-display text-sm font-bold text-slate-900">
-                        Available businesses to hire
-                      </h3>
-                      {loadingDirectory ? (
-                        <div className="flex justify-center py-8">
-                          <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
-                        </div>
-                      ) : hireableBusinesses.length === 0 ? (
-                        <div className="rounded-2xl border border-slate-200 bg-white/95 p-6 text-center text-xs text-slate-500">
-                          No businesses available to hire right now.
-                        </div>
-                      ) : (
-                        <CircleSlideshow
-                          ariaLabel="Hire services slideshow"
-                          items={hireableBusinesses.map((row) => {
-                            const d = row.data || {};
-                            const bp = d.businessProfile || {};
-                            const name =
-                              bp.businessName || d.businessName || d.displayName || 'Business';
-                            const photo = getBusinessLogo(d);
-                            const trade = bp.category || d.trade || '';
-                            const loc = bp.address || d.basicInfo?.location || '';
-                            return {
-                              id: row.id,
-                              name,
-                              subtitle: [trade, loc].filter(Boolean).join(' · '),
-                              imageUrl: photo,
-                              initials: getInitials(name),
-                              accentClass: 'bg-emerald-700',
-                              onSelect: () => setSelectedBusinessRow(row),
-                              actionLabel: 'Hire service',
-                              onAction: () => handleOpenHireModal(row),
-                            };
-                          })}
-                        />
-                      )}
-                    </div>
+                {loadingDirectory ? (
+                  <div className="flex justify-center py-12">
+                    <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                  </div>
+                ) : hireableBusinesses.length === 0 ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
+                    No businesses available to hire right now.
+                  </div>
+                ) : (
+                  <CircleSlideshow
+                    ariaLabel="Hire services slideshow"
+                    items={hireableBusinesses.map((row) => {
+                      const d = row.data || {};
+                      const bp = d.businessProfile || {};
+                      const name =
+                        bp.businessName || d.businessName || d.displayName || 'Business';
+                      const photo = getBusinessLogo(d);
+                      const trade = bp.category || d.trade || '';
+                      const loc = bp.address || d.basicInfo?.location || '';
+                      return {
+                        id: row.id,
+                        name,
+                        subtitle: [trade, loc].filter(Boolean).join(' · '),
+                        imageUrl: photo,
+                        initials: getInitials(name),
+                        accentClass: 'bg-emerald-700',
+                        onSelect: () => setSelectedBusinessRow(row),
+                        actionLabel: 'Hire service',
+                        onAction: () => handleOpenHireModal(row),
+                      };
+                    })}
+                  />
+                )}
 
+                {(incomingHireRequests.length > 0 || sentHireRequests.length > 0) && (
+                  <div className="mt-6 space-y-5">
                     {/* Incoming requests (for businesses) */}
                     {incomingHireRequests.length > 0 && (
                       <div className="space-y-3">
@@ -1593,16 +1588,12 @@ export default function App() {
                     )}
 
                     {/* Sent hire requests */}
+                    {sentHireRequests.length > 0 && (
                     <div className="space-y-3">
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         My sent hire requests
                       </h3>
-                      {sentHireRequests.length === 0 ? (
-                        <div className="rounded-2xl border border-slate-200 bg-white/95 p-6 text-center text-xs text-slate-500">
-                          You have not sent any hire requests yet.
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5">
+                      <div className="space-y-2.5">
                           {sentHireRequests.map((req) => {
                             const r = req.data || {};
                             const status = String(r.status || 'pending').toLowerCase();
@@ -1681,9 +1672,10 @@ export default function App() {
                             );
                           })}
                         </div>
-                      )}
                     </div>
+                    )}
                   </div>
+                )}
               </section>
             );
           })()}

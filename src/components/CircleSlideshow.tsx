@@ -87,7 +87,7 @@ export function CircleSlideshow({
       onTouchStart={() => setPaused(true)}
       onTouchEnd={() => setPaused(false)}
       onTouchCancel={() => setPaused(false)}
-      className="relative rounded-2xl border border-slate-200 bg-white/95 px-2 py-5 shadow-xs sm:px-4"
+      className="relative py-2"
     >
       {canSlide && (
         <>
@@ -95,7 +95,7 @@ export function CircleSlideshow({
             type="button"
             onClick={goPrev}
             aria-label={`Previous in ${ariaLabel}`}
-            className="absolute top-[74px] left-2 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-900 shadow-sm transition hover:bg-slate-100 sm:left-3"
+            className="absolute top-[78px] left-1 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/80 bg-white/90 text-slate-900 shadow-md backdrop-blur-sm transition hover:bg-white sm:left-2"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -103,7 +103,7 @@ export function CircleSlideshow({
             type="button"
             onClick={goNext}
             aria-label={`Next in ${ariaLabel}`}
-            className="absolute top-[74px] right-2 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-900 shadow-sm transition hover:bg-slate-100 sm:right-3"
+            className="absolute top-[78px] right-1 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/80 bg-white/90 text-slate-900 shadow-md backdrop-blur-sm transition hover:bg-white sm:right-2"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -112,7 +112,7 @@ export function CircleSlideshow({
 
       <div
         ref={trackRef}
-        className={`flex items-start gap-5 overflow-x-auto scroll-smooth px-8 py-2 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+        className={`flex items-start gap-5 overflow-x-auto scroll-smooth px-9 py-6 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
           items.length <= 2 ? 'justify-center' : 'justify-start'
         }`}
       >
@@ -120,13 +120,15 @@ export function CircleSlideshow({
           const isActive = idx === activeIndex;
           const imgKey = `${item.id}_${item.imageUrl || ''}`;
           const showImg = Boolean(item.imageUrl && !failedImages[imgKey]);
+          const floatClass =
+            !paused && !reducedMotion ? `circle-float-${idx % 4}` : '';
           return (
             <div
               key={item.id}
               ref={(el) => {
                 itemRefs.current[idx] = el;
               }}
-              className="flex w-[140px] shrink-0 snap-center flex-col items-center text-center sm:w-[156px]"
+              className={`flex w-[140px] shrink-0 snap-center flex-col items-center text-center sm:w-[156px] ${floatClass}`}
             >
               <button
                 type="button"
@@ -138,12 +140,12 @@ export function CircleSlideshow({
                 className="group flex w-full flex-col items-center rounded-2xl p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-black"
               >
                 <div
-                  className={`relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-4 border-white text-lg font-bold text-white shadow-md transition-all duration-500 sm:h-28 sm:w-28 ${
+                  className={`relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-4 border-white text-lg font-bold text-white transition-all duration-500 sm:h-28 sm:w-28 ${
                     item.accentClass || 'bg-slate-900'
                   } ${
                     isActive
-                      ? 'scale-105 ring-2 ring-emerald-600 shadow-lg'
-                      : 'opacity-90 ring-1 ring-slate-200 group-hover:scale-105 group-hover:opacity-100 group-hover:ring-slate-400'
+                      ? 'scale-105 ring-2 ring-emerald-600 shadow-[0_18px_36px_-10px_rgba(15,23,42,0.38)]'
+                      : 'opacity-95 ring-1 ring-slate-200/80 shadow-[0_12px_26px_-8px_rgba(15,23,42,0.24)] group-hover:scale-105 group-hover:opacity-100 group-hover:ring-slate-400'
                   }`}
                 >
                   {showImg ? (
@@ -170,13 +172,13 @@ export function CircleSlideshow({
                 </span>
 
                 {item.isPrivate ? (
-                  <span className="mt-0.5 flex items-center justify-center gap-1 text-[11px] text-slate-500">
+                  <span className="mt-0.5 flex items-center justify-center gap-1 text-[11px] text-slate-600">
                     <Lock className="h-3 w-3 shrink-0" />
                     <span>Private profile</span>
                   </span>
                 ) : (
                   item.subtitle && (
-                    <span className="mt-0.5 line-clamp-1 w-full px-1 text-[11px] text-slate-500">
+                    <span className="mt-0.5 line-clamp-1 w-full px-1 text-[11px] text-slate-600">
                       {item.subtitle}
                     </span>
                   )
@@ -190,7 +192,7 @@ export function CircleSlideshow({
                     setActiveIndex(idx);
                     item.onAction?.();
                   }}
-                  className="mt-2 inline-flex h-9 items-center justify-center rounded-xl bg-black px-3.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-xs transition hover:bg-slate-800"
+                  className="mt-2 inline-flex h-9 items-center justify-center rounded-xl bg-black px-3.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-md transition hover:bg-slate-800"
                 >
                   {item.actionLabel}
                 </button>
@@ -201,7 +203,7 @@ export function CircleSlideshow({
       </div>
 
       {canSlide && (
-        <div className="mt-3 flex items-center justify-center gap-1.5" aria-label="Slide indicators">
+        <div className="mt-1 flex items-center justify-center gap-1.5" aria-label="Slide indicators">
           {items.map((item, idx) => {
             const isActive = idx === activeIndex;
             return (
@@ -212,7 +214,7 @@ export function CircleSlideshow({
                 aria-label={`Show ${item.name}`}
                 aria-current={isActive ? 'true' : undefined}
                 className={`h-2 rounded-full transition-all duration-300 ${
-                  isActive ? 'w-6 bg-black' : 'w-2 bg-slate-300 hover:bg-slate-400'
+                  isActive ? 'w-6 bg-black' : 'w-2 bg-slate-400/70 hover:bg-slate-500'
                 }`}
               />
             );
