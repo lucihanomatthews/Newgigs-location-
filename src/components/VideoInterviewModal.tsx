@@ -162,8 +162,10 @@ export function VideoInterviewModal({
 }: VideoInterviewModalProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
+  const remoteAudioStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
 
   const remoteDescSetRef = useRef(false);
@@ -183,6 +185,9 @@ export function VideoInterviewModal({
   const micMutedRef = useRef(false);
   const cameraOffRef = useRef(false);
   const peerReceivingWebRtcVideoRef = useRef(false);
+  const remoteVideoPlayingRef = useRef(false);
+  const ackCountRef = useRef(0);
+  const connectingAtRef = useRef<number>(role === 'callee' ? Date.now() : 0);
   const callStateRef = useRef<'ringing' | 'connecting' | 'connected' | 'rejected' | 'ended'>(
     role === 'caller' ? 'ringing' : 'connecting'
   );
@@ -208,6 +213,9 @@ export function VideoInterviewModal({
 
   useEffect(() => {
     callStateRef.current = callState;
+    if (callState === 'connecting' && connectingAtRef.current === 0) {
+      connectingAtRef.current = Date.now();
+    }
   }, [callState]);
 
   const normalizedStatus = String(requestStatus || '').toLowerCase();
@@ -233,6 +241,8 @@ export function VideoInterviewModal({
   const syncVideoElements = () => {
     const localEl = localVideoRef.current;
     const remoteEl = remoteVideoRef.current;
+    const remoteAudioEl = remoteAudioRef.current;
+
     if (localEl && localStreamRef.current) {
       if (localEl.srcObject !== localStreamRef.current) {
         localEl.srcObject = localStreamRef.current;
@@ -240,17 +250,35 @@ export function VideoInterviewModal({
       localEl.muted = true;
       localEl.play().catch(() => {});
     }
+
     if (remoteEl && remoteStreamRef.current) {
       if (remoteEl.srcObject !== remoteStreamRef.current) {
         remoteEl.srcObject = remoteStreamRef.current;
       }
-      remoteEl.play().catch((err: any) => {
-        if (err?.name === 'NotAllowedError') {
-          remoteEl.muted = true;
-          setAudioAutoplayBlocked(true);
-          remoteEl.play().catch(() => {});
-        }
-      });
+      // Keep <video> muted so hardware video decoding never stalls on audio autoplay policies;
+      // remote voice plays through the dedicated <audio> element below.
+      remoteEl.muted = true;
+      remoteEl.play().catch(() => {});
+    }
+
+    if (remoteAudioEl && remoteAudioStreamRef.current) {
+      if (remoteAudioEl.srcObject !== remoteAudioStreamRef.current) {
+        remoteAudioEl.srcObject = remoteAudioStreamRef.current;
+      }
+      remoteAudioEl.muted = false;
+      remoteAudioEl.volume = 1;
+      if (remoteAudioStreamRef.current.getAudioTracks().length > 0) {
+        remoteAudioEl
+          .play()
+          .then(() => {
+            setAudioAutoplayBlocked(false);
+          })
+          .catch((err: any) => {
+            if (err?.name === 'NotAllowedError') {
+              setAudioAutoplayBlocked(true);
+            }
+          });
+      }
     }
   };
 
@@ -423,6 +451,9 @@ export function VideoInterviewModal({
     offerHandledRef.current = false;
     answerHandledRef.current = false;
     peerReceivingWebRtcVideoRef.current = false;
+    remoteVideoPlayingRef.current = false;
+    ackCountRef.current = 0;
+    connectingAtRef.current = role === 'callee' ? Date.now() : 0;
     appliedIceKeysRef.current.clear();
     queuedIceRef.current = [];
     localIceBufferRef.current = [];
@@ -496,6 +527,13 @@ export function VideoInterviewModal({
 
     void setupRealtimeBroadcast();
 
+    const voiceAudioConstraints: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1,
+    };
+
     const setupCall = async () => {
       let acquiredStream: MediaStream | null = null;
       let initialCamOff = false;
@@ -505,40 +543,42 @@ export function VideoInterviewModal({
           acquiredStream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: 'user',
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 30 },
+              width: { ideal: 960, max: 1280 },
+              height: { ideal: 540, max: 720 },
+              frameRate: { ideal: 30, max: 30 },
             },
-            audio: true,
+            audio: voiceAudioConstraints,
           });
-          const width = acquiredStream.getVideoTracks()[0]?.getSettings?.()?.width || 1280;
+          const width = acquiredStream.getVideoTracks()[0]?.getSettings?.()?.width || 960;
           if (!cancelled) {
-            if (width >= 1080) {
+            if (width >= 720) {
               setDeviceQuality('hd');
-              setQualityLabel('Full HD (1080p) · Two-Way Live Video');
-            } else if (width >= 720) {
-              setDeviceQuality('hd');
-              setQualityLabel('HD Quality (720p) · Two-Way Live Video');
+              setQualityLabel('HD Quality · Smooth Audio & Video');
             } else {
               setDeviceQuality('sd');
-              setQualityLabel('Standard Quality (480p) · Live Video');
+              setQualityLabel('Balanced Quality · Smooth Audio & Video');
             }
           }
         } catch {
           try {
             acquiredStream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-              audio: true,
+              video: {
+                facingMode: 'user',
+                width: { ideal: 640, max: 854 },
+                height: { ideal: 360, max: 480 },
+                frameRate: { ideal: 24, max: 30 },
+              },
+              audio: voiceAudioConstraints,
             });
             if (!cancelled) {
               setDeviceQuality('sd');
-              setQualityLabel('Standard Definition · Live Video');
+              setQualityLabel('Standard Definition · Smooth Audio & Video');
             }
           } catch {
             try {
               acquiredStream = await navigator.mediaDevices.getUserMedia({
                 video: false,
-                audio: true,
+                audio: voiceAudioConstraints,
               });
               initialCamOff = true;
               cameraOffRef.current = true;
@@ -571,6 +611,19 @@ export function VideoInterviewModal({
         return;
       }
 
+      if (acquiredStream) {
+        acquiredStream.getAudioTracks().forEach((t) => {
+          try {
+            if ('contentHint' in t) t.contentHint = 'speech';
+          } catch {}
+        });
+        acquiredStream.getVideoTracks().forEach((t) => {
+          try {
+            if ('contentHint' in t) t.contentHint = 'motion';
+          } catch {}
+        });
+      }
+
       localStreamRef.current = acquiredStream;
       const hasLocalVid = Boolean(acquiredStream?.getVideoTracks().length);
       setHasLocalVideoTrack(hasLocalVid);
@@ -581,10 +634,28 @@ export function VideoInterviewModal({
 
       const remoteStream = new MediaStream();
       remoteStreamRef.current = remoteStream;
+      const remoteAudioStream = new MediaStream();
+      remoteAudioStreamRef.current = remoteAudioStream;
 
       if (acquiredStream) {
         acquiredStream.getTracks().forEach((track) => {
-          pc.addTrack(track, acquiredStream!);
+          const sender = pc.addTrack(track, acquiredStream!);
+          try {
+            const params = sender.getParameters();
+            if (!params.encodings || params.encodings.length === 0) {
+              params.encodings = [{}];
+            }
+            if (track.kind === 'video') {
+              (params as any).degradationPreference = 'maintain-framerate';
+              params.encodings[0].maxBitrate = 850_000;
+              params.encodings[0].maxFramerate = 30;
+            } else if (track.kind === 'audio') {
+              params.encodings[0].maxBitrate = 48_000;
+              (params.encodings[0] as any).priority = 'high';
+              (params.encodings[0] as any).networkPriority = 'high';
+            }
+            void sender.setParameters(params).catch(() => {});
+          } catch {}
         });
       }
       // Ensure transceivers exist to receive both video and audio even if local device is audio-only/no-cam
@@ -599,11 +670,51 @@ export function VideoInterviewModal({
         } catch {}
       }
 
-      const attachIncomingTrack = (track: MediaStreamTrack) => {
-        if (!remoteStream.getTracks().some((ex) => ex.id === track.id)) {
-          remoteStream.addTrack(track);
+      // Prefer hardware-friendly H264 / VP8 video codecs to prevent software-encode stutter
+      try {
+        const caps = RTCRtpReceiver.getCapabilities?.('video');
+        if (caps?.codecs?.length) {
+          const preferred = caps.codecs.filter((c) => {
+            const m = c.mimeType.toLowerCase();
+            return m === 'video/h264' || m === 'video/vp8';
+          });
+          const others = caps.codecs.filter((c) => {
+            const m = c.mimeType.toLowerCase();
+            return m !== 'video/h264' && m !== 'video/vp8';
+          });
+          if (preferred.length > 0) {
+            pc.getTransceivers().forEach((transceiver) => {
+              const kind =
+                transceiver.sender?.track?.kind || transceiver.receiver?.track?.kind;
+              if (kind === 'video') {
+                try {
+                  transceiver.setCodecPreferences?.([...preferred, ...others]);
+                } catch {}
+              }
+            });
+          }
         }
-        if (track.kind === 'video') {
+      } catch {}
+
+      const attachIncomingTrack = (track: MediaStreamTrack, receiver?: RTCRtpReceiver) => {
+        try {
+          if (receiver && 'playoutDelayHint' in receiver) {
+            (receiver as any).playoutDelayHint = 0.08;
+          }
+        } catch {}
+
+        if (track.kind === 'audio') {
+          if (!remoteAudioStream.getTracks().some((ex) => ex.id === track.id)) {
+            remoteAudioStream.addTrack(track);
+          }
+          track.onunmute = () => {
+            if (cancelled) return;
+            syncVideoElements();
+          };
+        } else if (track.kind === 'video') {
+          if (!remoteStream.getTracks().some((ex) => ex.id === track.id)) {
+            remoteStream.addTrack(track);
+          }
           setHasRemoteVideoTrack(true);
           track.onunmute = () => {
             if (cancelled) return;
@@ -620,13 +731,13 @@ export function VideoInterviewModal({
         if (cancelled) return;
         const incomingStream = event.streams && event.streams.length > 0 ? event.streams[0] : null;
         if (incomingStream) {
-          incomingStream.getTracks().forEach((t) => attachIncomingTrack(t));
+          incomingStream.getTracks().forEach((t) => attachIncomingTrack(t, event.receiver));
           incomingStream.onaddtrack = (ev) => {
-            if (!cancelled && ev.track) attachIncomingTrack(ev.track);
+            if (!cancelled && ev.track) attachIncomingTrack(ev.track, event.receiver);
           };
         }
         if (event.track) {
-          attachIncomingTrack(event.track);
+          attachIncomingTrack(event.track, event.receiver);
         }
       };
 
@@ -720,7 +831,7 @@ export function VideoInterviewModal({
 
     // Safety poll every 1.2s while connecting/ringing in case table Realtime publication is off
     const pollTimer = setInterval(async () => {
-      if (cancelled) return;
+      if (cancelled || pcRef.current?.connectionState === 'connected') return;
       try {
         const snap = await getDoc(doc(db, 'hireRequests', requestId));
         if (!cancelled && snap.exists()) {
@@ -760,58 +871,92 @@ export function VideoInterviewModal({
         localStreamRef.current = null;
       }
       remoteStreamRef.current = null;
+      remoteAudioStreamRef.current = null;
     };
   }, [requestId, callId, role]);
 
-  // Monitor remote <video> live frame decoding & keep playback alive
+  // Monitor remote <video> & <audio> playback without triggering redundant re-renders
   useEffect(() => {
     const checker = setInterval(() => {
       const el = remoteVideoRef.current;
       if (el && el.srcObject && el.videoWidth > 0 && el.videoHeight > 0 && !el.paused && !el.ended) {
-        setRemoteVideoPlaying(true);
-        setHasRemoteStream(true);
-        setHasRemoteVideoTrack(true);
-        setCallState('connected');
-        sendRealtimeBroadcast('webrtc-video-ack', {});
+        if (!remoteVideoPlayingRef.current) {
+          remoteVideoPlayingRef.current = true;
+          setRemoteVideoPlaying(true);
+          setHasRemoteStream(true);
+          setHasRemoteVideoTrack(true);
+          setCallState('connected');
+        }
+        if (ackCountRef.current < 3) {
+          ackCountRef.current += 1;
+          sendRealtimeBroadcast('webrtc-video-ack', {});
+        }
       } else if (el && el.srcObject && remoteStreamRef.current?.getVideoTracks().length) {
-        el.play().catch((err: any) => {
-          if (err?.name === 'NotAllowedError') {
-            el.muted = true;
-            setAudioAutoplayBlocked(true);
-            el.play().catch(() => {});
-          }
-        });
+        el.muted = true;
+        el.play().catch(() => {});
       }
-    }, 450);
+
+      const audioEl = remoteAudioRef.current;
+      if (
+        audioEl &&
+        audioEl.srcObject &&
+        audioEl.paused &&
+        remoteAudioStreamRef.current?.getAudioTracks().length
+      ) {
+        audioEl.muted = false;
+        audioEl.volume = 1;
+        audioEl
+          .play()
+          .then(() => {
+            setAudioAutoplayBlocked(false);
+          })
+          .catch((err: any) => {
+            if (err?.name === 'NotAllowedError') {
+              setAudioAutoplayBlocked(true);
+            }
+          });
+      }
+    }, 600);
     return () => clearInterval(checker);
   }, []);
 
-  // Low-bandwidth Realtime live-frame stream ONLY until peer confirms native WebRTC video is rendering
+  // Low-bandwidth Realtime live-frame fallback ONLY if native WebRTC hasn't connected after 2.8s
   useEffect(() => {
     if (!hasLocalVideoTrack || cameraOff) return;
     const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 240;
+    canvas.width = 240;
+    canvas.height = 180;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     const timer = setInterval(() => {
       if (cameraOffRef.current || peerReceivingWebRtcVideoRef.current) return;
-      if (callStateRef.current === 'ringing' || callStateRef.current === 'rejected' || callStateRef.current === 'ended') {
+      if (pcRef.current?.connectionState === 'connected') return;
+      if (
+        callStateRef.current === 'ringing' ||
+        callStateRef.current === 'rejected' ||
+        callStateRef.current === 'ended'
+      ) {
+        return;
+      }
+      if (
+        connectingAtRef.current === 0 ||
+        Date.now() - connectingAtRef.current < 2800
+      ) {
         return;
       }
       const videoEl = localVideoRef.current;
       if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) return;
       try {
         const aspect = videoEl.videoWidth / Math.max(1, videoEl.videoHeight);
-        const w = 320;
-        const h = Math.max(180, Math.round(w / Math.max(0.5, aspect)));
+        const w = 240;
+        const h = Math.max(135, Math.round(w / Math.max(0.5, aspect)));
         if (canvas.height !== h) canvas.height = h;
         ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-        const frame = canvas.toDataURL('image/jpeg', 0.62);
+        const frame = canvas.toDataURL('image/jpeg', 0.5);
         sendRealtimeBroadcast('video-frame', { frame });
       } catch {}
-    }, 200);
+    }, 350);
 
     return () => clearInterval(timer);
   }, [hasLocalVideoTrack, cameraOff]);
@@ -850,14 +995,24 @@ export function VideoInterviewModal({
     }
   };
 
+  const resumeRemoteAudio = () => {
+    const audioEl = remoteAudioRef.current;
+    if (audioEl && remoteAudioStreamRef.current?.getAudioTracks().length) {
+      if (audioEl.srcObject !== remoteAudioStreamRef.current) {
+        audioEl.srcObject = remoteAudioStreamRef.current;
+      }
+      audioEl.muted = false;
+      audioEl.volume = 1;
+      audioEl
+        .play()
+        .then(() => setAudioAutoplayBlocked(false))
+        .catch(() => {});
+    }
+  };
+
   const handleUnmuteAudio = () => {
     onPlaySound?.();
-    const el = remoteVideoRef.current;
-    if (el) {
-      el.muted = false;
-      el.play().catch(() => {});
-    }
-    setAudioAutoplayBlocked(false);
+    resumeRemoteAudio();
   };
 
   const handleHangUp = async () => {
@@ -887,8 +1042,10 @@ export function VideoInterviewModal({
       role="dialog"
       aria-modal="true"
       aria-label="Live two-way video call"
+      onPointerDown={resumeRemoteAudio}
       className="fixed inset-0 z-[95] flex items-center justify-center bg-black/90 p-2 sm:p-4 backdrop-blur-md"
     >
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
       <div className="flex h-full max-h-[720px] w-full max-w-[520px] flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 text-white shadow-2xl">
         {/* Top Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/95 px-4 py-3 backdrop-blur-sm">
@@ -957,18 +1114,25 @@ export function VideoInterviewModal({
 
         {/* Two-Way Video Stage */}
         <div className="relative flex-1 overflow-hidden bg-slate-950">
-          {/* Remote Live Video Element (never display:none so frames always decode immediately) */}
+          {/* Remote Live Video Element (muted so browser autoplay never stalls; audio plays via <audio> above) */}
           <video
             ref={remoteVideoRef}
             autoPlay
             playsInline
+            muted
             onLoadedMetadata={() => syncVideoElements()}
             onPlaying={() => {
-              setRemoteVideoPlaying(true);
-              setHasRemoteStream(true);
-              setHasRemoteVideoTrack(true);
-              setCallState('connected');
-              sendRealtimeBroadcast('webrtc-video-ack', {});
+              if (!remoteVideoPlayingRef.current) {
+                remoteVideoPlayingRef.current = true;
+                setRemoteVideoPlaying(true);
+                setHasRemoteStream(true);
+                setHasRemoteVideoTrack(true);
+                setCallState('connected');
+              }
+              if (ackCountRef.current < 3) {
+                ackCountRef.current += 1;
+                sendRealtimeBroadcast('webrtc-video-ack', {});
+              }
             }}
             className={
               swappedView

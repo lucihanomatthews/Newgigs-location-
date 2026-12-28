@@ -60,14 +60,20 @@ interface GigTradeLocationPopupProps {
   initialTrade?: string;
   initialLocation?: SelectedLocation | null;
   lockedLocation?: SelectedLocation | null;
+  radiusMiles?: number;
+  onChangeRadiusMiles?: (miles: number) => void;
   onComplete: (trade: string, location: SelectedLocation) => void;
   onClose: () => void;
 }
+
+const POPUP_MILES_PRESETS = [1, 5, 10, 25, 50] as const;
 
 export function GigTradeLocationPopup({
   initialTrade = '',
   initialLocation = null,
   lockedLocation = null,
+  radiusMiles = 10,
+  onChangeRadiusMiles,
   onComplete,
   onClose,
 }: GigTradeLocationPopupProps) {
@@ -81,9 +87,25 @@ export function GigTradeLocationPopup({
   const [searching, setSearching] = useState(false);
   const [locatingGps, setLocatingGps] = useState(false);
   const [pickedLocation, setPickedLocation] = useState<SelectedLocation | null>(initialLocation);
+  const [milesDraft, setMilesDraft] = useState<string>(String(radiusMiles));
   const [error, setError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const skipNextSearchRef = useRef(false);
+
+  useEffect(() => {
+    setMilesDraft(String(radiusMiles));
+  }, [radiusMiles]);
+
+  const applyRadiusMiles = (val: string) => {
+    const parsed = parseFloat(val);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setMilesDraft(String(radiusMiles));
+      return;
+    }
+    const clamped = Math.min(500, Math.max(0.5, Math.round(parsed * 10) / 10));
+    setMilesDraft(String(clamped));
+    onChangeRadiusMiles?.(clamped);
+  };
 
   // Live OpenStreetMap Nominatim autocomplete suggestions when typing location
   useEffect(() => {
@@ -349,6 +371,45 @@ export function GigTradeLocationPopup({
                   );
                 })}
               </div>
+              {onChangeRadiusMiles && (
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-800">
+                      Nearby Gig Radius (Miles)
+                    </span>
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5">
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={500}
+                        step="any"
+                        aria-label="Search radius in miles"
+                        value={milesDraft}
+                        onChange={(e) => setMilesDraft(e.target.value)}
+                        onBlur={() => applyRadiusMiles(milesDraft)}
+                        className="w-12 bg-transparent text-center text-xs font-bold text-slate-900 outline-none tabular-nums"
+                      />
+                      <span className="text-[10px] font-semibold text-slate-500">mi</span>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    {POPUP_MILES_PRESETS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => applyRadiusMiles(String(m))}
+                        className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition tabular-nums ${
+                          radiusMiles === m
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {m} mi
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {lockedLocation && (
                 <p className="mt-3 flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-[11px] font-medium text-slate-600">
                   <MapPin className="h-3.5 w-3.5 shrink-0 text-black" />
@@ -422,6 +483,46 @@ export function GigTradeLocationPopup({
                 </div>
               )}
 
+              {onChangeRadiusMiles && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-800">
+                      Search Radius (Miles)
+                    </span>
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5">
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={500}
+                        step="any"
+                        aria-label="Search radius in miles"
+                        value={milesDraft}
+                        onChange={(e) => setMilesDraft(e.target.value)}
+                        onBlur={() => applyRadiusMiles(milesDraft)}
+                        className="w-12 bg-transparent text-center text-xs font-bold text-slate-900 outline-none tabular-nums"
+                      />
+                      <span className="text-[10px] font-semibold text-slate-500">mi</span>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    {POPUP_MILES_PRESETS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => applyRadiusMiles(String(m))}
+                        className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition tabular-nums ${
+                          radiusMiles === m
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {m} mi
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {error && (
                 <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                   {error}
@@ -431,7 +532,10 @@ export function GigTradeLocationPopup({
               <button
                 type="button"
                 disabled={!pickedLocation && suggestions.length === 0}
-                onClick={() => void handleDone()}
+                onClick={() => {
+                  applyRadiusMiles(milesDraft);
+                  void handleDone();
+                }}
                 className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-black text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-45"
               >
                 <MapPin className="h-3.5 w-3.5" />

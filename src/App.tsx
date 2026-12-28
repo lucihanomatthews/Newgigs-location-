@@ -216,6 +216,34 @@ function clearLockedLocation() {
   } catch {}
 }
 
+const MAX_RADIUS_MILES_KEY = 'casually_max_radius_miles';
+function loadMaxRadiusMiles(): number {
+  try {
+    const raw = localStorage.getItem(MAX_RADIUS_MILES_KEY);
+    const num = raw !== null ? parseFloat(raw) : NaN;
+    if (Number.isFinite(num) && num >= 0.5 && num <= 500) {
+      return Math.round(num * 10) / 10;
+    }
+  } catch {}
+  return 10;
+}
+function saveMaxRadiusMiles(miles: number) {
+  try {
+    localStorage.setItem(MAX_RADIUS_MILES_KEY, String(miles));
+  } catch {}
+}
+
+function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R_MILES = 3958.7613;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R_MILES * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 interface NotificationTarget {
   kind: 'candidate_list' | 'chat' | 'gig' | 'profile' | 'navigate';
   requestId?: string;
@@ -367,6 +395,12 @@ export default function App() {
   const [selectedLocation, setSelectedLocation] = useState<SelectedLocation | null>(() =>
     loadLockedLocation()
   );
+  const [maxRadiusMiles, setMaxRadiusMiles] = useState<number>(() => loadMaxRadiusMiles());
+  const handleChangeRadiusMiles = (miles: number) => {
+    const clamped = Math.min(500, Math.max(0.5, Math.round(miles * 10) / 10));
+    setMaxRadiusMiles(clamped);
+    saveMaxRadiusMiles(clamped);
+  };
   const [mapOpen, setMapOpen] = useState(false);
   const [gigsOpen, setGigsOpen] = useState(false);
   const [gigsMinimized, setGigsMinimized] = useState(false);
@@ -711,6 +745,15 @@ export default function App() {
         }
         const coords = extractGigCoords(d) || geocodedGigCoords[row.id];
         if (!coords) return null;
+        if (selectedLocation) {
+          const distMiles = haversineMiles(
+            selectedLocation.lat,
+            selectedLocation.lng,
+            coords.lat,
+            coords.lng
+          );
+          if (distMiles > maxRadiusMiles) return null;
+        }
         const ownerId =
           (typeof d.userId === 'string' && d.userId.trim()) ||
           (typeof d.ownerId === 'string' && d.ownerId.trim()) ||
@@ -756,7 +799,7 @@ export default function App() {
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [serviceRows, userRows, userCurrency, geocodedGigCoords]);
+  }, [serviceRows, userRows, userCurrency, geocodedGigCoords, selectedLocation, maxRadiusMiles]);
 
   const handleUpdateAvatar = async (newPhotoURL: string) => {
     const uid = user?.uid || 'guest_admin';
@@ -1084,7 +1127,23 @@ export default function App() {
 
   const clearAllNotices = () => {
     playTapSound(soundEnabled);
+    const allIds = [
+      ...businessCandidateRequests.map((r) => r.id),
+      ...myApplicationRows.map((r) => r.id),
+      ...applicationRows.map((r) => r.id),
+    ];
+    if (allIds.length > 0) {
+      setClearedNotificationIds((prev) => {
+        const next = Array.from(new Set([...prev, ...allIds]));
+        saveClearedNotificationIds(currentApplicantId, next);
+        return next;
+      });
+      setDismissedPopupRequestIds((prev) => Array.from(new Set([...prev, ...allIds])));
+    }
     setAppNotifications([]);
+    saveLocalNotifications(currentApplicantId, []);
+    setWaitingApp(null);
+    setWaitingMinimized(false);
   };
 
   useEffect(() => {
@@ -2634,9 +2693,10 @@ export default function App() {
           </main>
         );
       })() : activeTab === 'notifications' ? (() => {
-        const visibleBusinessCandidates = businessCandidateRequests.filter(
-          (r) => !clearedNotificationIds.includes(r.id)
-        );
+        const visibleBusinessCandidates =
+          profileType === 'business'
+            ? businessCandidateRequests.filter((r) => !clearedNotificationIds.includes(r.id))
+            : [];
         const visibleMyApps =
           profileType !== 'business'
             ? myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id))
@@ -2648,7 +2708,7 @@ export default function App() {
           Boolean(waitingApp);
         return (
           <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
-            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Bell className="h-5 w-5 text-black" />
                 <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
@@ -2670,22 +2730,10 @@ export default function App() {
                 {hasAnyAlerts && (
                   <button
                     type="button"
-                    onClick={() => {
-                      playTapSound(soundEnabled);
-                      const allIds = [
-                        ...visibleBusinessCandidates.map((r) => r.id),
-                        ...visibleMyApps.map((r) => r.id),
-                      ];
-                      if (allIds.length > 0) {
-                        setClearedNotificationIds((prev) => [
-                          ...Array.from(new Set([...prev, ...allIds])),
-                        ]);
-                      }
-                      setAppNotifications([]);
-                    }}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-black"
+                    onClick={clearAllNotices}
+                    className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 transition hover:bg-red-100 hover:text-red-800"
                   >
-                    Clear all
+                    Clear all notifications
                   </button>
                 )}
               </div>
@@ -3632,10 +3680,10 @@ export default function App() {
                 {(() => {
                   const visibleBellCount =
                     appNotifications.length +
-                    businessCandidateRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length +
-                    (profileType !== 'business'
-                      ? myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id)).length
-                      : 0);
+                    (profileType === 'business'
+                      ? businessCandidateRequests.filter((r) => !clearedNotificationIds.includes(r.id)).length
+                      : myApplicationRows.filter((r) => !clearedNotificationIds.includes(r.id)).length) +
+                    (waitingApp ? 1 : 0);
                   if (visibleBellCount <= 0) return null;
                   return (
                     <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white shadow-xs">
@@ -3721,6 +3769,8 @@ export default function App() {
           initialTrade={selectedTrade}
           initialLocation={selectedLocation}
           lockedLocation={selectedLocation}
+          radiusMiles={maxRadiusMiles}
+          onChangeRadiusMiles={handleChangeRadiusMiles}
           onComplete={(trade, location) => {
             setSelectedTrade(trade);
             const finalLoc = selectedLocation || location;
@@ -3755,6 +3805,8 @@ export default function App() {
           navigationTarget={navigationTarget}
           casualGigs={casualGigsList}
           otherUsers={otherUsersOnMap}
+          radiusMiles={maxRadiusMiles}
+          onChangeRadiusMiles={handleChangeRadiusMiles}
           onExactLocationDetected={handleExactLocationDetected}
           onSelectGig={(gig) => {
             const rawRow = serviceRows.find((r) => r.id === gig.id);
@@ -3795,6 +3847,8 @@ export default function App() {
           currency={userCurrency}
           trade={selectedTrade}
           userLocation={selectedLocation}
+          radiusMiles={maxRadiusMiles}
+          onChangeRadiusMiles={handleChangeRadiusMiles}
           serviceRows={serviceRows}
           userRows={userRows}
           geocodedCoords={geocodedGigCoords}

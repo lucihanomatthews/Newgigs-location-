@@ -89,6 +89,8 @@ interface UserAvatarOsmMapProps {
   onStopNavigation?: () => void;
   casualGigs?: CasualGigMarkerItem[];
   otherUsers?: MapUserMarkerItem[];
+  radiusMiles?: number;
+  onChangeRadiusMiles?: (miles: number) => void;
   onExactLocationDetected?: (loc: SelectedLocation) => void;
   onSelectGig?: (gig: CasualGigMarkerItem) => void;
   onEditGig?: (gig: CasualGigMarkerItem) => void;
@@ -403,6 +405,8 @@ export function UserAvatarOsmMap({
   onStopNavigation,
   casualGigs = [],
   otherUsers = [],
+  radiusMiles = 10,
+  onChangeRadiusMiles,
   onExactLocationDetected,
   onSelectGig,
   onEditGig,
@@ -413,6 +417,7 @@ export function UserAvatarOsmMap({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const accuracyCircleRef = useRef<L.Circle | null>(null);
+  const radiusCircleRef = useRef<L.Circle | null>(null);
   const exactDotRef = useRef<L.CircleMarker | null>(null);
   const gigMarkerRef = useRef<L.CircleMarker | null>(null);
   const navMarkerRef = useRef<L.Marker | null>(null);
@@ -432,6 +437,12 @@ export function UserAvatarOsmMap({
   const [recentering, setRecentering] = useState(false);
   const [liveAccuracyMeters, setLiveAccuracyMeters] = useState<number | null>(null);
   const [displayLocation, setDisplayLocation] = useState<SelectedLocation>(initialLocation);
+  const [radiusOpen, setRadiusOpen] = useState(false);
+  const [mapMilesDraft, setMapMilesDraft] = useState<string>(String(radiusMiles));
+
+  useEffect(() => {
+    setMapMilesDraft(String(radiusMiles));
+  }, [radiusMiles]);
 
   const canManageRef = useRef({ canManageGigs, currentUserId });
   canManageRef.current = { canManageGigs, currentUserId };
@@ -598,6 +609,17 @@ export function UserAvatarOsmMap({
     );
     markerRef.current = marker;
 
+    const radiusCircle = L.circle([startLoc.lat, startLoc.lng], {
+      radius: radiusMiles * 1609.344,
+      color: '#10b981',
+      weight: 1.5,
+      dashArray: '6 6',
+      fillColor: '#10b981',
+      fillOpacity: 0.05,
+      interactive: false,
+    }).addTo(map);
+    radiusCircleRef.current = radiusCircle;
+
     mapRef.current = map;
     const t = setTimeout(() => map.invalidateSize(), 120);
 
@@ -608,6 +630,7 @@ export function UserAvatarOsmMap({
       tileLayerRef.current = null;
       markerRef.current = null;
       accuracyCircleRef.current = null;
+      radiusCircleRef.current = null;
       exactDotRef.current = null;
       gigMarkerRef.current = null;
       navMarkerRef.current = null;
@@ -616,6 +639,18 @@ export function UserAvatarOsmMap({
       usersMarkersGroupRef.current = null;
     };
   }, []);
+
+  // Keep visible search radius circle aligned with user's exact location and chosen miles
+  useEffect(() => {
+    const circle = radiusCircleRef.current;
+    if (!circle) return;
+    circle.setLatLng([displayLocation.lat, displayLocation.lng]);
+    circle.setRadius(radiusMiles * 1609.344);
+    circle.setStyle({
+      opacity: navigationTarget ? 0 : 0.75,
+      fillOpacity: navigationTarget ? 0 : 0.05,
+    });
+  }, [displayLocation.lat, displayLocation.lng, radiusMiles, navigationTarget]);
 
   // Sync marker position if initialLocation changes from parent
   useEffect(() => {
@@ -1188,6 +1223,89 @@ export function UserAvatarOsmMap({
                     </div>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {!navigationTarget && onChangeRadiusMiles && searchResults.length === 0 && (
+              <div className="mt-2 flex flex-col items-start">
+                <button
+                  type="button"
+                  onClick={() => setRadiusOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-800 shadow-sm backdrop-blur-md transition hover:border-emerald-400"
+                >
+                  <MapPin className="h-3 w-3 text-emerald-600" />
+                  <span className="tabular-nums">
+                    Within {radiusMiles} mi · {casualGigs.length} {casualGigs.length === 1 ? 'gig' : 'gigs'}
+                  </span>
+                </button>
+
+                {radiusOpen && (
+                  <div className="mt-1.5 w-full max-w-xs rounded-2xl border border-slate-200 bg-white/98 p-3 shadow-xl backdrop-blur-md">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-900">
+                        Nearby gig distance (miles)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setRadiusOpen(false)}
+                        aria-label="Close radius selector"
+                        className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1">
+                      {[1, 5, 10, 25, 50].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            onChangeRadiusMiles(m);
+                            setRadiusOpen(false);
+                          }}
+                          className={`flex-1 rounded-lg py-1 text-[11px] font-semibold transition tabular-nums ${
+                            radiusMiles === m
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          {m} mi
+                        </button>
+                      ))}
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const parsed = parseFloat(mapMilesDraft);
+                        if (Number.isFinite(parsed) && parsed > 0) {
+                          const clamped = Math.min(500, Math.max(0.5, Math.round(parsed * 10) / 10));
+                          onChangeRadiusMiles(clamped);
+                          setMapMilesDraft(String(clamped));
+                          setRadiusOpen(false);
+                        }
+                      }}
+                      className="mt-2 flex items-center gap-1.5"
+                    >
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={500}
+                        step="any"
+                        aria-label="Custom radius in miles"
+                        value={mapMilesDraft}
+                        onChange={(e) => setMapMilesDraft(e.target.value)}
+                        placeholder="Custom miles"
+                        className="h-8 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 outline-none focus:border-black focus:bg-white tabular-nums"
+                      />
+                      <button
+                        type="submit"
+                        className="h-8 rounded-lg bg-slate-900 px-3 text-[11px] font-bold text-white hover:bg-black"
+                      >
+                        Apply mi
+                      </button>
+                    </form>
+                  </div>
+                )}
               </div>
             )}
           </div>
