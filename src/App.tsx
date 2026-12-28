@@ -84,6 +84,7 @@ import {
   type BusinessGigSummary,
   type BusinessProfileData,
 } from './components/BusinessProfileCard';
+import { BusinessProfileViewModal } from './components/BusinessProfileViewModal';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 import {
   currencyFromCountryCode,
@@ -435,6 +436,13 @@ export default function App() {
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [seekerAvatarActive, setSeekerAvatarActive] = useState(false);
   const [viewingRequestProfile, setViewingRequestProfile] = useState<RequestProfileDetails | null>(null);
+  const [viewingBusinessProfile, setViewingBusinessProfile] = useState<{
+    ownerId: string;
+    ownerName: string;
+    ownerPhotoURL?: string;
+    fallbackEmail?: string;
+    businessProfile?: Partial<BusinessProfileData> | null;
+  } | null>(null);
   const [activeCallSession, setActiveCallSession] = useState<{
     requestId: string;
     callId: string;
@@ -2552,7 +2560,7 @@ export default function App() {
                   {activeChatContact ? activeChatContact.name : 'Chat Contacts'}
                 </h2>
               </div>
-              {activeChatContact && profileType === 'business' && activeChatRequest && (
+              {activeChatContact && profileType === 'business' && activeChatRequest ? (
                 <button
                   type="button"
                   onClick={() => handleStartVideoCall(getRequestProfileDetails(activeChatRequest))}
@@ -2561,7 +2569,27 @@ export default function App() {
                   <Video className="h-3.5 w-3.5" />
                   Video Call
                 </button>
-              )}
+              ) : activeChatContact && profileType !== 'business' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound(soundEnabled);
+                    const row = userRows.find((r) => r.id === activeChatContact.id);
+                    const bp = (row?.data?.businessProfile || null) as Partial<BusinessProfileData> | null;
+                    setViewingBusinessProfile({
+                      ownerId: activeChatContact.id,
+                      ownerName: activeChatContact.name,
+                      ownerPhotoURL: activeChatContact.photoURL,
+                      fallbackEmail: typeof row?.data?.email === 'string' ? row.data.email : undefined,
+                      businessProfile: bp,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs hover:bg-slate-50"
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  Business Profile
+                </button>
+              ) : null}
             </div>
 
             {!activeChatContact ? (
@@ -3094,6 +3122,31 @@ export default function App() {
                               <MessageSquare className="h-3.5 w-3.5" />
                               Chat{Array.isArray(d.chatMessages) && d.chatMessages.length > 0 ? ` (${d.chatMessages.length})` : ''}
                             </button>
+                            {(() => {
+                              const pid = String(d.serviceProviderId || d.service_provider_id || '').trim();
+                              if (!pid) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playTapSound(soundEnabled);
+                                    const row = userRows.find((r) => r.id === pid);
+                                    const bp = (row?.data?.businessProfile || null) as Partial<BusinessProfileData> | null;
+                                    setViewingBusinessProfile({
+                                      ownerId: pid,
+                                      ownerName: d.providerName || 'Business Owner',
+                                      ownerPhotoURL: d.providerPhotoURL || undefined,
+                                      fallbackEmail: typeof row?.data?.email === 'string' ? row.data.email : undefined,
+                                      businessProfile: bp,
+                                    });
+                                  }}
+                                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                                >
+                                  <Building2 className="h-3.5 w-3.5" />
+                                  Business
+                                </button>
+                              );
+                            })()}
                             {isRingingForMe && (
                               <button
                                 type="button"
@@ -3200,8 +3253,8 @@ export default function App() {
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs hover:bg-slate-100 cursor-pointer"
                   >
-                    <Pencil className="h-3 w-3" />
-                    Edit profile
+                    <Building2 className="h-3 w-3" />
+                    Open profile
                   </button>
                 ) : (
                   <div className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 shadow-sm">
@@ -3859,6 +3912,19 @@ export default function App() {
           onApply={handleApplyToGig}
           onUnapply={handleUnapplyFromGig}
           onViewGigDetails={(gig) => setFullScreenGig(gig)}
+          onViewBusinessProfile={(ownerId, ownerName, ownerPhotoURL) => {
+            const row = userRows.find((r) => r.id === ownerId);
+            const bp = (ownerId === currentApplicantId && profileType === 'business'
+              ? resolvedBusinessProfile
+              : row?.data?.businessProfile || null) as Partial<BusinessProfileData> | null;
+            setViewingBusinessProfile({
+              ownerId,
+              ownerName,
+              ownerPhotoURL,
+              fallbackEmail: typeof row?.data?.email === 'string' ? row.data.email : undefined,
+              businessProfile: bp,
+            });
+          }}
           onEditGig={(gig) => handleOpenEditGigById(gig.id)}
           onDeleteGig={handleDeleteGig}
           isOpen={!gigsMinimized}
@@ -3939,6 +4005,22 @@ export default function App() {
             }
             onClose={() => setFullScreenGig(null)}
             onPlaySound={() => playTapSound(soundEnabled)}
+            onViewBusinessProfile={
+              resolvedGig.ownerId
+                ? () => {
+                    setViewingBusinessProfile({
+                      ownerId: resolvedGig.ownerId,
+                      ownerName: resolvedGig.ownerName,
+                      ownerPhotoURL: resolvedGig.ownerPhotoURL,
+                      fallbackEmail:
+                        typeof ownerData?.email === 'string' ? ownerData.email : undefined,
+                      businessProfile:
+                        (ownerData?.businessProfile as Partial<BusinessProfileData> | undefined) ||
+                        null,
+                    });
+                  }
+                : undefined
+            }
             onApply={async (g, note) => {
               await handleApplyToGig(g, note);
               setFullScreenGig(null);
@@ -4481,6 +4563,17 @@ export default function App() {
             />
           );
         })()}
+
+      {viewingBusinessProfile && (
+        <BusinessProfileViewModal
+          ownerName={viewingBusinessProfile.ownerName}
+          ownerPhotoURL={viewingBusinessProfile.ownerPhotoURL}
+          businessProfile={viewingBusinessProfile.businessProfile}
+          fallbackEmail={viewingBusinessProfile.fallbackEmail}
+          onClose={() => setViewingBusinessProfile(null)}
+          onPlaySound={() => playTapSound(soundEnabled)}
+        />
+      )}
     </div>
   );
 }

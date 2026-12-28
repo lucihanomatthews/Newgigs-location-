@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
+  Building2,
   CheckCircle2,
   ChevronLeft,
   Loader2,
@@ -46,6 +47,7 @@ interface NearbyGigsSheetProps {
   onApply: (gig: NearbyGigItem, note: string) => Promise<void>;
   onUnapply?: (gig: NearbyGigItem) => Promise<void>;
   onViewGigDetails?: (gig: NearbyGigItem) => void;
+  onViewBusinessProfile?: (ownerId: string, ownerName: string, ownerPhotoURL?: string) => void;
   onEditGig?: (gig: NearbyGigItem) => void;
   onDeleteGig?: (gigId: string) => Promise<void> | void;
   isOpen: boolean;
@@ -145,6 +147,7 @@ export function NearbyGigsSheet({
   onApply,
   onUnapply,
   onViewGigDetails,
+  onViewBusinessProfile,
   onEditGig,
   onDeleteGig,
   isOpen,
@@ -625,6 +628,23 @@ export function NearbyGigsSheet({
                 <p className="truncate text-xs font-bold text-slate-900">{activeGig.ownerName}</p>
                 <p className="truncate text-[11px] text-slate-500">{activeGig.category}</p>
               </div>
+              {onViewBusinessProfile && activeGig.ownerId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlaySound?.();
+                    onViewBusinessProfile(
+                      activeGig.ownerId,
+                      activeGig.ownerName,
+                      activeGig.ownerPhotoURL
+                    );
+                  }}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  <Building2 className="h-3 w-3" />
+                  Profile
+                </button>
+              )}
               {activeGig.priceLabel && (
                 <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-900 tabular-nums">
                   {activeGig.priceLabel}
@@ -863,6 +883,20 @@ export function NearbyGigsSheet({
                       >
                         View
                       </button>
+                      {onViewBusinessProfile && gig.ownerId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlaySound?.();
+                            onViewBusinessProfile(gig.ownerId, gig.ownerName, gig.ownerPhotoURL);
+                          }}
+                          title="View business profile, backcover, and logo"
+                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                        >
+                          <Building2 className="h-3 w-3" />
+                          Business
+                        </button>
+                      )}
                       {canManageGigs && currentUserId && gig.ownerId === currentUserId ? (
                         <>
                           {onEditGig && (

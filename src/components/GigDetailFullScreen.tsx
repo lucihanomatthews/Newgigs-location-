@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Briefcase,
+  Building2,
   Calendar,
   CheckCircle2,
   ChevronLeft,
@@ -9,6 +10,7 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Maximize2,
   Pencil,
   Phone,
   Send,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { NearbyGigItem } from './NearbyGigsSheet';
 import { ToolsWallpaper } from './ToolsWallpaper';
+import { FullScreenImageModal } from './FullScreenImageModal';
 
 interface GigDetailFullScreenProps {
   gig: NearbyGigItem;
@@ -26,6 +29,7 @@ interface GigDetailFullScreenProps {
   canManage: boolean;
   onClose: () => void;
   onViewOnMap: (gig: NearbyGigItem) => Promise<void> | void;
+  onViewBusinessProfile?: () => void;
   onApply: (gig: NearbyGigItem, note: string) => Promise<void>;
   onUnapply?: (gig: NearbyGigItem) => Promise<void>;
   onEdit?: (gig: NearbyGigItem) => void;
@@ -71,6 +75,7 @@ export function GigDetailFullScreen({
   canManage,
   onClose,
   onViewOnMap,
+  onViewBusinessProfile,
   onApply,
   onUnapply,
   onEdit,
@@ -83,12 +88,14 @@ export function GigDetailFullScreen({
   const [deleting, setDeleting] = useState(false);
   const [locatingMap, setLocatingMap] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [fullScreenMedia, setFullScreenMedia] = useState<'backcover' | 'logo' | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
     setNote('');
     setConfirmDelete(false);
+    setFullScreenMedia(null);
     setFeedback(null);
   }, [gig.id, gig.ownerPhotoURL]);
 
@@ -221,18 +228,40 @@ export function GigDetailFullScreen({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto pb-8">
-        {/* Top Banner */}
-        <div className="relative h-40 w-full overflow-hidden bg-slate-900 sm:h-48">
+        {/* Top Banner (tap to view business backcover in full screen) */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            onPlaySound?.();
+            setFullScreenMedia('backcover');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onPlaySound?.();
+              setFullScreenMedia('backcover');
+            }
+          }}
+          aria-label="View business backcover in full screen"
+          title="Tap to view backcover in full screen"
+          className="group relative h-40 w-full cursor-pointer overflow-hidden bg-slate-900 sm:h-48"
+        >
           {backcoverURL ? (
             <img
               src={backcoverURL}
               alt={`${gig.ownerName} cover`}
-              className="h-full w-full object-cover"
+              className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
             />
           ) : (
             <ToolsWallpaper />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-black/15" />
+
+          <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur-md transition group-hover:bg-black/80">
+            <Maximize2 className="h-3 w-3" />
+            Full screen
+          </span>
 
           <div className="absolute inset-x-4 bottom-3 flex items-end justify-between gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-900 shadow-sm">
@@ -325,11 +354,35 @@ export function GigDetailFullScreen({
 
           {/* Posted By / Business Details */}
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-            <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-              Posted By
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                Posted By
+              </p>
+              {onViewBusinessProfile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlaySound?.();
+                    onViewBusinessProfile();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-2xs transition hover:border-black hover:bg-slate-50 cursor-pointer"
+                >
+                  <Building2 className="h-3 w-3" />
+                  View business profile
+                </button>
+              )}
+            </div>
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-900 text-white shadow-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  onPlaySound?.();
+                  setFullScreenMedia('logo');
+                }}
+                title="Tap to view business profile picture logo in full screen"
+                aria-label="View business profile picture logo in full screen"
+                className="group relative flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-900 text-white shadow-sm transition hover:ring-2 hover:ring-black"
+              >
                 {gig.ownerPhotoURL && !avatarFailed ? (
                   <img
                     src={gig.ownerPhotoURL}
@@ -341,7 +394,10 @@ export function GigDetailFullScreen({
                 ) : (
                   <span className="text-sm font-bold">{getInitials(gig.ownerName)}</span>
                 )}
-              </div>
+                <span className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition group-hover:opacity-100">
+                  <Maximize2 className="h-3.5 w-3.5 text-white" />
+                </span>
+              </button>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-bold text-slate-900">{gig.ownerName}</p>
                 <p className="truncate text-xs text-slate-500">
@@ -532,6 +588,30 @@ export function GigDetailFullScreen({
           )}
         </div>
       </footer>
+
+      {fullScreenMedia && (
+        <FullScreenImageModal
+          title={(typeof biz?.businessName === 'string' && biz.businessName.trim()) || gig.ownerName}
+          subtitle={biz?.workTrade || gig.category}
+          primary={{
+            label: 'Backcover',
+            imageUrl: backcoverURL || undefined,
+            fallbackKind: 'backcover',
+          }}
+          secondary={{
+            label: 'Profile Logo',
+            imageUrl:
+              (typeof biz?.logoURL === 'string' && biz.logoURL.trim()) ||
+              gig.ownerPhotoURL ||
+              undefined,
+            fallbackText: getInitials(gig.ownerName),
+            fallbackKind: 'logo',
+          }}
+          initialActive={fullScreenMedia === 'logo' ? 'secondary' : 'primary'}
+          onClose={() => setFullScreenMedia(null)}
+          onPlaySound={onPlaySound}
+        />
+      )}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   Lock,
   Mail,
   MapPin,
+  Maximize2,
   Pencil,
   Phone,
   Plus,
@@ -18,6 +19,7 @@ import { GIG_TRADES } from './GigTradeLocationPopup';
 import { ToolsWallpaper } from './ToolsWallpaper';
 import { createEmptySocialLink, type SeekerSocialLink } from './SeekerProfileCard';
 import { LocationAutocompleteInput } from './LocationAutocompleteInput';
+import { FullScreenImageModal } from './FullScreenImageModal';
 
 export interface BusinessProfileData {
   businessName: string;
@@ -134,6 +136,7 @@ export function BusinessProfileCard({
   );
   const [workTrade, setWorkTrade] = useState(initialProfile.workTrade);
   const [isEditing, setIsEditing] = useState<boolean>(!initialProfile.businessName);
+  const [fullScreenTarget, setFullScreenTarget] = useState<'backcover' | 'logo' | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -258,35 +261,44 @@ export function BusinessProfileCard({
         </div>
 
         <div className="flex-1 overflow-y-auto pb-10">
-          {/* Backcover Banner ONLY in business profile */}
-          <div className="group relative h-44 w-full overflow-hidden bg-slate-900">
+          {/* Clickable Backcover Banner — opens in full screen */}
+          <button
+            type="button"
+            onClick={() => {
+              onPlaySound?.();
+              setFullScreenTarget('backcover');
+            }}
+            title="Tap to view backcover in full screen"
+            aria-label="View backcover in full screen"
+            className="group relative block h-44 w-full overflow-hidden bg-slate-900 text-left cursor-pointer"
+          >
             {backcoverURL ? (
               <img
                 src={backcoverURL}
                 alt={`${businessName} backcover`}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
               />
             ) : (
               <ToolsWallpaper />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
-            <button
-              type="button"
-              onClick={handleUnlockToEdit}
-              className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-lg bg-black/60 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm backdrop-blur-md transition hover:bg-black cursor-pointer"
-            >
-              <Pencil className="h-3 w-3" />
-              Edit banner &amp; details
-            </button>
-          </div>
+            <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-[10px] font-semibold text-white shadow-sm backdrop-blur-md transition group-hover:bg-black/80">
+              <Maximize2 className="h-3 w-3" />
+              Full screen
+            </span>
+          </button>
 
           <div className="relative mx-auto w-full max-w-xl space-y-4 px-5 pb-5">
-            {/* Overlapping Business Logo + Name */}
+            {/* Overlapping Business Logo (tap to view full screen) + Name */}
             <div className="-mt-10 flex items-end gap-3.5">
               <button
                 type="button"
-                onClick={handleUnlockToEdit}
-                title="Click to edit business logo and profile"
+                onClick={() => {
+                  onPlaySound?.();
+                  setFullScreenTarget('logo');
+                }}
+                title="Tap to view business profile picture logo in full screen"
+                aria-label="View business logo in full screen"
                 className="group relative flex h-20 w-20 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border-4 border-white bg-slate-900 text-left text-white shadow-lg transition hover:ring-2 hover:ring-black"
               >
                 {logoURL ? (
@@ -299,8 +311,8 @@ export function BusinessProfileCard({
                 ) : (
                   <span className="text-xl font-bold">{getInitials(businessName)}</span>
                 )}
-                <span className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition group-hover:opacity-100">
-                  <Pencil className="h-4 w-4 text-white" />
+                <span className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition group-hover:opacity-100">
+                  <Maximize2 className="h-4 w-4 text-white" />
                 </span>
               </button>
               <div className="min-w-0 flex-1 pt-10">
@@ -466,18 +478,29 @@ export function BusinessProfileCard({
               </div>
             )}
 
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={handleUnlockToEdit}
-                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 shadow-xs transition hover:bg-white active:scale-98 cursor-pointer"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit business profile anytime
-              </button>
-            </div>
           </div>
         </div>
+
+        {fullScreenTarget && (
+          <FullScreenImageModal
+            title={businessName}
+            subtitle={workTrade || 'Business Profile'}
+            primary={{
+              label: 'Backcover',
+              imageUrl: backcoverURL || undefined,
+              fallbackKind: 'backcover',
+            }}
+            secondary={{
+              label: 'Profile Logo',
+              imageUrl: logoURL || undefined,
+              fallbackText: getInitials(businessName),
+              fallbackKind: 'logo',
+            }}
+            initialActive={fullScreenTarget === 'logo' ? 'secondary' : 'primary'}
+            onClose={() => setFullScreenTarget(null)}
+            onPlaySound={onPlaySound}
+          />
+        )}
       </div>
     );
   }
