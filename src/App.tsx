@@ -48,6 +48,10 @@ import {
   SeekerOwnProfileTimeline,
 } from './components/TimelineProfileViews';
 import { CircleSlideshow } from './components/CircleSlideshow';
+import {
+  FloatingNotificationBell,
+  type BellNotification,
+} from './components/FloatingNotificationBell';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -197,6 +201,13 @@ export default function App() {
   const [hireError, setHireError] = useState('');
   const [hireNotice, setHireNotice] = useState('');
   const [updatingRequestId, setUpdatingRequestId] = useState('');
+  const [notifSeenAt, setNotifSeenAt] = useState<string>(() => {
+    try {
+      return localStorage.getItem('casually_notif_seen_at') || '';
+    } catch {
+      return '';
+    }
+  });
 
   useEffect(() => {
     if (!user) {
@@ -743,19 +754,23 @@ export default function App() {
     }
   };
 
-  const handleOpenHireModal = (row: { id: string; data: Record<string, any> }) => {
+  const handleOpenHireModal = (
+    row: { id: string; data: Record<string, any> },
+    preset?: { title?: string; location?: string; budget?: string }
+  ) => {
     const d = row.data || {};
     const bp = d.businessProfile || {};
     setHireError('');
     setHireNotice('');
-    setHireServiceTitle(bp.category || d.trade || '');
+    setHireServiceTitle(preset?.title || bp.category || d.trade || '');
     setHireDate('');
     setHireLocation(
-      isBusiness
-        ? businessProfile.address || ''
-        : onboardingProfile?.basicInfo.location || ''
+      preset?.location ||
+        (isBusiness
+          ? businessProfile.address || ''
+          : onboardingProfile?.basicInfo.location || '')
     );
-    setHireBudget('');
+    setHireBudget(preset?.budget || '');
     setHireNotes('');
     setHireTargetRow(row);
   };
@@ -1039,6 +1054,46 @@ export default function App() {
     });
     if (!match) return '';
     return getBusinessLogo(match.data) || getSeekerPhoto(match.data);
+  };
+
+  const findServiceOwnerRow = (d: Record<string, any>) => {
+    const ownerCandidates = [
+      d.ownerId,
+      d.userId,
+      d.posterId,
+      d.businessId,
+      d.authorId,
+      d.uid,
+    ]
+      .filter(Boolean)
+      .map(String);
+    const posterEmail =
+      typeof d.posterEmail === 'string' ? d.posterEmail.trim().toLowerCase() : '';
+    const posterName =
+      typeof d.posterName === 'string' ? d.posterName.trim().toLowerCase() : '';
+
+    return mergedUserRows.find((u) => {
+      if (ownerCandidates.includes(u.id)) return true;
+      const ud = u.data || {};
+      const ubp = ud.businessProfile || {};
+      if (
+        posterEmail &&
+        ((typeof ud.email === 'string' && ud.email.trim().toLowerCase() === posterEmail) ||
+          (typeof ubp.email === 'string' && ubp.email.trim().toLowerCase() === posterEmail))
+      ) {
+        return true;
+      }
+      if (
+        posterName &&
+        ((typeof ubp.businessName === 'string' &&
+          ubp.businessName.trim().toLowerCase() === posterName) ||
+          (typeof ud.displayName === 'string' &&
+            ud.displayName.trim().toLowerCase() === posterName))
+      ) {
+        return true;
+      }
+      return false;
+    });
   };
 
   const getBusinessGigs = (
@@ -1400,10 +1455,127 @@ export default function App() {
           )}
 
           {activeTab === 'hire' && (() => {
-            const hireableBusinesses = businessesList.filter((row) => {
-              const bp = row.data?.businessProfile || {};
-              return !bp.isPrivate && row.id !== user.uid;
-            });
+            const seenOwnerIds = new Set<string>();
+            const postedHireableServices = serviceRows
+              .map((svc) => {
+                const d = svc.data || {};
+                const serviceTitle = String(d.title || d.serviceName || '').trim();
+                if (!serviceTitle) return null;
+                const ownerRow = findServiceOwnerRow(d);
+                if (!ownerRow || ownerRow.id === user.uid) return null;
+                const od = ownerRow.data || {};
+                const obp = od.businessProfile || {};
+                if (Boolean(obp.isPrivate)) return null;
+                const providerName =
+                  obp.businessName ||
+                  od.businessName ||
+                  od.basicInfo?.fullName ||
+                  od.displayName ||
+                  d.posterName ||
+                  'Provider';
+                const loc =
+                  d.locationLabel ||
+                  d.locationName ||
+                  d.address ||
+                  obp.address ||
+                  od.basicInfo?.location ||
+                  '';
+                const rawPrice = d.price ?? d.rate ?? d.pay ?? d.amount ?? '';
+                const price =
+                  rawPrice !== '' && rawPrice !== null && rawPrice !== undefined
+                    ? String(rawPrice)
+                    : '';
+                const category = String(d.category || d.trade || obp.category || od.trade || '');
+                if (normalizedQuery) {
+                  const hay = [
+                    serviceTitle,
+                    providerName,
+                    category,
+                    loc,
+                    price,
+                    d.description,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                  if (!hay.includes(normalizedQuery)) return null;
+                }
+                seenOwnerIds.add(ownerRow.id);
+                return {
+                  id: `svc_${svc.id}`,
+                  name: serviceTitle,
+                  subtitle: [providerName, loc, price].filter(Boolean).join(' · '),
+                  imageUrl:
+                    resolveGigPosterLogo(d) ||
+                    getBusinessLogo(od) ||
+                    getSeekerPhoto(od),
+                  initials: getInitials(providerName || serviceTitle),
+                  accentClass: 'bg-emerald-700',
+                  onSelect: () => {
+                    if (od.profileType === 'business') {
+                      setSelectedBusinessRow(ownerRow);
+                    } else {
+                      setSelectedSeekerRow(ownerRow);
+                    }
+                  },
+                  actionLabel: 'Hire service',
+                  onAction: () =>
+                    handleOpenHireModal(ownerRow, {
+                      title: serviceTitle,
+                      location: loc,
+                      budget: price,
+                    }),
+                };
+              })
+              .filter(Boolean) as Array<{
+              id: string;
+              name: string;
+              subtitle: string;
+              imageUrl: string;
+              initials: string;
+              accentClass: string;
+              onSelect: () => void;
+              actionLabel: string;
+              onAction: () => void;
+            }>;
+
+            const businessOfferServices = businessesList
+              .filter((row) => {
+                if (row.id === user.uid || seenOwnerIds.has(row.id)) return false;
+                const bp = row.data?.businessProfile || {};
+                if (Boolean(bp.isPrivate)) return false;
+                const serviceLabel = String(bp.category || row.data?.trade || '').trim();
+                return Boolean(serviceLabel);
+              })
+              .map((row) => {
+                const d = row.data || {};
+                const bp = d.businessProfile || {};
+                const serviceName = String(bp.category || d.trade || '').trim();
+                const businessName =
+                  bp.businessName || d.businessName || d.displayName || 'Business';
+                const loc = bp.address || d.basicInfo?.location || '';
+                return {
+                  id: `bizsvc_${row.id}`,
+                  name: serviceName,
+                  subtitle: [businessName, loc].filter(Boolean).join(' · '),
+                  imageUrl: getBusinessLogo(d),
+                  initials: getInitials(businessName),
+                  accentClass: 'bg-emerald-700',
+                  onSelect: () => setSelectedBusinessRow(row),
+                  actionLabel: 'Hire service',
+                  onAction: () =>
+                    handleOpenHireModal(row, {
+                      title: serviceName,
+                      location: loc,
+                    }),
+                };
+              });
+
+            const hireableServiceItems = [
+              ...postedHireableServices,
+              ...businessOfferServices,
+            ];
+
             const sentHireRequests = hireRequests.filter(
               (r) => String(r.data?.clientId || '') === user.uid
             );
@@ -1452,33 +1624,14 @@ export default function App() {
                   <div className="flex justify-center py-12">
                     <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
                   </div>
-                ) : hireableBusinesses.length === 0 ? (
+                ) : hireableServiceItems.length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                    No businesses available to hire right now.
+                    No services available to hire right now.
                   </div>
                 ) : (
                   <CircleSlideshow
                     ariaLabel="Hire services slideshow"
-                    items={hireableBusinesses.map((row) => {
-                      const d = row.data || {};
-                      const bp = d.businessProfile || {};
-                      const name =
-                        bp.businessName || d.businessName || d.displayName || 'Business';
-                      const photo = getBusinessLogo(d);
-                      const trade = bp.category || d.trade || '';
-                      const loc = bp.address || d.basicInfo?.location || '';
-                      return {
-                        id: row.id,
-                        name,
-                        subtitle: [trade, loc].filter(Boolean).join(' · '),
-                        imageUrl: photo,
-                        initials: getInitials(name),
-                        accentClass: 'bg-emerald-700',
-                        onSelect: () => setSelectedBusinessRow(row),
-                        actionLabel: 'Hire service',
-                        onAction: () => handleOpenHireModal(row),
-                      };
-                    })}
+                    items={hireableServiceItems}
                   />
                 )}
 
@@ -1729,6 +1882,74 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Draggable Floating Notification Bell */}
+      {(() => {
+        const seenMs = notifSeenAt ? Date.parse(notifSeenAt) : 0;
+        const markAllRead = () => {
+          const now = new Date().toISOString();
+          setNotifSeenAt(now);
+          try {
+            localStorage.setItem('casually_notif_seen_at', now);
+          } catch {}
+        };
+        const bellNotifications: BellNotification[] = [];
+        for (const req of hireRequests) {
+          const r = req.data || {};
+          const status = String(r.status || 'pending').toLowerCase() as
+            | 'pending'
+            | 'accepted'
+            | 'declined'
+            | 'cancelled';
+          const ts = String(r.updatedAt || r.createdAt || '');
+          const tsMs = ts ? Date.parse(ts) : 0;
+          const isIncoming = String(r.serviceProviderId || '') === user.uid;
+          const isClient = String(r.clientId || '') === user.uid;
+
+          if (isIncoming) {
+            bellNotifications.push({
+              id: `in_${req.id}`,
+              title: `${r.clientName || 'Someone'} requested ${r.serviceTitle || 'your service'}`,
+              subtitle: [r.location || '', r.budget ? `Budget: ${r.budget}` : '']
+                .filter(Boolean)
+                .join(' · ') || 'Tap to review in Hire Services',
+              status,
+              timestamp: ts,
+              unread: status === 'pending' && (!seenMs || tsMs > seenMs),
+              onSelect: () => {
+                setActiveTab('hire');
+                setSearchFocused(false);
+                markAllRead();
+              },
+            });
+          } else if (isClient && (status === 'accepted' || status === 'declined')) {
+            bellNotifications.push({
+              id: `out_${req.id}`,
+              title: `${r.providerName || 'Provider'} ${status} your request`,
+              subtitle: r.serviceTitle || 'Service request',
+              status,
+              timestamp: ts,
+              unread: !seenMs || tsMs > seenMs,
+              onSelect: () => {
+                setActiveTab('hire');
+                setSearchFocused(false);
+                markAllRead();
+              },
+            });
+          }
+        }
+        bellNotifications.sort(
+          (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)
+        );
+        const unreadCount = bellNotifications.filter((n) => n.unread).length;
+        return (
+          <FloatingNotificationBell
+            notifications={bellNotifications}
+            unreadCount={unreadCount}
+            onMarkAllRead={markAllRead}
+          />
+        );
+      })()}
 
       {/* Full-Screen Seeker Profile Timeline */}
       {selectedSeekerRow && (() => {
