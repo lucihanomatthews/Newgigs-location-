@@ -7,6 +7,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Plus,
   Search,
   Settings,
   User,
@@ -15,8 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  addDoc,
   collection,
   db,
+  deleteDoc,
   doc,
   getDoc,
   onAuthStateChanged,
@@ -79,6 +82,11 @@ function loadLocalOnboardingProfile(uid: string): OnboardingProfile | null {
 function saveLocalOnboardingProfile(uid: string, profile: OnboardingProfile) {
   try {
     localStorage.setItem(`${ONBOARDING_PROFILE_PREFIX}${uid}`, JSON.stringify(profile));
+  } catch {}
+}
+function clearLocalOnboardingProfile(uid: string) {
+  try {
+    localStorage.removeItem(`${ONBOARDING_PROFILE_PREFIX}${uid}`);
   } catch {}
 }
 
@@ -164,6 +172,14 @@ export default function App() {
   const [failedImgIds, setFailedImgIds] = useState<Record<string, true>>({});
   const markImgFailed = (key: string) =>
     setFailedImgIds((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  const [postGigOpen, setPostGigOpen] = useState(false);
+  const [postingGig, setPostingGig] = useState(false);
+  const [gigTitle, setGigTitle] = useState('');
+  const [gigCategory, setGigCategory] = useState('');
+  const [gigLocation, setGigLocation] = useState('');
+  const [gigPrice, setGigPrice] = useState('');
+  const [gigDescription, setGigDescription] = useState('');
+  const [gigError, setGigError] = useState('');
 
   useEffect(() => {
     if (!user) {
@@ -637,6 +653,64 @@ export default function App() {
     }
   };
 
+  const handleDeleteSeekerProfile = async () => {
+    clearLocalOnboardingProfile(user.uid);
+    try {
+      await deleteDoc(doc(db, 'users', user.uid));
+    } catch {
+      // Still clear local profile state if remote delete fails
+    }
+    setUserRows((prev) => prev.filter((r) => r.id !== user.uid));
+    setOnboardingProfile(null);
+    setEditingOnboarding(false);
+  };
+
+  const handleOpenPostGig = () => {
+    setGigError('');
+    setGigCategory((prev) => prev || businessProfile.category || '');
+    setGigLocation((prev) => prev || businessProfile.address || '');
+    setPostGigOpen(true);
+  };
+
+  const handlePostGig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!gigTitle.trim()) {
+      setGigError('Please enter a gig title.');
+      return;
+    }
+    setGigError('');
+    setPostingGig(true);
+    try {
+      const posterName =
+        businessProfile.businessName || user.displayName || user.email || 'Business';
+      const posterLogo = businessProfile.logoURL || '';
+      const payload = {
+        title: gigTitle.trim(),
+        category: gigCategory.trim(),
+        locationLabel: gigLocation.trim(),
+        price: gigPrice.trim(),
+        description: gigDescription.trim(),
+        ownerId: user.uid,
+        userId: user.uid,
+        posterId: user.uid,
+        posterName,
+        posterEmail: businessProfile.email || user.email || '',
+        posterLogo,
+        posterPhotoURL: posterLogo,
+        createdAt: new Date().toISOString(),
+      };
+      await addDoc(collection(db, 'services'), payload);
+      setGigTitle('');
+      setGigPrice('');
+      setGigDescription('');
+      setPostGigOpen(false);
+    } catch (err: any) {
+      setGigError(err?.message || 'Could not post gig.');
+    } finally {
+      setPostingGig(false);
+    }
+  };
+
   if (onboardingLoading) {
     return (
       <div className="relative flex min-h-dvh items-center justify-center bg-slate-100 text-xs font-medium text-slate-600">
@@ -792,6 +866,58 @@ export default function App() {
       .toLowerCase();
     return hay.includes(normalizedQuery);
   });
+
+  const resolveGigPosterLogo = (d: Record<string, any>): string => {
+    const directCandidates = [
+      d.posterLogo,
+      d.posterPhotoURL,
+      d.businessLogo,
+      d.logoURL,
+      d.photoURL,
+    ];
+    for (const c of directCandidates) {
+      if (typeof c === 'string' && c.trim()) return c.trim();
+    }
+    const ownerCandidates = [
+      d.ownerId,
+      d.userId,
+      d.posterId,
+      d.businessId,
+      d.authorId,
+      d.uid,
+    ]
+      .filter(Boolean)
+      .map(String);
+    const posterEmail =
+      typeof d.posterEmail === 'string' ? d.posterEmail.trim().toLowerCase() : '';
+    const posterName =
+      typeof d.posterName === 'string' ? d.posterName.trim().toLowerCase() : '';
+
+    const match = mergedUserRows.find((u) => {
+      if (ownerCandidates.includes(u.id)) return true;
+      const ud = u.data || {};
+      const ubp = ud.businessProfile || {};
+      if (
+        posterEmail &&
+        ((typeof ud.email === 'string' && ud.email.trim().toLowerCase() === posterEmail) ||
+          (typeof ubp.email === 'string' && ubp.email.trim().toLowerCase() === posterEmail))
+      ) {
+        return true;
+      }
+      if (
+        posterName &&
+        ((typeof ubp.businessName === 'string' &&
+          ubp.businessName.trim().toLowerCase() === posterName) ||
+          (typeof ud.displayName === 'string' &&
+            ud.displayName.trim().toLowerCase() === posterName))
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (!match) return '';
+    return getBusinessLogo(match.data) || getSeekerPhoto(match.data);
+  };
 
   const getBusinessGigs = (
     ownerId: string,
@@ -966,6 +1092,7 @@ export default function App() {
               userEmail={user.email || ''}
               profile={onboardingProfile}
               onEditProfile={() => setEditingOnboarding(true)}
+              onDeleteProfile={handleDeleteSeekerProfile}
             />
           )
         ) : (
@@ -1035,7 +1162,19 @@ export default function App() {
 
           {activeTab === 'gigs' && (
             <section aria-label="GiGs">
-              <h2 className="mb-3 font-display text-base font-bold text-slate-900">GiGs</h2>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 className="font-display text-base font-bold text-slate-900">GiGs</h2>
+                {isBusiness && (
+                  <button
+                    type="button"
+                    onClick={handleOpenPostGig}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-black px-3.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs transition hover:bg-slate-800"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Post gig</span>
+                  </button>
+                )}
+              </div>
               {loadingDirectory ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
@@ -1053,32 +1192,52 @@ export default function App() {
                     const loc = d.locationLabel || d.locationName || d.address || '';
                     const price = d.price ?? d.rate ?? d.pay ?? d.amount ?? '';
                     const poster = d.posterName || '';
+                    const posterLogo = resolveGigPosterLogo(d);
+                    const logoKey = `gig_logo_${row.id}`;
+                    const showPosterLogo = Boolean(posterLogo && !failedImgIds[logoKey]);
                     const description = d.description || d.details || '';
                     return (
                       <article
                         key={row.id}
                         className="rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <h3 className="font-display text-sm font-bold text-slate-900">
-                              {title}
-                            </h3>
-                            <p className="mt-0.5 text-xs text-slate-500">
-                              {[category, poster, loc].filter(Boolean).join(' · ')}
-                            </p>
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white shadow-xs">
+                            {showPosterLogo ? (
+                              <img
+                                src={posterLogo}
+                                alt={`${poster || title} logo`}
+                                referrerPolicy="no-referrer"
+                                onError={() => markImgFailed(logoKey)}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              getInitials(poster || title)
+                            )}
                           </div>
-                          {price !== '' && price !== null && price !== undefined && (
-                            <span className="shrink-0 font-display text-sm font-bold text-emerald-700 tabular-nums">
-                              {String(price)}
-                            </span>
-                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <h3 className="font-display text-sm font-bold text-slate-900">
+                                  {title}
+                                </h3>
+                                <p className="mt-0.5 text-xs text-slate-500">
+                                  {[poster, category, loc].filter(Boolean).join(' · ')}
+                                </p>
+                              </div>
+                              {price !== '' && price !== null && price !== undefined && (
+                                <span className="shrink-0 font-display text-sm font-bold text-emerald-700 tabular-nums">
+                                  {String(price)}
+                                </span>
+                              )}
+                            </div>
+                            {description && (
+                              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                {description}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        {description && (
-                          <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                            {description}
-                          </p>
-                        )}
                       </article>
                     );
                   })}
@@ -1194,7 +1353,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Menu Bar: Seekers, Businesses, GiGs (middle), Profile, Settings */}
+      {/* Bottom Menu Bar: Seekers, Businesses, GiGs (bigger, centered), Profile, Settings — all icons black */}
       <nav
         aria-label="Bottom navigation"
         className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
@@ -1209,6 +1368,7 @@ export default function App() {
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const isGigs = item.id === 'gigs';
             return (
               <button
                 key={item.id}
@@ -1218,12 +1378,19 @@ export default function App() {
                   setSearchFocused(false);
                 }}
                 aria-pressed={active}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition ${
-                  active ? 'text-emerald-700' : 'text-slate-600 hover:text-slate-900'
+                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-black transition ${
+                  active ? 'bg-slate-100' : 'hover:bg-slate-50'
                 }`}
               >
-                <Icon className="h-5 w-5" />
-                <span className="max-w-full truncate text-[10px] leading-none font-semibold">
+                <Icon
+                  className={isGigs ? 'h-8 w-8 text-black' : 'h-5 w-5 text-black'}
+                  strokeWidth={isGigs ? 2.2 : 2}
+                />
+                <span
+                  className={`max-w-full truncate text-[10px] leading-none text-black ${
+                    active ? 'font-bold' : 'font-semibold'
+                  }`}
+                >
                   {item.label}
                 </span>
               </button>
@@ -1280,6 +1447,159 @@ export default function App() {
             gigs={getBusinessGigs(selectedBusinessRow.id, name, emailVal)}
             onClose={() => setSelectedBusinessRow(null)}
           />
+        );
+      })()}
+      {/* Post Gig Modal (shows business profile picture logo) */}
+      {postGigOpen && (() => {
+        const posterName =
+          businessProfile.businessName || user.displayName || user.email || 'Business';
+        const posterLogo = businessProfile.logoURL || '';
+        const modalLogoKey = `post_gig_logo_${user.uid}`;
+        const showModalLogo = Boolean(posterLogo && !failedImgIds[modalLogoKey]);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Post a gig"
+            onClick={() => {
+              if (!postingGig) setPostGigOpen(false);
+            }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-2xl"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-xs font-bold text-white shadow-xs">
+                    {showModalLogo ? (
+                      <img
+                        src={posterLogo}
+                        alt={`${posterName} logo`}
+                        referrerPolicy="no-referrer"
+                        onError={() => markImgFailed(modalLogoKey)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      getInitials(posterName)
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                      Post a gig
+                    </h3>
+                    <p className="truncate text-xs text-slate-500">
+                      Posting as {posterName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={postingGig}
+                  onClick={() => setPostGigOpen(false)}
+                  aria-label="Close post gig form"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-60"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handlePostGig(e)} className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Gig title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={gigTitle}
+                    onChange={(e) => setGigTitle(e.target.value)}
+                    placeholder="e.g. Weekend Plumbing Repair"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Trade</label>
+                  <select
+                    value={gigCategory}
+                    onChange={(e) => setGigCategory(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  >
+                    <option value="">Select trade</option>
+                    {ALL_WORK_TRADES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Location
+                    </label>
+                    <input
+                      type="text"
+                      value={gigLocation}
+                      onChange={(e) => setGigLocation(e.target.value)}
+                      placeholder="Suburb or city"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Pay / Rate
+                    </label>
+                    <input
+                      type="text"
+                      value={gigPrice}
+                      onChange={(e) => setGigPrice(e.target.value)}
+                      placeholder="e.g. R650"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Description
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={gigDescription}
+                    onChange={(e) => setGigDescription(e.target.value)}
+                    placeholder="Describe the work, timing, and requirements"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+
+                {gigError && (
+                  <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {gigError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={postingGig}
+                    onClick={() => setPostGigOpen(false)}
+                    className="inline-flex h-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={postingGig}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-black px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    {postingGig && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Post gig</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         );
       })()}
     </div>

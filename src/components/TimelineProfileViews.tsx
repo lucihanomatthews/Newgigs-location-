@@ -4,11 +4,13 @@ import {
   Briefcase,
   Building2,
   Globe,
+  Loader2,
   Lock,
   Mail,
   MapPin,
   Pencil,
   Phone,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import type { TimelineGigItem } from './BusinessProfileView';
@@ -482,14 +484,28 @@ interface SeekerOwnProfileTimelineProps {
   userEmail: string;
   profile: OnboardingProfile | null;
   onEditProfile: () => void;
+  onDeleteProfile: () => Promise<void> | void;
 }
 
 export function SeekerOwnProfileTimeline({
   userEmail,
   profile,
   onEditProfile,
+  onDeleteProfile,
 }: SeekerOwnProfileTimelineProps) {
   const [photoFailed, setPhotoFailed] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    setDeleting(true);
+    try {
+      await onDeleteProfile();
+      setConfirmDeleteOpen(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const name = profile?.basicInfo.fullName || userEmail || 'Your Profile';
   const trade = profile?.trade || '';
@@ -536,7 +552,7 @@ export function SeekerOwnProfileTimeline({
               )}
             </div>
 
-            <div className="shrink-0">
+            <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={onEditProfile}
@@ -544,6 +560,14 @@ export function SeekerOwnProfileTimeline({
               >
                 <Pencil className="h-3.5 w-3.5" />
                 <span>Edit profile</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-xs font-semibold whitespace-nowrap text-red-700 transition hover:bg-red-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete profile</span>
               </button>
             </div>
           </div>
@@ -650,6 +674,51 @@ export function SeekerOwnProfileTimeline({
           )}
         </div>
       </div>
+
+      {/* Delete Seeker Profile Confirmation Modal */}
+      {confirmDeleteOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delete seeker profile"
+          onClick={() => {
+            if (!deleting) setConfirmDeleteOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+          >
+            <h3 className="font-display text-base font-bold text-slate-900">
+              Delete your profile?
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+              This will permanently remove your seeker profile details, work experiences, and
+              references from the app. You can create a new profile afterward.
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteOpen(false)}
+                className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Delete profile</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
