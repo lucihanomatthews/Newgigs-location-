@@ -4,6 +4,7 @@ import {
   Building2,
   Eye,
   EyeOff,
+  Globe,
   Loader2,
   LogOut,
   Mail,
@@ -142,9 +143,7 @@ export default function App() {
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [editingOnboarding, setEditingOnboarding] = useState(false);
-  const [activeTab, setActiveTab] = useState<
-    'seekers' | 'gigs' | 'businesses' | 'profile' | 'settings'
-  >('gigs');
+  const [activeTab, setActiveTab] = useState<'seekers' | 'gigs' | 'businesses' | 'profile'>('gigs');
   const [userRows, setUserRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [serviceRows, setServiceRows] = useState<Array<{ id: string; data: Record<string, any> }>>([]);
   const [loadingDirectory, setLoadingDirectory] = useState(false);
@@ -152,6 +151,13 @@ export default function App() {
     id: string;
     data: Record<string, any>;
   } | null>(null);
+  const [selectedBusinessRow, setSelectedBusinessRow] = useState<{
+    id: string;
+    data: Record<string, any>;
+  } | null>(null);
+  const [failedImgIds, setFailedImgIds] = useState<Record<string, true>>({});
+  const markImgFailed = (key: string) =>
+    setFailedImgIds((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
 
   useEffect(() => {
     if (!user) {
@@ -334,6 +340,8 @@ export default function App() {
       setBusinessProfile(emptyBusinessProfile());
       setEditingOnboarding(false);
       setSelectedSeekerRow(null);
+      setSelectedBusinessRow(null);
+      setFailedImgIds({});
       setActiveTab('gigs');
       setEmail('');
       setPassword('');
@@ -713,14 +721,39 @@ export default function App() {
     return hay.includes(normalizedQuery);
   });
 
+  const getSeekerPhoto = (d: Record<string, any>): string => {
+    const candidates = [d.photoURL, d.avatarURL, d.avatar, d.profilePicture];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim()) return c.trim();
+    }
+    return '';
+  };
+
+  const getBusinessLogo = (d: Record<string, any>): string => {
+    const bp = d.businessProfile || {};
+    const candidates = [bp.logoURL, d.photoURL, d.logoURL];
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim()) return c.trim();
+    }
+    return '';
+  };
+
   const businessesList = mergedUserRows.filter((row) => {
     const d = row.data || {};
-    if (d.profileType !== 'business') return false;
-    if (!normalizedQuery) return true;
     const bp = d.businessProfile || {};
+    const isRealBusiness = d.profileType === 'business';
+    if (!isRealBusiness) return false;
+    const hasName = Boolean(
+      (typeof bp.businessName === 'string' && bp.businessName.trim()) ||
+        (typeof d.displayName === 'string' && d.displayName.trim()) ||
+        (typeof d.businessName === 'string' && d.businessName.trim())
+    );
+    if (!hasName) return false;
+    if (!normalizedQuery) return true;
     const hay = [
       bp.businessName,
       d.displayName,
+      d.businessName,
       d.trade,
       bp.category,
       d.basicInfo?.location,
@@ -766,7 +799,7 @@ export default function App() {
       <ToolsWallpaper />
 
       {/* Floating Search Bar (Filter hidden) */}
-      {activeTab !== 'settings' && activeTab !== 'profile' && (
+      {activeTab !== 'profile' && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <div className="relative">
@@ -826,7 +859,7 @@ export default function App() {
           if (searchFocused) setSearchFocused(false);
         }}
         className={`relative z-10 min-h-0 flex-1 overflow-y-auto px-4 pb-6 ${
-          activeTab === 'settings' || activeTab === 'profile' ? 'pt-5' : 'pt-20'
+          activeTab === 'profile' ? 'pt-5' : 'pt-20'
         }`}
       >
         <div className="mx-auto w-full max-w-3xl">
@@ -846,7 +879,9 @@ export default function App() {
                   {seekersList.map((row) => {
                     const d = row.data || {};
                     const name = d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
-                    const photo = typeof d.photoURL === 'string' ? d.photoURL : '';
+                    const photo = getSeekerPhoto(d);
+                    const imgKey = `seeker_${row.id}`;
+                    const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
                     const trade = d.trade || '';
                     const loc = d.basicInfo?.location || '';
                     const bio = d.basicInfo?.bio || '';
@@ -855,14 +890,15 @@ export default function App() {
                         key={row.id}
                         type="button"
                         onClick={() => setSelectedSeekerRow(row)}
-                        className="flex w-full items-start gap-3 rounded-2xl border border-slate-200 bg-white/95 p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
+                        className="flex w-full items-start gap-3.5 rounded-2xl border border-slate-200 bg-white/95 p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
                       >
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-xs font-bold text-white">
-                          {photo ? (
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-900 text-xs font-bold text-white shadow-sm ring-1 ring-slate-200">
+                          {showPhoto ? (
                             <img
                               src={photo}
-                              alt={name}
+                              alt={`${name} profile picture`}
                               referrerPolicy="no-referrer"
+                              onError={() => markImgFailed(imgKey)}
                               className="h-full w-full object-cover"
                             />
                           ) : (
@@ -963,25 +999,27 @@ export default function App() {
                     const d = row.data || {};
                     const bp = d.businessProfile || {};
                     const name =
-                      bp.businessName || d.basicInfo?.fullName || d.displayName || 'Business';
-                    const photo =
-                      (typeof bp.logoURL === 'string' && bp.logoURL) ||
-                      (typeof d.photoURL === 'string' && d.photoURL) ||
-                      '';
+                      bp.businessName || d.businessName || d.displayName || 'Business';
+                    const photo = getBusinessLogo(d);
+                    const imgKey = `biz_${row.id}`;
+                    const showPhoto = Boolean(photo && !failedImgIds[imgKey]);
                     const trade = bp.category || d.trade || '';
                     const loc = bp.address || d.basicInfo?.location || '';
                     const desc = bp.description || d.basicInfo?.bio || '';
                     return (
-                      <article
+                      <button
                         key={row.id}
-                        className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs"
+                        type="button"
+                        onClick={() => setSelectedBusinessRow(row)}
+                        className="flex w-full items-start gap-3.5 rounded-2xl border border-slate-200 bg-white/95 p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm"
                       >
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-emerald-700 text-xs font-bold text-white">
-                          {photo ? (
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-white bg-emerald-700 text-xs font-bold text-white shadow-sm ring-1 ring-slate-200">
+                          {showPhoto ? (
                             <img
                               src={photo}
-                              alt={name}
+                              alt={`${name} logo`}
                               referrerPolicy="no-referrer"
+                              onError={() => markImgFailed(imgKey)}
                               className="h-full w-full object-cover"
                             />
                           ) : (
@@ -1001,7 +1039,7 @@ export default function App() {
                             <p className="mt-1 line-clamp-2 text-xs text-slate-600">{desc}</p>
                           )}
                         </div>
-                      </article>
+                      </button>
                     );
                   })}
                 </div>
@@ -1009,210 +1047,183 @@ export default function App() {
             </section>
           )}
 
-          {activeTab === 'profile' &&
-            (isBusiness ? (
-              <BusinessProfileView
-                userEmail={user.email || ''}
-                profile={businessProfile}
-                onSave={handleSaveBusinessProfile}
-              />
-            ) : (
-              <section aria-label="Profile" className="space-y-4">
-                <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
-                    <div className="flex items-center gap-3.5">
-                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
-                        {onboardingProfile?.photoURL ? (
-                          <img
-                            src={onboardingProfile.photoURL}
-                            alt={onboardingProfile.basicInfo.fullName}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          getInitials(onboardingProfile?.basicInfo.fullName || user.email || 'U')
-                        )}
+          {activeTab === 'profile' && (
+            <div className="space-y-4">
+              {isBusiness ? (
+                <BusinessProfileView
+                  userEmail={user.email || ''}
+                  profile={businessProfile}
+                  onSave={handleSaveBusinessProfile}
+                />
+              ) : (
+                <section aria-label="Profile">
+                  <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                      <div className="flex items-center gap-3.5">
+                        <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
+                          {onboardingProfile?.photoURL ? (
+                            <img
+                              src={onboardingProfile.photoURL}
+                              alt={onboardingProfile.basicInfo.fullName}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            getInitials(onboardingProfile?.basicInfo.fullName || user.email || 'U')
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <h2 className="font-display text-lg font-bold text-slate-900">
+                            {onboardingProfile?.basicInfo.fullName || user.email}
+                          </h2>
+                          {onboardingProfile?.trade && (
+                            <p className="text-xs font-semibold text-emerald-700">
+                              {onboardingProfile.trade}
+                            </p>
+                          )}
+                          {onboardingProfile?.basicInfo.location && (
+                            <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                              <MapPin className="h-3 w-3 shrink-0" />
+                              <span>{onboardingProfile.basicInfo.location}</span>
+                            </p>
+                          )}
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <h2 className="font-display text-lg font-bold text-slate-900">
-                          {onboardingProfile?.basicInfo.fullName || user.email}
-                        </h2>
-                        {onboardingProfile?.trade && (
-                          <p className="text-xs font-semibold text-emerald-700">
-                            {onboardingProfile.trade}
-                          </p>
-                        )}
-                        {onboardingProfile?.basicInfo.location && (
-                          <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
-                            <MapPin className="h-3 w-3 shrink-0" />
-                            <span>{onboardingProfile.basicInfo.location}</span>
-                          </p>
-                        )}
-                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditingOnboarding(true)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-900 hover:bg-slate-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Edit profile</span>
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setEditingOnboarding(true)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-900 hover:bg-slate-50"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      <span>Edit profile</span>
-                    </button>
+                    {onboardingProfile && (
+                      <div className="mt-4 space-y-4 text-xs">
+                        {onboardingProfile.basicInfo.bio && (
+                          <p className="leading-relaxed text-slate-700">
+                            {onboardingProfile.basicInfo.bio}
+                          </p>
+                        )}
+
+                        {(onboardingProfile.contactInfo.phone ||
+                          onboardingProfile.contactInfo.email) && (
+                          <div className="space-y-1.5 border-t border-slate-100 pt-3">
+                            <h3 className="font-semibold text-slate-900">Contact</h3>
+                            {onboardingProfile.contactInfo.phone && (
+                              <p className="flex items-center gap-2 text-slate-600 tabular-nums">
+                                <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span>{onboardingProfile.contactInfo.phone}</span>
+                              </p>
+                            )}
+                            {onboardingProfile.contactInfo.email && (
+                              <p className="flex items-center gap-2 text-slate-600">
+                                <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span>{onboardingProfile.contactInfo.email}</span>
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {onboardingProfile.workExperiences.length > 0 && (
+                          <div className="space-y-2 border-t border-slate-100 pt-3">
+                            <h3 className="font-semibold text-slate-900">Work experiences</h3>
+                            {onboardingProfile.workExperiences.map((exp) => (
+                              <div key={exp.id} className="rounded-xl bg-slate-50 p-3">
+                                <p className="font-semibold text-slate-900">
+                                  {exp.role} · {exp.company}
+                                </p>
+                                {(exp.startDate || exp.endDate || exp.current) && (
+                                  <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                                    {exp.startDate || ''} – {exp.current ? 'Present' : exp.endDate || ''}
+                                  </p>
+                                )}
+                                {exp.description && (
+                                  <p className="mt-1 text-slate-600">{exp.description}</p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {onboardingProfile.references.length > 0 && (
+                          <div className="space-y-2 border-t border-slate-100 pt-3">
+                            <h3 className="font-semibold text-slate-900">References</h3>
+                            {onboardingProfile.references.map((ref) => (
+                              <div key={ref.id} className="rounded-xl bg-slate-50 p-3">
+                                <p className="font-semibold text-slate-900">
+                                  {ref.name} · {ref.relationship}
+                                </p>
+                                {ref.company && <p className="text-slate-600">{ref.company}</p>}
+                                {(ref.phone || ref.email) && (
+                                  <p className="mt-0.5 text-slate-500 tabular-nums">
+                                    {[ref.phone, ref.email].filter(Boolean).join(' · ')}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
+                </section>
+              )}
 
-                  {onboardingProfile && (
-                    <div className="mt-4 space-y-4 text-xs">
-                      {onboardingProfile.basicInfo.bio && (
-                        <p className="leading-relaxed text-slate-700">
-                          {onboardingProfile.basicInfo.bio}
-                        </p>
-                      )}
-
-                      {(onboardingProfile.contactInfo.phone ||
-                        onboardingProfile.contactInfo.email) && (
-                        <div className="space-y-1.5 border-t border-slate-100 pt-3">
-                          <h3 className="font-semibold text-slate-900">Contact</h3>
-                          {onboardingProfile.contactInfo.phone && (
-                            <p className="flex items-center gap-2 text-slate-600 tabular-nums">
-                              <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                              <span>{onboardingProfile.contactInfo.phone}</span>
-                            </p>
-                          )}
-                          {onboardingProfile.contactInfo.email && (
-                            <p className="flex items-center gap-2 text-slate-600">
-                              <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                              <span>{onboardingProfile.contactInfo.email}</span>
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      {onboardingProfile.workExperiences.length > 0 && (
-                        <div className="space-y-2 border-t border-slate-100 pt-3">
-                          <h3 className="font-semibold text-slate-900">Work experiences</h3>
-                          {onboardingProfile.workExperiences.map((exp) => (
-                            <div key={exp.id} className="rounded-xl bg-slate-50 p-3">
-                              <p className="font-semibold text-slate-900">
-                                {exp.role} · {exp.company}
-                              </p>
-                              {(exp.startDate || exp.endDate || exp.current) && (
-                                <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                                  {exp.startDate || ''} – {exp.current ? 'Present' : exp.endDate || ''}
-                                </p>
-                              )}
-                              {exp.description && (
-                                <p className="mt-1 text-slate-600">{exp.description}</p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {onboardingProfile.references.length > 0 && (
-                        <div className="space-y-2 border-t border-slate-100 pt-3">
-                          <h3 className="font-semibold text-slate-900">References</h3>
-                          {onboardingProfile.references.map((ref) => (
-                            <div key={ref.id} className="rounded-xl bg-slate-50 p-3">
-                              <p className="font-semibold text-slate-900">
-                                {ref.name} · {ref.relationship}
-                              </p>
-                              {ref.company && <p className="text-slate-600">{ref.company}</p>}
-                              {(ref.phone || ref.email) && (
-                                <p className="mt-0.5 text-slate-500 tabular-nums">
-                                  {[ref.phone, ref.email].filter(Boolean).join(' · ')}
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+              {/* Settings moved inside Profile */}
+              <section
+                aria-label="Settings"
+                className="space-y-3 rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm"
+              >
+                <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                  <Settings className="h-4 w-4 text-slate-700" />
+                  <h3 className="font-display text-sm font-bold text-slate-900">Settings</h3>
                 </div>
-              </section>
-            ))}
-
-          {activeTab === 'settings' && (
-            <section aria-label="Settings" className="space-y-4">
-              <h2 className="font-display text-base font-bold text-slate-900">Settings</h2>
-
-              <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xs">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
-                  {isBusiness && businessProfile.logoURL ? (
-                    <img
-                      src={businessProfile.logoURL}
-                      alt={businessProfile.businessName || 'Business'}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : onboardingProfile?.photoURL ? (
-                    <img
-                      src={onboardingProfile.photoURL}
-                      alt={onboardingProfile.basicInfo.fullName}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    getInitials(
-                      (isBusiness
-                        ? businessProfile.businessName
-                        : onboardingProfile?.basicInfo.fullName) ||
-                        user.email ||
-                        'U'
-                    )
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-sm font-bold text-slate-900">
-                    {(isBusiness
-                      ? businessProfile.businessName
-                      : onboardingProfile?.basicInfo.fullName) || user.email}
-                  </p>
-                  <p className="truncate text-xs text-slate-500">
-                    {[
-                      isBusiness ? businessProfile.category : onboardingProfile?.trade,
-                      isBusiness ? 'Business account' : 'Seeker account',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                <div className="text-xs text-slate-600">
+                  <p>
+                    <span className="font-semibold text-slate-900">Account type:</span>{' '}
+                    <span className="capitalize">
+                      {isBusiness ? 'Business account' : 'Seeker account'}
+                    </span>
                   </p>
                   {user.email && (
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400">{user.email}</p>
+                    <p className="mt-1">
+                      <span className="font-semibold text-slate-900">Email:</span> {user.email}
+                    </p>
                   )}
                 </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleExit()}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-red-600 text-sm font-semibold text-white shadow-xs transition hover:bg-red-700 disabled:opacity-60"
-              >
-                {busy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <LogOut className="h-4 w-4" />
-                )}
-                <span>Log out</span>
-              </button>
-            </section>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleExit()}
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-red-600 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700 disabled:opacity-60"
+                >
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <LogOut className="h-4 w-4" />
+                  )}
+                  <span>Log out</span>
+                </button>
+              </section>
+            </div>
           )}
         </div>
       </main>
 
-      {/* Bottom Menu Bar: Seekers, GiGs/Vacancies, Businesses, Profile, Settings */}
+      {/* Bottom Menu Bar: Seekers, GiGs/Vacancies, Businesses, Profile */}
       <nav
         aria-label="Bottom navigation"
         className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
       >
-        <div className="mx-auto grid h-16 max-w-2xl grid-cols-5 items-center px-1">
+        <div className="mx-auto grid h-16 max-w-xl grid-cols-4 items-center px-1">
           {[
             { id: 'seekers' as const, label: 'Seekers', icon: Users },
             { id: 'gigs' as const, label: 'GiGs/Vacancies', icon: Briefcase },
             { id: 'businesses' as const, label: 'Businesses', icon: Building2 },
             { id: 'profile' as const, label: 'Profile', icon: User },
-            { id: 'settings' as const, label: 'Settings', icon: Settings },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1243,7 +1254,8 @@ export default function App() {
       {selectedSeekerRow && (() => {
         const d = selectedSeekerRow.data || {};
         const name = d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
-        const photo = typeof d.photoURL === 'string' ? d.photoURL : '';
+        const photo = getSeekerPhoto(d);
+        const modalImgKey = `seeker_modal_${selectedSeekerRow.id}`;
         const trade = d.trade || '';
         const loc = d.basicInfo?.location || '';
         const bio = d.basicInfo?.bio || '';
@@ -1266,11 +1278,12 @@ export default function App() {
               <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
                 <div className="flex items-center gap-3">
                   <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-sm font-bold text-white">
-                    {photo ? (
+                    {photo && !failedImgIds[modalImgKey] ? (
                       <img
                         src={photo}
                         alt={name}
                         referrerPolicy="no-referrer"
+                        onError={() => markImgFailed(modalImgKey)}
                         className="h-full w-full object-cover"
                       />
                     ) : (
@@ -1358,6 +1371,110 @@ export default function App() {
                     ))}
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Read-only Business Profile Viewer Modal */}
+      {selectedBusinessRow && (() => {
+        const d = selectedBusinessRow.data || {};
+        const bp = d.businessProfile || {};
+        const name = bp.businessName || d.businessName || d.displayName || 'Business';
+        const logo = getBusinessLogo(d);
+        const backcover = typeof bp.backcoverURL === 'string' ? bp.backcoverURL : '';
+        const trade = bp.category || d.trade || '';
+        const desc = bp.description || d.basicInfo?.bio || '';
+        const address = bp.address || d.basicInfo?.location || '';
+        const phone = bp.phone || d.contactInfo?.phone || '';
+        const emailVal = bp.email || d.email || '';
+        const website = bp.website || '';
+        const logoKey = `biz_modal_${selectedBusinessRow.id}`;
+        const coverKey = `biz_cover_${selectedBusinessRow.id}`;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${name} business profile`}
+            onClick={() => setSelectedBusinessRow(null)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl"
+            >
+              {/* Backcover */}
+              <div className="relative h-40 w-full bg-gradient-to-br from-emerald-800 via-slate-800 to-slate-900">
+                {backcover && !failedImgIds[coverKey] && (
+                  <img
+                    src={backcover}
+                    alt={`${name} backcover`}
+                    referrerPolicy="no-referrer"
+                    onError={() => markImgFailed(coverKey)}
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedBusinessRow(null)}
+                  aria-label="Close business profile"
+                  className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="px-5 pb-5">
+                <div className="-mt-10 mb-3 flex items-end gap-3">
+                  <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-4 border-white bg-emerald-700 text-lg font-bold text-white shadow-md">
+                    {logo && !failedImgIds[logoKey] ? (
+                      <img
+                        src={logo}
+                        alt={`${name} logo`}
+                        referrerPolicy="no-referrer"
+                        onError={() => markImgFailed(logoKey)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      getInitials(name)
+                    )}
+                  </div>
+                </div>
+
+                <h3 className="font-display text-lg font-bold text-slate-900">{name}</h3>
+                {trade && <p className="text-xs font-semibold text-emerald-700">{trade}</p>}
+
+                {desc && (
+                  <p className="mt-3 text-xs leading-relaxed text-slate-700">{desc}</p>
+                )}
+
+                <div className="mt-4 space-y-1.5 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                  {address && (
+                    <p className="flex items-center gap-2">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span>{address}</span>
+                    </p>
+                  )}
+                  {phone && (
+                    <p className="flex items-center gap-2 tabular-nums">
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span>{phone}</span>
+                    </p>
+                  )}
+                  {emailVal && (
+                    <p className="flex items-center gap-2">
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span>{emailVal}</span>
+                    </p>
+                  )}
+                  {website && (
+                    <p className="flex items-center gap-2">
+                      <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span>{website}</span>
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           </div>
