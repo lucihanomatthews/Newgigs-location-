@@ -1681,7 +1681,7 @@ export default function App() {
                 </button>
               </div>
 
-              {(() => {
+              {profileType === 'seeker' && (() => {
                 const origin =
                   typeof window !== 'undefined' ? window.location.origin : 'https://casually.app';
                 const query =
