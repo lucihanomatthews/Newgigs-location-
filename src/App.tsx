@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   Building2,
+  Check,
   Eye,
   EyeOff,
   Loader2,
   LogOut,
   Search,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +19,7 @@ import {
   type AppAuthUser,
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
+import { WORK_TRADE_GROUPS } from './data/workTrades';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -36,6 +39,24 @@ function saveProfileType(val: ProfileType) {
 function clearProfileType() {
   try {
     localStorage.removeItem(PROFILE_TYPE_KEY);
+  } catch {}
+}
+
+const SELECTED_TRADE_PREFIX = 'casually_selected_trade_';
+function loadSelectedTrade(uid: string): string {
+  try {
+    return localStorage.getItem(`${SELECTED_TRADE_PREFIX}${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+function saveSelectedTrade(uid: string, trade: string) {
+  try {
+    if (trade) {
+      localStorage.setItem(`${SELECTED_TRADE_PREFIX}${uid}`, trade);
+    } else {
+      localStorage.removeItem(`${SELECTED_TRADE_PREFIX}${uid}`);
+    }
   } catch {}
 }
 
@@ -61,10 +82,14 @@ export default function App() {
   const [profileTypePromptOpen, setProfileTypePromptOpen] = useState<boolean>(
     () => !loadProfileType()
   );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [selectedTrade, setSelectedTrade] = useState('');
 
   useEffect(() => {
     const unsub = onAuthStateChanged(null, (nextUser) => {
       setUser(nextUser);
+      setSelectedTrade(nextUser ? loadSelectedTrade(nextUser.uid) : '');
       setAuthReady(true);
     });
     return () => unsub();
@@ -124,6 +149,9 @@ export default function App() {
       setProfileType(null);
       clearProfileType();
       setProfileTypePromptOpen(true);
+      setSearchQuery('');
+      setFilterOpen(false);
+      setSelectedTrade('');
       setEmail('');
       setPassword('');
       setMode('signup');
@@ -344,30 +372,182 @@ export default function App() {
     );
   }
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredGroups = WORK_TRADE_GROUPS.map((group) => ({
+    category: group.category,
+    trades: normalizedQuery
+      ? group.trades.filter(
+          (trade) =>
+            trade.toLowerCase().includes(normalizedQuery) ||
+            group.category.toLowerCase().includes(normalizedQuery)
+        )
+      : group.trades,
+  })).filter((group) => group.trades.length > 0);
+
+  const handleChooseTrade = (trade: string) => {
+    setSelectedTrade(trade);
+    saveSelectedTrade(user.uid, trade);
+    setFilterOpen(false);
+    setSearchQuery('');
+  };
+
   return (
-    <div className="relative flex h-dvh flex-col bg-slate-100 text-slate-900">
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
-      <main className="relative z-10 flex flex-1 items-center justify-center p-4">
-        <div className="w-full max-w-[300px] space-y-3 rounded-2xl border border-slate-200 bg-white/95 p-5 text-center shadow-md backdrop-blur-[2px]">
-          <h1 className="font-display text-lg font-extrabold tracking-tight text-black">
-            Casually
-          </h1>
-          {user.email && (
-            <p className="truncate text-xs font-medium text-slate-600">{user.email}</p>
-          )}
-          {profileType && (
-            <p className="text-[11px] text-slate-500 capitalize">{profileType} account</p>
-          )}
+
+      {/* Top Search Bar + Work Trades Filter */}
+      <header className="relative z-30 shrink-0 border-b border-slate-200 bg-white/95 px-3 py-3 shadow-xs backdrop-blur-md sm:px-5">
+        <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onFocus={() => setFilterOpen(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (!filterOpen) setFilterOpen(true);
+              }}
+              placeholder={selectedTrade ? `Selected: ${selectedTrade}` : 'Search work trades...'}
+              aria-label="Search work trades"
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-10 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute top-1/2 right-2.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFilterOpen((prev) => !prev)}
+            aria-expanded={filterOpen}
+            aria-controls="work-trades-filter-panel"
+            className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border px-4 text-xs font-semibold whitespace-nowrap transition active:scale-[0.98] ${
+              filterOpen || selectedTrade
+                ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4 shrink-0" />
+            <span>Filter</span>
+          </button>
+
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleExit()}
-            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-red-600 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+            aria-label="Sign out"
+            title="Sign out"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 active:scale-[0.98] disabled:opacity-60"
           >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogOut className="h-3.5 w-3.5" />}
-            Sign out
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <LogOut className="h-4 w-4" />
+            )}
           </button>
         </div>
+
+        {/* Filter panel displaying all work trades */}
+        {filterOpen && (
+          <div
+            id="work-trades-filter-panel"
+            role="region"
+            aria-label="All work trades"
+            className="mx-auto mt-3 max-h-[calc(100dvh-6rem)] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-3">
+                <h2 className="font-display text-sm font-bold text-slate-900">Work trades</h2>
+                {selectedTrade && (
+                  <button
+                    type="button"
+                    onClick={() => handleChooseTrade('')}
+                    className="text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setFilterOpen(false)}
+                aria-label="Close trades filter"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {filteredGroups.length === 0 ? (
+              <div className="py-8 text-center">
+                <p className="text-sm text-slate-600">
+                  No work trades match &ldquo;{searchQuery}&rdquo;
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="mt-2 text-xs font-semibold text-emerald-700 hover:underline"
+                >
+                  Show all trades
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {filteredGroups.map((group) => (
+                  <section key={group.category}>
+                    <h3 className="mb-2 text-xs font-semibold text-slate-500">
+                      {group.category}
+                    </h3>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                      {group.trades.map((trade) => {
+                        const active = selectedTrade === trade;
+                        return (
+                          <button
+                            key={trade}
+                            type="button"
+                            onClick={() => handleChooseTrade(trade)}
+                            aria-pressed={active}
+                            className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition active:scale-[0.98] ${
+                              active
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-emerald-500 hover:bg-white'
+                            }`}
+                          >
+                            <span className="leading-snug">{trade}</span>
+                            {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </header>
+
+      {/* Main area */}
+      <main
+        onClick={() => {
+          if (filterOpen) setFilterOpen(false);
+        }}
+        className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4"
+      >
+        {selectedTrade && (
+          <div className="rounded-2xl border border-slate-200 bg-white/95 px-6 py-4 text-center shadow-sm backdrop-blur-[2px]">
+            <p className="text-xs font-medium text-slate-500">Selected trade</p>
+            <p className="mt-1 font-display text-lg font-bold text-slate-900">{selectedTrade}</p>
+          </div>
+        )}
       </main>
     </div>
   );
