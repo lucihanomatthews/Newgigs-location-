@@ -624,6 +624,28 @@ function mergeActiveCallPayload(existingCall: any, incomingCall: any) {
   };
 }
 
+function mergeChatMessages(
+  existingList: any[] | undefined,
+  incomingList: any[] | undefined
+): any[] {
+  const byId = new globalThis.Map<string, any>();
+  const pushAll = (list?: any[]) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (item && typeof item === 'object' && typeof item.id === 'string' && item.id) {
+        byId.set(item.id, item);
+      }
+    }
+  };
+  pushAll(existingList);
+  pushAll(incomingList);
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = typeof a?.createdAt === 'number' ? a.createdAt : 0;
+    const tb = typeof b?.createdAt === 'number' ? b.createdAt : 0;
+    return ta - tb;
+  });
+}
+
 export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { merge?: boolean }) {
   const table = resolveTableName(ref.collection);
   const id = ref.id || ref.path.split('/')[1];
@@ -661,6 +683,16 @@ export async function setDoc(ref: DbRef, data: Record<string, any>, options?: { 
       } else {
         const baseCall = remotePayload?.activeCall ?? existingLocal?.activeCall ?? null;
         payload.activeCall = mergeActiveCallPayload(baseCall, data.activeCall);
+      }
+
+      const hasIncomingChat = Object.prototype.hasOwnProperty.call(data, 'chatMessages');
+      if (!hasIncomingChat) {
+        if (remotePayload && Array.isArray(remotePayload.chatMessages)) {
+          payload.chatMessages = mergeChatMessages(existingLocal?.chatMessages, remotePayload.chatMessages);
+        }
+      } else {
+        const baseChat = mergeChatMessages(existingLocal?.chatMessages, remotePayload?.chatMessages);
+        payload.chatMessages = mergeChatMessages(baseChat, data.chatMessages);
       }
     }
   }

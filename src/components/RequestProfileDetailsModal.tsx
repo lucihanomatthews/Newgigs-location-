@@ -92,7 +92,7 @@ export function RequestProfileDetailsModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Applicant profile: ${details.clientName}`}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div

@@ -65,6 +65,10 @@ import {
   type RequestProfileDetails,
 } from './components/RequestProfileDetailsModal';
 import {
+  CandidateListFullScreen,
+  type CandidateChatMessage,
+} from './components/CandidateListFullScreen';
+import {
   SeekerProfileCard,
   type SeekerProfileData,
   createEmptyExperience,
@@ -457,6 +461,9 @@ export default function App() {
     playTapSound(soundEnabled);
     setProfileType(chosen);
     saveProfileType(chosen);
+    if (chosen !== 'business') {
+      setIncomingOpen(false);
+    }
     setProfileTypePromptOpen(false);
     setActiveTab('profile');
     setMapOpen(false);
@@ -1244,6 +1251,49 @@ export default function App() {
     seenMyRequestStatusesRef.current = nextMap;
   }, [isEntered, myApplicationRows, waitingApp]);
 
+  // Close full-screen candidate list if user is not a business
+  useEffect(() => {
+    if (profileType !== 'business' && incomingOpen) {
+      setIncomingOpen(false);
+    }
+  }, [profileType, incomingOpen]);
+
+  // Detect new incoming chat messages on hireRequests & trigger notification bell + sound
+  const seenChatMessageIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!isEntered) return;
+    const relevantRows =
+      profileType === 'business' ? businessCandidateRequests : myApplicationRows;
+    if (seenChatMessageIdsRef.current === null) {
+      const initial = new Set<string>();
+      for (const row of relevantRows) {
+        const msgs = Array.isArray(row.data?.chatMessages) ? row.data.chatMessages : [];
+        for (const m of msgs) {
+          if (m?.id) initial.add(String(m.id));
+        }
+      }
+      seenChatMessageIdsRef.current = initial;
+      return;
+    }
+    const seen = seenChatMessageIdsRef.current;
+    for (const row of relevantRows) {
+      const msgs = Array.isArray(row.data?.chatMessages)
+        ? (row.data.chatMessages as CandidateChatMessage[])
+        : [];
+      for (const m of msgs) {
+        if (m?.id && !seen.has(m.id)) {
+          seen.add(m.id);
+          if (m.senderId && m.senderId !== currentApplicantId) {
+            pushNotice(
+              `New message from ${m.senderName || 'Contact'}: "${m.text}"`,
+              'info'
+            );
+          }
+        }
+      }
+    }
+  }, [isEntered, profileType, businessCandidateRequests, myApplicationRows, currentApplicantId]);
+
   // Watch active waiting application — launch map navigation when accepted/hired, or clear on shortlist/reject
   useEffect(() => {
     if (!waitingApp) return;
@@ -1430,6 +1480,7 @@ export default function App() {
     requestId: string,
     nextStatus: 'shortlisted' | 'accepted' | 'hired' | 'declined'
   ) => {
+    if (profileType !== 'business') return;
     setUpdatingRequestId(requestId);
     try {
       await updateDoc(doc(db, 'hireRequests', requestId), {
@@ -1451,6 +1502,28 @@ export default function App() {
     } finally {
       setUpdatingRequestId(null);
     }
+  };
+
+  const handleSendCandidateChatMessage = async (requestId: string, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const reqRow = applicationRows.find((r) => r.id === requestId);
+    const existingMsgs: CandidateChatMessage[] = Array.isArray(reqRow?.data?.chatMessages)
+      ? reqRow.data.chatMessages
+      : [];
+    const nextMsg: CandidateChatMessage = {
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      senderId: currentApplicantId,
+      senderName: currentUserProfile.name,
+      text: trimmed,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAt: Date.now(),
+    };
+    seenChatMessageIdsRef.current?.add(nextMsg.id);
+    await updateDoc(doc(db, 'hireRequests', requestId), {
+      chatMessages: [...existingMsgs, nextMsg],
+      lastChatAt: new Date().toISOString(),
+    });
   };
 
   const handleStartVideoCall = (details: RequestProfileDetails) => {
@@ -1690,6 +1763,7 @@ export default function App() {
       setDismissedPopupRequestIds([]);
       seenMyRequestStatusesRef.current = null;
       seenIncomingPopupIdsRef.current = null;
+      seenChatMessageIdsRef.current = null;
       setAvatarModalOpen(false);
       setCreateGigOpen(false);
       setEditingGig(null);
@@ -1919,121 +1993,216 @@ export default function App() {
       <ToolsWallpaper />
 
       {/* Main content based on activeTab */}
-      {activeTab === 'chat' ? (
-        <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              {activeChatContact && (
+      {activeTab === 'chat' ? (() => {
+        const contactMap = new Map<string, GigOwnerAvatar>();
+        for (const owner of gigOwners) {
+          if (owner.id && owner.id !== currentApplicantId) {
+            contactMap.set(owner.id, owner);
+          }
+        }
+        if (profileType === 'business') {
+          for (const req of businessCandidateRequests) {
+            const pd = getRequestProfileDetails(req);
+            if (pd.clientId && pd.clientId !== currentApplicantId && !contactMap.has(pd.clientId)) {
+              contactMap.set(pd.clientId, {
+                id: pd.clientId,
+                name: pd.clientName,
+                photoURL: pd.clientPhotoURL,
+              });
+            }
+          }
+        } else {
+          for (const req of myApplicationRows) {
+            const d = req.data || {};
+            const pid = String(d.serviceProviderId || d.service_provider_id || '').trim();
+            if (pid && pid !== currentApplicantId && !contactMap.has(pid)) {
+              contactMap.set(pid, {
+                id: pid,
+                name: d.providerName || 'Business Owner',
+                photoURL: d.providerPhotoURL || undefined,
+              });
+            }
+          }
+        }
+        const chatContacts = Array.from(contactMap.values());
+        const activeChatRequest = activeChatContact
+          ? (profileType === 'business'
+              ? businessCandidateRequests.find(
+                  (r) => String(r.data?.clientId || r.data?.client_id || '') === activeChatContact.id
+                )
+              : myApplicationRows.find(
+                  (r) =>
+                    String(r.data?.serviceProviderId || r.data?.service_provider_id || '') ===
+                    activeChatContact.id
+                )) || null
+          : null;
+        const activeRequestMessages: CandidateChatMessage[] =
+          activeChatRequest && Array.isArray(activeChatRequest.data?.chatMessages)
+            ? activeChatRequest.data.chatMessages
+            : [];
+
+        return (
+          <main className="relative z-20 flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                {activeChatContact && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTapSound(soundEnabled);
+                      setActiveChatContact(null);
+                    }}
+                    className="mr-1 text-xs font-semibold text-slate-700 hover:text-black"
+                  >
+                    &larr; Back
+                  </button>
+                )}
+                <MessageSquare className="h-5 w-5 text-black" />
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  {activeChatContact ? activeChatContact.name : 'Chat Contacts'}
+                </h2>
+              </div>
+              {activeChatContact && profileType === 'business' && activeChatRequest && (
                 <button
                   type="button"
-                  onClick={() => {
-                    playTapSound(soundEnabled);
-                    setActiveChatContact(null);
-                  }}
-                  className="mr-1 text-xs font-semibold text-slate-700 hover:text-black"
+                  onClick={() => handleStartVideoCall(getRequestProfileDetails(activeChatRequest))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-blue-700"
                 >
-                  &larr; Back
+                  <Video className="h-3.5 w-3.5" />
+                  Video Call
                 </button>
               )}
-              <MessageSquare className="h-5 w-5 text-black" />
-              <h2 className="font-display text-sm font-bold text-slate-900">
-                {activeChatContact ? activeChatContact.name : 'Chat Contacts'}
-              </h2>
             </div>
-          </div>
 
-          {!activeChatContact ? (
-            <div className="flex-1 overflow-y-auto px-4 pt-2 pb-10">
-              <div className="mx-auto w-full max-w-xl divide-y divide-slate-100">
-                {gigOwners.length === 0 ? (
-                  <p className="py-12 text-center text-xs text-slate-500">
-                    No contacts available yet. Post or apply to a gig to chat!
-                  </p>
-                ) : (
-                  gigOwners.map((owner) => (
-                    <button
-                      key={owner.id}
-                      type="button"
-                      onClick={() => {
-                        playTapSound(soundEnabled);
-                        setActiveChatContact(owner);
-                      }}
-                      className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-50"
-                    >
-                      <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full bg-slate-900">
-                        <OwnerAvatar owner={owner} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-bold text-slate-900">{owner.name}</p>
-                        <p className="truncate text-[11px] text-slate-500">Tap to start conversation</p>
-                      </div>
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col bg-slate-50/60">
-              <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
-                <div className="mx-auto w-full max-w-xl space-y-2.5">
-                  {chatMessages
-                    .filter((m) => m.contactId === activeChatContact.id || m.contactId === 'sample')
-                    .map((msg) => (
-                      <div
-                        key={msg.id}
-                        className={`flex flex-col ${msg.sender === 'me' ? 'items-end' : 'items-start'}`}
+            {!activeChatContact ? (
+              <div className="flex-1 overflow-y-auto px-4 pt-2 pb-10">
+                <div className="mx-auto w-full max-w-xl divide-y divide-slate-100">
+                  {chatContacts.length === 0 ? (
+                    <p className="py-12 text-center text-xs text-slate-500">
+                      No contacts available yet. Post or apply to a gig to chat!
+                    </p>
+                  ) : (
+                    chatContacts.map((owner) => (
+                      <button
+                        key={owner.id}
+                        type="button"
+                        onClick={() => {
+                          playTapSound(soundEnabled);
+                          setActiveChatContact(owner);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-50"
                       >
-                        <div
-                          className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs shadow-xs ${
-                            msg.sender === 'me'
-                              ? 'rounded-br-xs bg-black text-white'
-                              : 'rounded-bl-xs border border-slate-200 bg-white text-slate-900'
-                          }`}
-                        >
-                          {msg.text}
+                        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full bg-slate-900">
+                          <OwnerAvatar owner={owner} />
                         </div>
-                        <span className="mt-0.5 px-1 text-[9px] text-slate-400">{msg.time}</span>
-                      </div>
-                    ))}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-slate-900">{owner.name}</p>
+                          <p className="truncate text-[11px] text-slate-500">Tap to start conversation</p>
+                        </div>
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!chatInput.trim()) return;
-                  playTapSound(soundEnabled);
-                  const newMsg = {
-                    id: String(Date.now()),
-                    contactId: activeChatContact.id,
-                    text: chatInput.trim(),
-                    sender: 'me' as const,
-                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                  };
-                  setChatMessages((prev) => [...prev, newMsg]);
-                  setChatInput('');
-                }}
-                className="shrink-0 border-t border-slate-100 bg-white px-4 pt-3 pb-6"
-              >
-                <div className="mx-auto flex w-full max-w-xl items-center gap-2">
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Type a message..."
-                    className="h-10 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none focus:border-black focus:bg-white"
-                  />
-                  <button
-                    type="submit"
-                    className="inline-flex h-10 items-center justify-center rounded-lg bg-black px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
-                  >
-                    Send
-                  </button>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col bg-slate-50/60">
+                <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+                  <div className="mx-auto w-full max-w-xl space-y-2.5">
+                    {activeChatRequest ? (
+                      activeRequestMessages.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-slate-500">
+                          No messages yet. Say hello to {activeChatContact.name}!
+                        </p>
+                      ) : (
+                        activeRequestMessages.map((msg) => {
+                          const isMe = msg.senderId === currentApplicantId;
+                          return (
+                            <div
+                              key={msg.id}
+                              className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
+                            >
+                              <div
+                                className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs shadow-xs ${
+                                  isMe
+                                    ? 'rounded-br-xs bg-black text-white'
+                                    : 'rounded-bl-xs border border-slate-200 bg-white text-slate-900'
+                                }`}
+                              >
+                                {msg.text}
+                              </div>
+                              <span className="mt-0.5 px-1 text-[9px] text-slate-400">
+                                {isMe ? 'You' : msg.senderName} • {msg.time}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )
+                    ) : (
+                      chatMessages
+                        .filter((m) => m.contactId === activeChatContact.id || m.contactId === 'sample')
+                        .map((msg) => (
+                          <div
+                            key={msg.id}
+                            className={`flex flex-col ${msg.sender === 'me' ? 'items-end' : 'items-start'}`}
+                          >
+                            <div
+                              className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs shadow-xs ${
+                                msg.sender === 'me'
+                                  ? 'rounded-br-xs bg-black text-white'
+                                  : 'rounded-bl-xs border border-slate-200 bg-white text-slate-900'
+                              }`}
+                            >
+                              {msg.text}
+                            </div>
+                            <span className="mt-0.5 px-1 text-[9px] text-slate-400">{msg.time}</span>
+                          </div>
+                        ))
+                    )}
+                  </div>
                 </div>
-              </form>
-            </div>
-          )}
-        </main>
-      ) : activeTab === 'notifications' ? (() => {
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const trimmed = chatInput.trim();
+                    if (!trimmed) return;
+                    playTapSound(soundEnabled);
+                    setChatInput('');
+                    if (activeChatRequest) {
+                      await handleSendCandidateChatMessage(activeChatRequest.id, trimmed);
+                    } else {
+                      const newMsg = {
+                        id: String(Date.now()),
+                        contactId: activeChatContact.id,
+                        text: trimmed,
+                        sender: 'me' as const,
+                        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                      };
+                      setChatMessages((prev) => [...prev, newMsg]);
+                    }
+                  }}
+                  className="shrink-0 border-t border-slate-100 bg-white px-4 pt-3 pb-6"
+                >
+                  <div className="mx-auto flex w-full max-w-xl items-center gap-2">
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Type a message..."
+                      className="h-10 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none focus:border-black focus:bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex h-10 items-center justify-center rounded-lg bg-black px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+                    >
+                      Send
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </main>
+        );
+      })() : activeTab === 'notifications' ? (() => {
         const visibleBusinessCandidates = businessCandidateRequests.filter(
           (r) => !clearedNotificationIds.includes(r.id)
         );
@@ -2054,7 +2223,7 @@ export default function App() {
                 <h2 className="font-display text-sm font-bold text-slate-900">Notifications &amp; Alerts</h2>
               </div>
               <div className="flex items-center gap-2">
-                {profileType === 'business' && businessCandidateRequests.length > 0 && (
+                {profileType === 'business' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2318,18 +2487,37 @@ export default function App() {
                               Clear
                             </button>
                           </div>
-                          {isRingingForMe && (
-                            <div className="mt-2.5">
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTapSound(soundEnabled);
+                                const pid = String(d.serviceProviderId || d.service_provider_id || '').trim();
+                                if (pid) {
+                                  setActiveChatContact({
+                                    id: pid,
+                                    name: d.providerName || 'Business Owner',
+                                    photoURL: d.providerPhotoURL || undefined,
+                                  });
+                                  setActiveTab('chat');
+                                }
+                              }}
+                              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              Chat{Array.isArray(d.chatMessages) && d.chatMessages.length > 0 ? ` (${d.chatMessages.length})` : ''}
+                            </button>
+                            {isRingingForMe && (
                               <button
                                 type="button"
                                 onClick={handleAnswerIncomingCall}
-                                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-700"
+                                className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-700"
                               >
                                 <Video className="h-3.5 w-3.5" />
                                 Answer Video Call from {ac?.callerName || d.providerName || 'Business'}
                               </button>
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -3306,229 +3494,22 @@ export default function App() {
         </div>
       )}
 
-      {incomingOpen && (() => {
-        const filteredCandidates = businessCandidateRequests.filter((row) => {
-          const st = String(row.data?.status || 'pending').toLowerCase();
-          if (candidateListTab === 'pending') return st === 'pending';
-          if (candidateListTab === 'shortlist') return st === 'shortlisted' || st === 'accepted';
-          if (candidateListTab === 'hired') return st === 'hired';
-          return true;
-        });
-        const pendingCount = businessCandidateRequests.filter(
-          (r) => String(r.data?.status || 'pending').toLowerCase() === 'pending'
-        ).length;
-        const shortlistCount = businessCandidateRequests.filter((r) => {
-          const st = String(r.data?.status || 'pending').toLowerCase();
-          return st === 'shortlisted' || st === 'accepted';
-        }).length;
-        const hiredCount = businessCandidateRequests.filter(
-          (r) => String(r.data?.status || 'pending').toLowerCase() === 'hired'
-        ).length;
-
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Gig requests and candidate list"
-            className="fixed inset-0 z-[65] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-            onClick={() => setIncomingOpen(false)}
-          >
-            <div
-              className="flex max-h-[85dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                <div>
-                  <h2 className="font-display text-sm font-bold text-slate-900">
-                    Requests &amp; Candidate List
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Shortlist before hiring &amp; video call candidates anytime
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIncomingOpen(false)}
-                  aria-label="Close requests"
-                  className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-black hover:bg-slate-200"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* Filter Tabs */}
-              <div className="grid grid-cols-4 gap-1 border-b border-slate-100 bg-slate-50 px-3 py-2">
-                {(
-                  [
-                    { id: 'all', label: `All (${businessCandidateRequests.length})` },
-                    { id: 'pending', label: `Pending (${pendingCount})` },
-                    { id: 'shortlist', label: `List (${shortlistCount})` },
-                    { id: 'hired', label: `Hired (${hiredCount})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      playTapSound(soundEnabled);
-                      setCandidateListTab(tab.id);
-                    }}
-                    className={`rounded-lg py-1.5 text-[10px] font-bold transition ${
-                      candidateListTab === tab.id
-                        ? 'bg-black text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-white hover:text-black'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex-1 space-y-3 overflow-y-auto p-4">
-                {filteredCandidates.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-slate-500">
-                    No applicants in this list yet.
-                  </p>
-                ) : (
-                  filteredCandidates.map((req) => {
-                    const d = req.data || {};
-                    const statusLower = String(d.status || 'pending').toLowerCase();
-                    const busyReq = updatingRequestId === req.id;
-                    const profileDetails = getRequestProfileDetails(req);
-                    const statusBadge =
-                      statusLower === 'shortlisted'
-                        ? { label: 'On Shortlist', cls: 'bg-amber-100 text-amber-800 border-amber-200' }
-                        : statusLower === 'accepted'
-                          ? { label: 'Accepted', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
-                          : statusLower === 'hired'
-                            ? { label: 'Hired', cls: 'bg-blue-100 text-blue-800 border-blue-200' }
-                            : { label: 'Pending', cls: 'bg-slate-200 text-slate-700 border-slate-300' };
-                    return (
-                      <div
-                        key={req.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 transition hover:border-slate-300"
-                      >
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            {profileDetails.clientPhotoURL ? (
-                              <img
-                                src={profileDetails.clientPhotoURL}
-                                alt={profileDetails.clientName}
-                                className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover shadow-sm"
-                              />
-                            ) : (
-                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-white shadow-sm">
-                                {profileDetails.clientName.slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <p className="truncate text-xs font-bold text-slate-900">
-                                  {profileDetails.clientName}
-                                </p>
-                                <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${statusBadge.cls}`}>
-                                  {statusBadge.label}
-                                </span>
-                              </div>
-                              <p className="truncate text-[11px] text-slate-600">
-                                {profileDetails.serviceTitle}
-                              </p>
-                              {profileDetails.trade && (
-                                <span className="mt-1 inline-block rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 border border-slate-200">
-                                  {profileDetails.trade}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playTapSound(soundEnabled);
-                              setViewingRequestProfile(profileDetails);
-                            }}
-                            className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-sm hover:bg-slate-100"
-                          >
-                            <User className="h-3 w-3" />
-                            Profile
-                          </button>
-                        </div>
-
-                        {profileDetails.note && (
-                          <p className="mt-2 rounded-lg bg-white p-2 text-[11px] text-slate-700 border border-slate-100 italic">
-                            &ldquo;{profileDetails.note}&rdquo;
-                          </p>
-                        )}
-
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                          {profileType === 'business' && (
-                            <button
-                              type="button"
-                              onClick={() => handleStartVideoCall(profileDetails)}
-                              className="inline-flex h-8 flex-1 min-w-[94px] items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700"
-                            >
-                              <Video className="h-3.5 w-3.5" />
-                              Video Call
-                            </button>
-                          )}
-                          {statusLower !== 'shortlisted' && statusLower !== 'hired' && (
-                            <button
-                              type="button"
-                              disabled={busyReq}
-                              onClick={() => void handleRespondToIncoming(req.id, 'shortlisted')}
-                              className="inline-flex h-8 flex-1 min-w-[90px] items-center justify-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
-                            >
-                              <ListPlus className="h-3.5 w-3.5" />
-                              Add to List
-                            </button>
-                          )}
-                          {statusLower !== 'accepted' && statusLower !== 'hired' && (
-                            <button
-                              type="button"
-                              disabled={busyReq}
-                              onClick={() => void handleRespondToIncoming(req.id, 'accepted')}
-                              className="inline-flex h-8 flex-1 min-w-[78px] items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
-                            >
-                              {busyReq ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Check className="h-3.5 w-3.5" />
-                              )}
-                              Accept
-                            </button>
-                          )}
-                          {(statusLower === 'shortlisted' || statusLower === 'accepted') && (
-                            <button
-                              type="button"
-                              disabled={busyReq}
-                              onClick={() => void handleRespondToIncoming(req.id, 'hired')}
-                              className="inline-flex h-8 flex-1 min-w-[78px] items-center justify-center gap-1 rounded-lg bg-slate-900 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-black disabled:opacity-60"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Hire
-                            </button>
-                          )}
-                          {statusLower !== 'hired' && (
-                            <button
-                              type="button"
-                              disabled={busyReq}
-                              onClick={() => void handleRespondToIncoming(req.id, 'declined')}
-                              className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                              Reject
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {incomingOpen && profileType === 'business' && (
+        <CandidateListFullScreen
+          requests={businessCandidateRequests}
+          currentUserId={currentApplicantId}
+          filterTab={candidateListTab}
+          onChangeFilterTab={setCandidateListTab}
+          updatingRequestId={updatingRequestId}
+          getProfileDetails={getRequestProfileDetails}
+          onViewProfile={(details) => setViewingRequestProfile(details)}
+          onVideoCall={handleStartVideoCall}
+          onRespond={handleRespondToIncoming}
+          onSendChatMessage={handleSendCandidateChatMessage}
+          onClose={() => setIncomingOpen(false)}
+          onPlaySound={() => playTapSound(soundEnabled)}
+        />
+      )}
 
       {/* Automatic Pop-Up Message for Business When Users Apply to Gig Posts */}
       {pendingPopupRequests.length > 0 &&
