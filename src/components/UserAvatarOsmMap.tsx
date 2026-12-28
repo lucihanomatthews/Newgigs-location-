@@ -221,6 +221,92 @@ function approxDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: nu
   return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function getGigCircleDiameter(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 32;
+  if (zoom <= 7) return 8;
+  if (zoom >= 17) return 44;
+  const t = (zoom - 7) / 10;
+  return Math.round(8 + Math.pow(t, 1.35) * 36);
+}
+
+function buildGigCircleIcon(gig: CasualGigMarkerItem, diameter: number): L.DivIcon {
+  const priceStr = (gig.priceLabel || (gig.price ? `${gig.currency || '$'}${gig.price}` : '')).trim();
+  const compactPrice = priceStr.replace(/\s+/g, '');
+  const showPrice = diameter >= 28 && compactPrice.length > 0 && compactPrice.length <= 6;
+  const showInitials = !showPrice && diameter >= 22;
+  const borderWidth = diameter >= 28 ? 2.5 : diameter >= 16 ? 2 : 1.5;
+  const glowBlur = Math.max(8, Math.round(diameter * 0.45));
+  const glowSpread = Math.max(2, Math.round(diameter * 0.12));
+
+  let innerHtml = '';
+  if (showPrice) {
+    const fontSize = diameter >= 38 ? 11 : 10;
+    innerHtml = `<span style="font-weight:800; font-size:${fontSize}px; line-height:1; color:#065f46; max-width:${diameter - 8}px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(compactPrice)}</span>`;
+  } else if (showInitials) {
+    innerHtml = `<span style="font-weight:800; font-size:9px; line-height:1; color:#065f46;">${escapeHtml(
+      getInitials(gig.title || gig.ownerName)
+    )}</span>`;
+  } else if (diameter >= 14) {
+    const dotSize = Math.max(4, Math.round(diameter * 0.4));
+    innerHtml = `<span style="width:${dotSize}px; height:${dotSize}px; border-radius:9999px; background:#10b981; display:block;"></span>`;
+  }
+
+  const bg = diameter < 14 ? '#10b981' : '#ffffff';
+  const borderColor = diameter < 14 ? '#ecfdf5' : '#10b981';
+
+  const html = `
+    <div
+      class="gig-circle-glow"
+      style="width:${diameter}px; height:${diameter}px; border-radius:9999px; background:${bg}; border:${borderWidth}px solid ${borderColor}; box-shadow:0 0 ${glowBlur}px ${glowSpread}px rgba(16,185,129,0.75); display:flex; align-items:center; justify-content:center; cursor:pointer; pointer-events:auto; transition:width 140ms ease, height 140ms ease;"
+    >${innerHtml}</div>
+  `;
+
+  return L.divIcon({
+    className: '',
+    html,
+    iconSize: [diameter, diameter],
+    iconAnchor: [diameter / 2, diameter / 2],
+  });
+}
+
+function resolveNonTouchingPositions(
+  anchors: Array<{ x: number; y: number }>,
+  minDist: number
+): Array<{ x: number; y: number }> {
+  const pts = anchors.map((p) => ({ x: p.x, y: p.y }));
+  const n = pts.length;
+  if (n <= 1) return pts;
+
+  for (let iter = 0; iter < 48; iter++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        let dx = pts[j].x - pts[i].x;
+        let dy = pts[j].y - pts[i].y;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 0.001) {
+          const angle = (i * 2.39996 + j * 1.1) % (Math.PI * 2);
+          dx = Math.cos(angle);
+          dy = Math.sin(angle);
+          dist = 1;
+        }
+        if (dist < minDist) {
+          const push = (minDist - dist) / 2 + 0.25;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          pts[i].x -= nx * push;
+          pts[i].y -= ny * push;
+          pts[j].x += nx * push;
+          pts[j].y += ny * push;
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  return pts;
+}
+
 async function reverseGeocodeExactCoords(
   lat: number,
   lng: number
@@ -711,19 +797,21 @@ export function UserAvatarOsmMap({
       gigMarkerRef.current = null;
     }
     const dot = L.circleMarker([focusTarget.lat, focusTarget.lng], {
-      radius: 13,
+      radius: 26,
       color: '#10b981',
-      weight: 3,
+      weight: 2.5,
       fillColor: '#10b981',
-      fillOpacity: 0.22,
+      fillOpacity: 0.16,
+      interactive: false,
     }).addTo(map);
-    dot.bindTooltip(focusTarget.label, { direction: 'bottom', offset: [0, 12] }).openTooltip();
+    dot.bindTooltip(focusTarget.label, { direction: 'bottom', offset: [0, 18] }).openTooltip();
     gigMarkerRef.current = dot;
     map.invalidateSize();
     map.setView([focusTarget.lat, focusTarget.lng], 16, { animate: true });
   }, [focusTarget?.nonce, navigationTarget]);
 
-  // Render available casual gigs at their exact coordinates on the map
+  // Render available casual gigs as circles with a green glowing highlight,
+  // shrinking when zooming out and spaced so markers never touch each other.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -731,31 +819,29 @@ export function UserAvatarOsmMap({
       gigMarkersGroupRef.current.remove();
       gigMarkersGroupRef.current = null;
     }
-    if (!Array.isArray(casualGigs) || casualGigs.length === 0) return;
 
-    const group = L.layerGroup();
-    for (const gig of casualGigs) {
-      if (!Number.isFinite(gig.lat) || !Number.isFinite(gig.lng) || (gig.lat === 0 && gig.lng === 0)) continue;
+    const validGigs = Array.isArray(casualGigs)
+      ? casualGigs.filter(
+          (g) => Number.isFinite(g.lat) && Number.isFinite(g.lng) && (g.lat !== 0 || g.lng !== 0)
+        )
+      : [];
+    if (validGigs.length === 0) return;
+
+    const group = L.layerGroup().addTo(map);
+    gigMarkersGroupRef.current = group;
+
+    const markers: Array<{ gig: CasualGigMarkerItem; marker: L.Marker }> = [];
+
+    for (const gig of validGigs) {
       const priceStr = gig.priceLabel || (gig.price ? `${gig.currency || '$'}${gig.price}` : '');
-      const labelHtml = priceStr ? `${escapeHtml(priceStr)} · ${escapeHtml(gig.title)}` : escapeHtml(gig.title);
-      const html = `
-        <div style="position:relative; transform:translate(-50%, -100%); display:inline-flex; flex-direction:column; align-items:center; pointer-events:auto; cursor:pointer;">
-          <div style="background:#ffffff; color:#0f172a; border:1.5px solid #0f172a; padding:4px 10px; border-radius:9999px; font-weight:700; font-size:11px; box-shadow:0 4px 14px rgba(15,23,42,0.22); white-space:nowrap; display:flex; align-items:center; gap:6px;">
-            <span style="width:7px; height:7px; border-radius:50%; background:#10b981; display:inline-block; flex-shrink:0;"></span>
-            <span>${labelHtml}</span>
-          </div>
-          <div style="width:0; height:0; border-left:5px solid transparent; border-right:5px solid transparent; border-top:6px solid #0f172a; margin-top:-1px;"></div>
-          <div style="width:8px; height:8px; border-radius:50%; background:#10b981; border:2px solid #ffffff; box-shadow:0 1px 4px rgba(0,0,0,0.35); margin-top:-2px;"></div>
-        </div>
-      `;
-      const icon = L.divIcon({
-        className: '',
-        html,
-        iconSize: [0, 0],
-        iconAnchor: [0, 0],
+      const m = L.marker([gig.lat, gig.lng], {
+        icon: buildGigCircleIcon(gig, getGigCircleDiameter(map.getZoom())),
+        zIndexOffset: 320,
       });
-      const m = L.marker([gig.lat, gig.lng], { icon });
-      m.bindTooltip(priceStr ? `${gig.title} (${priceStr}) by ${gig.ownerName}` : `${gig.title} by ${gig.ownerName}`, { direction: 'top', offset: [0, -34] });
+      m.bindTooltip(
+        priceStr ? `${gig.title} (${priceStr}) by ${gig.ownerName}` : `${gig.title} by ${gig.ownerName}`,
+        { direction: 'top', offset: [0, -22] }
+      );
       m.on('click', () => {
         const { canManageGigs: canManage, currentUserId: uid } = canManageRef.current;
         if (canManage && gig.ownerId && uid && gig.ownerId === uid) {
@@ -768,11 +854,41 @@ export function UserAvatarOsmMap({
         if (onSelectGigRef.current) onSelectGigRef.current(gig);
       });
       group.addLayer(m);
+      markers.push({ gig, marker: m });
     }
-    group.addTo(map);
-    gigMarkersGroupRef.current = group;
+
+    const syncGigCircles = () => {
+      const zoom = map.getZoom();
+      const diameter = getGigCircleDiameter(zoom);
+      const minGapPx = Math.max(8, Math.round(diameter * 0.35));
+      const minCenterDist = diameter + minGapPx;
+
+      const projected = markers.map(({ gig }) => {
+        const pt = map.project([gig.lat, gig.lng], zoom);
+        return { x: pt.x, y: pt.y };
+      });
+      const nonTouching = resolveNonTouchingPositions(projected, minCenterDist);
+
+      for (let i = 0; i < markers.length; i++) {
+        const { gig, marker } = markers[i];
+        const pos = nonTouching[i];
+        const adjustedLatLng = map.unproject(L.point(pos.x, pos.y), zoom);
+        marker.setLatLng(adjustedLatLng);
+        marker.setIcon(buildGigCircleIcon(gig, diameter));
+        const tooltip = marker.getTooltip();
+        if (tooltip) {
+          tooltip.options.offset = L.point(0, -Math.round(diameter / 2) - 6);
+        }
+      }
+    };
+
+    syncGigCircles();
+    map.on('zoom', syncGigCircles);
+    map.on('zoomend', syncGigCircles);
 
     return () => {
+      map.off('zoom', syncGigCircles);
+      map.off('zoomend', syncGigCircles);
       if (gigMarkersGroupRef.current) {
         gigMarkersGroupRef.current.remove();
         gigMarkersGroupRef.current = null;
