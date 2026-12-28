@@ -3866,8 +3866,8 @@ export default function App() {
           currentUserId={currentApplicantId}
           canManageGigs={profileType === 'business'}
           isMinimized={activeTab !== 'gigs' || !mapOpen}
-          hideBottomPill={(gigsOpen && !gigsMinimized) || Boolean(navigationTarget)}
-          bottomPillOffset={gigsOpen && gigsMinimized}
+          hideBottomPill
+          bottomPillOffset={false}
           focusTarget={focusTarget}
           navigationTarget={navigationTarget}
           casualGigs={casualGigsList}
