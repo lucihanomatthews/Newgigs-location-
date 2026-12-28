@@ -18,10 +18,10 @@ import {
   Search,
   Settings,
   Share2,
-  ShieldCheck,
   Sparkles,
   Trophy,
   User,
+  Video,
   X,
   Zap,
 } from 'lucide-react';
@@ -54,6 +54,11 @@ import { GigDetailFullScreen } from './components/GigDetailFullScreen';
 import { CreateGigModal, type EditableGigData, type NewGigPayload } from './components/CreateGigModal';
 import { WaitingForOwnerOverlay } from './components/WaitingForOwnerOverlay';
 import { AvatarPickerModal } from './components/AvatarPickerModal';
+import { VideoInterviewModal } from './components/VideoInterviewModal';
+import {
+  RequestProfileDetailsModal,
+  type RequestProfileDetails,
+} from './components/RequestProfileDetailsModal';
 import {
   SeekerProfileCard,
   type SeekerProfileData,
@@ -319,10 +324,14 @@ export default function App() {
   const [incomingOpen, setIncomingOpen] = useState(false);
   const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [seekerAvatarActive, setSeekerAvatarActive] = useState(false);
+  const [viewingRequestProfile, setViewingRequestProfile] = useState<RequestProfileDetails | null>(null);
+  const [activeInterviewRequest, setActiveInterviewRequest] = useState<RequestProfileDetails | null>(null);
+  const isAvatarInteracting = Boolean(avatarModalOpen || seekerAvatarActive);
   const [activeTab, setActiveTab] = useState<'chat' | 'notifications' | 'gigs' | 'settings' | 'profile' | null>('gigs');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
   const [profileType, setProfileType] = useState<ProfileType | null>(() => loadProfileType());
-  const [profileTypePromptOpen, setProfileTypePromptOpen] = useState(true);
+  const [profileTypePromptOpen, setProfileTypePromptOpen] = useState<boolean>(() => !loadProfileType());
   const [geocodedGigCoords, setGeocodedGigCoords] = useState<Record<string, { lat: number; lng: number }>>({});
   const attemptedGeocodeRef = useRef<Set<string>>(new Set());
   const [activeChatContact, setActiveChatContact] = useState<GigOwnerAvatar | null>(null);
@@ -898,6 +907,56 @@ export default function App() {
     });
   }, [applicationRows, adminBypass, user, currentApplicantId]);
 
+  const getRequestProfileDetails = (req: { id: string; data: Record<string, any> }): RequestProfileDetails => {
+    const d = req.data || {};
+    const clientId = String(d.clientId || d.client_id || '').trim();
+    const userDoc = userRows.find((u) => u.id === clientId || u.data?.id === clientId)?.data || {};
+    const seeker =
+      (userDoc.seekerProfile as SeekerProfileData | undefined) ||
+      (clientId === currentApplicantId ? savedSeekerProfile : null);
+    const business =
+      (userDoc.businessProfile as BusinessProfileData | undefined) ||
+      (clientId === currentApplicantId ? savedBusinessProfile : null);
+
+    const clientName =
+      d.clientName ||
+      seeker?.fullName ||
+      business?.businessName ||
+      userDoc.displayName ||
+      'Applicant';
+
+    const clientPhotoURL =
+      d.clientPhotoURL ||
+      seeker?.photoURL ||
+      business?.logoURL ||
+      userDoc.photoURL ||
+      undefined;
+
+    const email = seeker?.email || business?.email || userDoc.email || undefined;
+    const phone = seeker?.phone || business?.phone || userDoc.phone || undefined;
+    const city = seeker?.city || business?.address || d.locationLabel || undefined;
+    const trade = d.trade || seeker?.workTrade || business?.workTrade || undefined;
+    const serviceTitle = d.serviceTitle || 'Casual Gig';
+    const note = d.note || undefined;
+
+    return {
+      requestId: req.id,
+      clientId,
+      clientName,
+      clientPhotoURL,
+      email,
+      phone,
+      city,
+      trade,
+      serviceTitle,
+      note,
+      experiences: seeker?.experiences || [],
+      references: seeker?.references || [],
+      socialLinks: seeker?.socialLinks || business?.socialLinks || [],
+      status: d.status || 'pending',
+    };
+  };
+
   // Watch active waiting application — launch map navigation the instant the gig owner accepts
   useEffect(() => {
     if (!waitingApp) return;
@@ -1355,18 +1414,6 @@ export default function App() {
                 Continue with Google
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminBypass(true);
-                  setNotice(null);
-                }}
-                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 text-[11px] font-semibold text-white transition hover:bg-black"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Admin bypass
-              </button>
-
               <p className="pt-0.5 text-center text-[11px] text-slate-500">
                 {mode === 'signup' ? 'Already have an account?' : "Don't have an account?"}{' '}
                 <button
@@ -1618,24 +1665,93 @@ export default function App() {
                     .filter((r) => !clearedNotificationIds.includes(r.id))
                     .map((req) => {
                       const d = req.data || {};
+                      const busyReq = updatingRequestId === req.id;
+                      const profileDetails = getRequestProfileDetails(req);
                       return (
-                        <div key={req.id} className="flex items-center justify-between gap-2 py-3">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-bold text-slate-900">
-                              Gig Request from {d.clientName || 'Applicant'}
-                            </p>
-                            <p className="truncate text-[11px] text-slate-500">{d.serviceTitle || d.note || 'Review pending'}</p>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
+                        <div key={req.id} className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 my-2.5 transition hover:border-slate-300">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              {profileDetails.clientPhotoURL ? (
+                                <img
+                                  src={profileDetails.clientPhotoURL}
+                                  alt={profileDetails.clientName}
+                                  className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover shadow-sm"
+                                />
+                              ) : (
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-white shadow-sm">
+                                  {profileDetails.clientName.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="truncate text-xs font-bold text-slate-900">
+                                    {profileDetails.clientName}
+                                  </p>
+                                  {profileDetails.trade && (
+                                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 border border-slate-200">
+                                      {profileDetails.trade}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="truncate text-[11px] text-slate-600">
+                                  {profileDetails.serviceTitle}
+                                </p>
+                              </div>
+                            </div>
                             <button
                               type="button"
                               onClick={() => {
                                 playTapSound(soundEnabled);
-                                setIncomingOpen(true);
+                                setViewingRequestProfile(profileDetails);
                               }}
-                              className="rounded-lg bg-black px-2.5 py-1 text-[10px] font-semibold text-white"
+                              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-sm hover:bg-slate-100"
                             >
-                              View
+                              <User className="h-3 w-3" />
+                              Profile Details
+                            </button>
+                          </div>
+
+                          {profileDetails.note && (
+                            <p className="mt-2 rounded-lg bg-white p-2 text-[11px] text-slate-700 border border-slate-100 italic">
+                              &ldquo;{profileDetails.note}&rdquo;
+                            </p>
+                          )}
+
+                          <div className="mt-3 flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                            {profileType === 'business' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playTapSound(soundEnabled);
+                                  setActiveInterviewRequest(profileDetails);
+                                }}
+                                className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2.5 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700"
+                              >
+                                <Video className="h-3.5 w-3.5" />
+                                Video Call
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busyReq}
+                              onClick={() => void handleRespondToIncoming(req.id, 'accepted')}
+                              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                            >
+                              {busyReq ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyReq}
+                              onClick={() => void handleRespondToIncoming(req.id, 'declined')}
+                              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Decline
                             </button>
                             <button
                               type="button"
@@ -1643,9 +1759,9 @@ export default function App() {
                                 playTapSound(soundEnabled);
                                 setClearedNotificationIds((prev) => [...prev, req.id]);
                               }}
-                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50"
                             >
-                              Clear
+                              Dismiss
                             </button>
                           </div>
                         </div>
@@ -1710,20 +1826,15 @@ export default function App() {
 
               <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                 <div>
-                  <p className="text-xs font-bold text-slate-900">Profile type</p>
+                  <p className="text-xs font-bold text-slate-900">Account profile</p>
                   <p className="text-[11px] text-slate-500 capitalize">
-                    {profileType === 'business' ? 'Business profile (with backcover)' : 'Seeker profile'}
+                    {profileType === 'business' ? 'Business account (with backcover)' : 'Seeker / User account'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSelectProfileType(profileType === 'business' ? 'seeker' : 'business')
-                  }
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
-                >
-                  Switch
-                </button>
+                <div className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 shadow-sm">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  Locked
+                </div>
               </div>
 
               {profileType === 'seeker' && (() => {
@@ -2075,7 +2186,7 @@ export default function App() {
                 className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-red-600 text-xs font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-60"
               >
                 <LogOut className="h-4 w-4" />
-                {user ? 'Sign out' : 'Exit admin'}
+                Sign out
               </button>
             </div>
           </div>
@@ -2086,6 +2197,7 @@ export default function App() {
             <SeekerProfileCard
               initialProfile={resolvedSeekerProfile}
               onSaveProfile={handleSaveSeekerProfile}
+              onAvatarInteracting={setSeekerAvatarActive}
               onPlaySound={() => playTapSound(soundEnabled)}
             />
           ) : (
@@ -2151,114 +2263,116 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom Menu Bar with Chat, Notifications, GiGs (middle), Settings, and Profile icons (all icons black) */}
-      <nav
-        aria-label="Bottom navigation"
-        className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
-      >
-        <div className="mx-auto flex h-16 max-w-md items-center justify-around px-2">
-          <button
-            type="button"
-            onClick={() => {
-              playTapSound(soundEnabled);
-              if (activeTab === 'chat') {
-                setActiveTab(null);
-                setActiveChatContact(null);
-              } else {
-                setActiveTab('chat');
-                setActiveChatContact(null);
-              }
-            }}
-            aria-label="Chat"
-            aria-pressed={activeTab === 'chat'}
-            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'chat' ? 'bg-slate-100 font-bold' : ''
-            }`}
-          >
-            <MessageSquare className="h-5 w-5 text-black" />
-            <span className="text-[10px] leading-none text-black">Chat</span>
-          </button>
+      {/* Bottom Menu Bar with Chat, Notifications, GiGs (middle), Settings, and Profile icons (hidden when capturing selfie, uploading photo, or choosing avatar) */}
+      {!isAvatarInteracting && (
+        <nav
+          aria-label="Bottom navigation"
+          className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
+        >
+          <div className="mx-auto flex h-16 max-w-md items-center justify-around px-2">
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound(soundEnabled);
+                if (activeTab === 'chat') {
+                  setActiveTab(null);
+                  setActiveChatContact(null);
+                } else {
+                  setActiveTab('chat');
+                  setActiveChatContact(null);
+                }
+              }}
+              aria-label="Chat"
+              aria-pressed={activeTab === 'chat'}
+              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+                activeTab === 'chat' ? 'bg-slate-100 font-bold' : ''
+              }`}
+            >
+              <MessageSquare className="h-5 w-5 text-black" />
+              <span className="text-[10px] leading-none text-black">Chat</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              playTapSound(soundEnabled);
-              setActiveTab((prev) => (prev === 'notifications' ? null : 'notifications'));
-            }}
-            aria-label="Notifications"
-            aria-pressed={activeTab === 'notifications'}
-            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'notifications' ? 'bg-slate-100 font-bold' : ''
-            }`}
-          >
-            <Bell className="h-5 w-5 text-black" />
-            <span className="text-[10px] leading-none text-black">Alerts</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound(soundEnabled);
+                setActiveTab((prev) => (prev === 'notifications' ? null : 'notifications'));
+              }}
+              aria-label="Notifications"
+              aria-pressed={activeTab === 'notifications'}
+              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+                activeTab === 'notifications' ? 'bg-slate-100 font-bold' : ''
+              }`}
+            >
+              <Bell className="h-5 w-5 text-black" />
+              <span className="text-[10px] leading-none text-black">Alerts</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              playTapSound(soundEnabled);
-              if (activeTab === 'gigs' && mapOpen) {
-                setMapOpen(false);
-                setGigsOpen(false);
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound(soundEnabled);
+                if (activeTab === 'gigs' && mapOpen) {
+                  setMapOpen(false);
+                  setGigsOpen(false);
+                  setGigsMinimized(false);
+                  setActiveTab(null);
+                  return;
+                }
+                if (!selectedLocation) {
+                  const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
+                  setSelectedLocation(defaultLoc);
+                  saveLockedLocation(defaultLoc);
+                }
+                setActiveTab('gigs');
+                setMapOpen(true);
+                setGigsOpen(true);
                 setGigsMinimized(false);
-                setActiveTab(null);
-                return;
-              }
-              if (!selectedLocation) {
-                const defaultLoc = { lat: 51.5074, lng: -0.1278, label: 'Central London', countryCode: 'GB' };
-                setSelectedLocation(defaultLoc);
-                saveLockedLocation(defaultLoc);
-              }
-              setActiveTab('gigs');
-              setMapOpen(true);
-              setGigsOpen(true);
-              setGigsMinimized(false);
-            }}
-            aria-label="GiGs"
-            aria-pressed={activeTab === 'gigs' && mapOpen}
-            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'gigs' ? 'bg-slate-100 font-bold' : ''
-            }`}
-          >
-            <Zap className="h-5 w-5 text-black" />
-            <span className="text-[10px] leading-none text-black">GiGs</span>
-          </button>
+              }}
+              aria-label="GiGs"
+              aria-pressed={activeTab === 'gigs' && mapOpen}
+              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+                activeTab === 'gigs' ? 'bg-slate-100 font-bold' : ''
+              }`}
+            >
+              <Zap className="h-5 w-5 text-black" />
+              <span className="text-[10px] leading-none text-black">GiGs</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              playTapSound(soundEnabled);
-              setActiveTab((prev) => (prev === 'settings' ? null : 'settings'));
-            }}
-            aria-label="Settings"
-            aria-pressed={activeTab === 'settings'}
-            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'settings' ? 'bg-slate-100 font-bold' : ''
-            }`}
-          >
-            <Settings className="h-5 w-5 text-black" />
-            <span className="text-[10px] leading-none text-black">Settings</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound(soundEnabled);
+                setActiveTab((prev) => (prev === 'settings' ? null : 'settings'));
+              }}
+              aria-label="Settings"
+              aria-pressed={activeTab === 'settings'}
+              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+                activeTab === 'settings' ? 'bg-slate-100 font-bold' : ''
+              }`}
+            >
+              <Settings className="h-5 w-5 text-black" />
+              <span className="text-[10px] leading-none text-black">Settings</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              playTapSound(soundEnabled);
-              setActiveTab((prev) => (prev === 'profile' ? null : 'profile'));
-            }}
-            aria-label="Profile"
-            aria-pressed={activeTab === 'profile'}
-            className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
-              activeTab === 'profile' ? 'bg-slate-100 font-bold' : ''
-            }`}
-          >
-            <User className="h-5 w-5 text-black" />
-            <span className="text-[10px] leading-none text-black">Profile</span>
-          </button>
-        </div>
-      </nav>
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound(soundEnabled);
+                setActiveTab((prev) => (prev === 'profile' ? null : 'profile'));
+              }}
+              aria-label="Profile"
+              aria-pressed={activeTab === 'profile'}
+              className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-xl transition ${
+                activeTab === 'profile' ? 'bg-slate-100 font-bold' : ''
+              }`}
+            >
+              <User className="h-5 w-5 text-black" />
+              <span className="text-[10px] leading-none text-black">Profile</span>
+            </button>
+          </div>
+        </nav>
+      )}
 
 
 
@@ -2601,20 +2715,20 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Incoming gig requests"
-          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
           onClick={() => setIncomingOpen(false)}
         >
           <div
-            className="flex max-h-[80dvh] w-full max-w-[380px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="flex max-h-[85dvh] w-full max-w-[420px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
               <div>
                 <h2 className="font-display text-sm font-bold text-slate-900">
-                  Gig requests
+                  Gig Requests
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Accept a request to start applicant navigation
+                  Inspect profile details, interview, or accept
                 </p>
               </div>
               <button
@@ -2626,37 +2740,87 @@ export default function App() {
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
               {incomingRequests.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">
+                <p className="py-8 text-center text-xs text-slate-500">
                   No pending requests right now.
                 </p>
               ) : (
                 incomingRequests.map((req) => {
                   const d = req.data || {};
                   const busyReq = updatingRequestId === req.id;
+                  const profileDetails = getRequestProfileDetails(req);
                   return (
                     <div
                       key={req.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-3"
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 transition hover:border-slate-300"
                     >
-                      <p className="truncate text-xs font-bold text-slate-900">
-                        {d.clientName || 'Applicant'}
-                      </p>
-                      <p className="truncate text-[11px] text-slate-600">
-                        {d.serviceTitle || 'Gig'}
-                      </p>
-                      {d.note && (
-                        <p className="mt-1.5 rounded-lg bg-white px-2.5 py-1.5 text-[11px] text-slate-700">
-                          {d.note}
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {profileDetails.clientPhotoURL ? (
+                            <img
+                              src={profileDetails.clientPhotoURL}
+                              alt={profileDetails.clientName}
+                              className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover shadow-sm"
+                            />
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-white shadow-sm">
+                              {profileDetails.clientName.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-slate-900">
+                              {profileDetails.clientName}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-600">
+                              {profileDetails.serviceTitle}
+                            </p>
+                            {profileDetails.trade && (
+                              <span className="mt-1 inline-block rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 border border-slate-200">
+                                {profileDetails.trade}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTapSound(soundEnabled);
+                            setViewingRequestProfile(profileDetails);
+                          }}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-sm hover:bg-slate-100"
+                        >
+                          <User className="h-3 w-3" />
+                          Profile
+                        </button>
+                      </div>
+
+                      {profileDetails.note && (
+                        <p className="mt-2 rounded-lg bg-white p-2 text-[11px] text-slate-700 border border-slate-100 italic">
+                          &ldquo;{profileDetails.note}&rdquo;
                         </p>
                       )}
-                      <div className="mt-2.5 flex items-center gap-2">
+
+                      <div className="mt-3 flex items-center gap-2">
+                        {profileType === 'business' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTapSound(soundEnabled);
+                              setActiveInterviewRequest(profileDetails);
+                            }}
+                            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700"
+                          >
+                            <Video className="h-3.5 w-3.5" />
+                            Interview
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busyReq}
                           onClick={() => void handleRespondToIncoming(req.id, 'accepted')}
-                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
                         >
                           {busyReq ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -2669,7 +2833,7 @@ export default function App() {
                           type="button"
                           disabled={busyReq}
                           onClick={() => void handleRespondToIncoming(req.id, 'declined')}
-                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60"
                         >
                           <X className="h-3.5 w-3.5" />
                           Decline
@@ -2682,6 +2846,43 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {viewingRequestProfile && (
+        <RequestProfileDetailsModal
+          details={viewingRequestProfile}
+          canVideoCall={profileType === 'business'}
+          isProcessing={updatingRequestId === viewingRequestProfile.requestId}
+          onVideoCall={() => {
+            setActiveInterviewRequest(viewingRequestProfile);
+          }}
+          onAccept={async () => {
+            await handleRespondToIncoming(viewingRequestProfile.requestId, 'accepted');
+            setViewingRequestProfile(null);
+          }}
+          onDecline={async () => {
+            await handleRespondToIncoming(viewingRequestProfile.requestId, 'declined');
+            setViewingRequestProfile(null);
+          }}
+          onClose={() => setViewingRequestProfile(null)}
+          onPlaySound={() => playTapSound(soundEnabled)}
+        />
+      )}
+
+      {activeInterviewRequest && (
+        <VideoInterviewModal
+          applicantName={activeInterviewRequest.clientName}
+          applicantPhotoURL={activeInterviewRequest.clientPhotoURL}
+          applicantTrade={activeInterviewRequest.trade}
+          gigTitle={activeInterviewRequest.serviceTitle}
+          onEndCall={() => setActiveInterviewRequest(null)}
+          onAccept={() => {
+            void handleRespondToIncoming(activeInterviewRequest.requestId, 'accepted');
+            setActiveInterviewRequest(null);
+            setViewingRequestProfile(null);
+          }}
+          onPlaySound={() => playTapSound(soundEnabled)}
+        />
       )}
     </div>
   );

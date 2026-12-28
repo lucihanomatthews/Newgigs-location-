@@ -57,6 +57,7 @@ interface SeekerProfileCardProps {
   initialProfile: SeekerProfileData;
   onSaveProfile: (profile: SeekerProfileData) => Promise<void> | void;
   onPlaySound?: () => void;
+  onAvatarInteracting?: (active: boolean) => void;
 }
 
 function getInitials(name: string): string {
@@ -98,6 +99,7 @@ export function SeekerProfileCard({
   initialProfile,
   onSaveProfile,
   onPlaySound,
+  onAvatarInteracting,
 }: SeekerProfileCardProps) {
   const [fullName, setFullName] = useState(initialProfile.fullName);
   const [photoURL, setPhotoURL] = useState(initialProfile.photoURL);
@@ -118,6 +120,10 @@ export function SeekerProfileCard({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [photoPickerMode, setPhotoPickerMode] = useState<AvatarPickerMode | null>(null);
+
+  useEffect(() => {
+    onAvatarInteracting?.(photoPickerMode !== null);
+  }, [photoPickerMode, onAvatarInteracting]);
 
   useEffect(() => {
     setFullName(initialProfile.fullName);
