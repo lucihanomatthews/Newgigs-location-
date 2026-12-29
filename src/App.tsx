@@ -136,6 +136,30 @@ function saveLocalBusinessProfile(uid: string, profile: BusinessProfileRecord) {
   } catch {}
 }
 
+function groupByTrade<T>(
+  items: T[],
+  getTrade: (item: T) => string
+): Array<{ trade: string; items: T[] }> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const raw = String(getTrade(item) || '').trim();
+    const key = raw || 'Other';
+    const existing = groups.get(key);
+    if (existing) {
+      existing.push(item);
+    } else {
+      groups.set(key, [item]);
+    }
+  }
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => {
+      if (a === 'Other') return 1;
+      if (b === 'Other') return -1;
+      return a.localeCompare(b);
+    })
+    .map(([trade, list]) => ({ trade, items: list }));
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   useEffect(() => {
@@ -1674,26 +1698,42 @@ export default function App() {
                     : 'No seekers found.'}
                 </div>
               ) : (
-                <CircleSlideshow
-                  ariaLabel="Seekers slideshow"
-                  columns={4}
-                  items={seekersList.map((row) => {
-                    const d = row.data || {};
-                    const name = d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
-                    const photo = getSeekerPhoto(d);
-                    const trade = d.trade || '';
-                    const loc = d.basicInfo?.location || '';
-                    return {
-                      id: row.id,
-                      name,
-                      subtitle: [trade, loc].filter(Boolean).join(' · '),
-                      imageUrl: photo,
-                      initials: getInitials(name),
-                      accentClass: 'bg-emerald-700',
-                      onSelect: () => setSelectedSeekerRow(row),
-                    };
-                  })}
-                />
+                <div className="space-y-6">
+                  {groupByTrade(seekersList, (row) => String(row.data?.trade || '')).map(
+                    ({ trade: groupTrade, items: groupItems }) => (
+                      <div key={groupTrade}>
+                        <div className="mb-1.5 flex items-center justify-between border-b border-slate-200/80 pb-1.5">
+                          <h3 className="font-display text-sm font-bold text-slate-900">
+                            {groupTrade}
+                          </h3>
+                          <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                            {groupItems.length}
+                          </span>
+                        </div>
+                        <CircleSlideshow
+                          ariaLabel={`${groupTrade} seekers`}
+                          columns={4}
+                          items={groupItems.map((row) => {
+                            const d = row.data || {};
+                            const name =
+                              d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
+                            const photo = getSeekerPhoto(d);
+                            const trade = String(d.trade || '').trim();
+                            return {
+                              id: row.id,
+                              name,
+                              subtitle: trade || 'Other',
+                              imageUrl: photo,
+                              initials: getInitials(name),
+                              accentClass: 'bg-emerald-700',
+                              onSelect: () => setSelectedSeekerRow(row),
+                            };
+                          })}
+                        />
+                      </div>
+                    )
+                  )}
+                </div>
               )}
             </section>
           )}
@@ -1924,33 +1964,50 @@ export default function App() {
                       : 'No businesses found.'}
                   </div>
                 ) : (
-                  <CircleSlideshow
-                    ariaLabel="Businesses slideshow"
-                    columns={4}
-                    items={filteredBusinesses.map((row) => {
+                  <div className="space-y-6">
+                    {groupByTrade(filteredBusinesses, (row) => {
                       const d = row.data || {};
                       const bp = d.businessProfile || {};
-                      const isBizPrivate = Boolean(bp.isPrivate);
-                      const canHire = !isBizPrivate && row.id !== user.uid;
-                      const name =
-                        bp.businessName || d.businessName || d.displayName || 'Business';
-                      const photo = getBusinessLogo(d);
-                      const trade = bp.category || d.trade || '';
-                      const loc = isBizPrivate ? '' : bp.address || d.basicInfo?.location || '';
-                      return {
-                        id: row.id,
-                        name,
-                        subtitle: [trade, loc].filter(Boolean).join(' · '),
-                        imageUrl: photo,
-                        initials: getInitials(name),
-                        accentClass: 'bg-emerald-700',
-                        isPrivate: isBizPrivate,
-                        onSelect: () => setSelectedBusinessRow(row),
-                        actionLabel: canHire ? 'Hire service' : undefined,
-                        onAction: canHire ? () => handleOpenHireModal(row) : undefined,
-                      };
-                    })}
-                  />
+                      return String(bp.category || d.trade || '');
+                    }).map(({ trade: groupTrade, items: groupItems }) => (
+                      <div key={groupTrade}>
+                        <div className="mb-1.5 flex items-center justify-between border-b border-slate-200/80 pb-1.5">
+                          <h3 className="font-display text-sm font-bold text-slate-900">
+                            {groupTrade}
+                          </h3>
+                          <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                            {groupItems.length}
+                          </span>
+                        </div>
+                        <CircleSlideshow
+                          ariaLabel={`${groupTrade} businesses`}
+                          columns={4}
+                          items={groupItems.map((row) => {
+                            const d = row.data || {};
+                            const bp = d.businessProfile || {};
+                            const isBizPrivate = Boolean(bp.isPrivate);
+                            const canHire = !isBizPrivate && row.id !== user.uid;
+                            const name =
+                              bp.businessName || d.businessName || d.displayName || 'Business';
+                            const photo = getBusinessLogo(d);
+                            const trade = String(bp.category || d.trade || '').trim();
+                            return {
+                              id: row.id,
+                              name,
+                              subtitle: trade || 'Other',
+                              imageUrl: photo,
+                              initials: getInitials(name),
+                              accentClass: 'bg-emerald-700',
+                              isPrivate: isBizPrivate,
+                              onSelect: () => setSelectedBusinessRow(row),
+                              actionLabel: canHire ? 'Hire service' : undefined,
+                              onAction: canHire ? () => handleOpenHireModal(row) : undefined,
+                            };
+                          })}
+                        />
+                      </div>
+                    ))}
+                  </div>
                 )}
               </section>
             );
@@ -2012,7 +2069,8 @@ export default function App() {
                 return {
                   id: `svc_${svc.id}`,
                   name: serviceTitle,
-                  subtitle: [providerName, loc, price].filter(Boolean).join(' · '),
+                  trade: category.trim() || 'Other',
+                  subtitle: category.trim() || 'Other',
                   imageUrl:
                     resolveGigPosterLogo(d) ||
                     getBusinessLogo(od) ||
@@ -2038,6 +2096,7 @@ export default function App() {
               .filter(Boolean) as Array<{
               id: string;
               name: string;
+              trade: string;
               subtitle: string;
               imageUrl: string;
               initials: string;
@@ -2071,8 +2130,9 @@ export default function App() {
                 const loc = bp.address || d.basicInfo?.location || '';
                 return {
                   id: `bizsvc_${row.id}`,
-                  name: serviceName,
-                  subtitle: [businessName, loc].filter(Boolean).join(' · '),
+                  name: businessName,
+                  trade: serviceName || 'Other',
+                  subtitle: serviceName || 'Other',
                   imageUrl: getBusinessLogo(d),
                   initials: getInitials(businessName),
                   accentClass: 'bg-emerald-700',
@@ -2127,11 +2187,27 @@ export default function App() {
                       : 'No services available to hire right now.'}
                   </div>
                 ) : (
-                  <CircleSlideshow
-                    ariaLabel="Hire services slideshow"
-                    columns={4}
-                    items={hireableServiceItems}
-                  />
+                  <div className="space-y-6">
+                    {groupByTrade(hireableServiceItems, (item) => item.trade).map(
+                      ({ trade: groupTrade, items: groupItems }) => (
+                        <div key={groupTrade}>
+                          <div className="mb-1.5 flex items-center justify-between border-b border-slate-200/80 pb-1.5">
+                            <h3 className="font-display text-sm font-bold text-slate-900">
+                              {groupTrade}
+                            </h3>
+                            <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                              {groupItems.length}
+                            </span>
+                          </div>
+                          <CircleSlideshow
+                            ariaLabel={`${groupTrade} hire services`}
+                            columns={4}
+                            items={groupItems}
+                          />
+                        </div>
+                      )
+                    )}
+                  </div>
                 )}
               </section>
             );

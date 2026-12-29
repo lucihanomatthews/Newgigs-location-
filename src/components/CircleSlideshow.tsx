@@ -112,17 +112,17 @@ export function CircleSlideshow({
                   {item.name}
                 </span>
 
-                {item.isPrivate ? (
-                  <span className="mt-0.5 flex items-center justify-center gap-0.5 text-[10px] text-slate-600 sm:gap-1 sm:text-[11px]">
+                {item.subtitle && (
+                  <span className="mt-0.5 line-clamp-1 w-full px-0.5 text-[10px] font-medium text-slate-600 sm:px-1 sm:text-[11px]">
+                    {item.subtitle}
+                  </span>
+                )}
+
+                {item.isPrivate && (
+                  <span className="mt-0.5 flex items-center justify-center gap-0.5 text-[10px] text-slate-500 sm:gap-1 sm:text-[11px]">
                     <Lock className="h-2.5 w-2.5 shrink-0 sm:h-3 sm:w-3" />
                     <span className="truncate">Private</span>
                   </span>
-                ) : (
-                  item.subtitle && (
-                    <span className="mt-0.5 line-clamp-1 w-full px-0.5 text-[10px] text-slate-600 sm:px-1 sm:text-[11px]">
-                      {item.subtitle}
-                    </span>
-                  )
                 )}
               </button>
 
