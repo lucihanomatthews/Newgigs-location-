@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MapPin, X } from 'lucide-react';
+import { ALL_COUNTRIES } from '../data/countries';
 
 export interface LocationFilterState {
   country: string;
@@ -11,25 +12,6 @@ interface SearchLocationFilterProps {
   location: LocationFilterState;
   onChange: (next: LocationFilterState) => void;
 }
-
-const COUNTRIES = ['South Africa', 'United States', 'United Kingdom', 'Canada', 'Australia'];
-const PROVINCES_BY_COUNTRY: Record<string, string[]> = {
-  'South Africa': [
-    'Gauteng',
-    'Western Cape',
-    'KwaZulu-Natal',
-    'Eastern Cape',
-    'Free State',
-    'Mpumalanga',
-    'Limpopo',
-    'North West',
-    'Northern Cape',
-  ],
-  'United States': ['California', 'New York', 'Texas', 'Florida', 'Illinois', 'Washington'],
-  'United Kingdom': ['England', 'Scotland', 'Wales', 'Northern Ireland'],
-  'Canada': ['Ontario', 'Quebec', 'British Columbia', 'Alberta'],
-  'Australia': ['New South Wales', 'Victoria', 'Queensland', 'Western Australia'],
-};
 
 export function SearchLocationFilter({ location, onChange }: SearchLocationFilterProps) {
   const [open, setOpen] = useState(false);
@@ -54,7 +36,6 @@ export function SearchLocationFilter({ location, onChange }: SearchLocationFilte
     };
   }, [open]);
 
-  const provinces = location.country ? PROVINCES_BY_COUNTRY[location.country] || [] : [];
   const hasFilter = Boolean(location.country || location.province || location.place);
 
   return (
@@ -111,16 +92,16 @@ export function SearchLocationFilter({ location, onChange }: SearchLocationFilte
                 value={location.country}
                 onChange={(e) =>
                   onChange({
+                    ...location,
                     country: e.target.value,
                     province: '',
-                    place: '',
                   })
                 }
                 aria-label="Filter by country"
                 className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
               >
                 <option value="">All countries</option>
-                {COUNTRIES.map((c) => (
+                {ALL_COUNTRIES.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -130,28 +111,16 @@ export function SearchLocationFilter({ location, onChange }: SearchLocationFilte
 
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                Province / State
+                Province / State / Region
               </label>
-              <select
+              <input
+                type="text"
                 value={location.province}
-                disabled={!location.country}
-                onChange={(e) =>
-                  onChange({
-                    ...location,
-                    province: e.target.value,
-                    place: '',
-                  })
-                }
+                onChange={(e) => onChange({ ...location, province: e.target.value })}
+                placeholder="Enter state, province, or region..."
                 aria-label="Filter by province or state"
-                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 disabled:opacity-50"
-              >
-                <option value="">All provinces / states</option>
-                {provinces.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              />
             </div>
 
             <div>

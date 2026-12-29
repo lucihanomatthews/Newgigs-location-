@@ -49,14 +49,6 @@ export function CircleSlideshow({
   }, [items.length]);
 
   useEffect(() => {
-    if (items.length < 2 || paused || reducedMotion) return undefined;
-    const timer = window.setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % items.length);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [items.length, paused, reducedMotion, intervalMs]);
-
-  useEffect(() => {
     const track = trackRef.current;
     const activeEl = itemRefs.current[activeIndex];
     if (!track || !activeEl) return;
@@ -128,7 +120,7 @@ export function CircleSlideshow({
               ref={(el) => {
                 itemRefs.current[idx] = el;
               }}
-              className={`flex w-[140px] shrink-0 snap-center flex-col items-center text-center sm:w-[156px] ${floatClass}`}
+              className="flex w-[140px] shrink-0 snap-center flex-col items-center text-center sm:w-[156px]"
             >
               <button
                 type="button"

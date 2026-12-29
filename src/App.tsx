@@ -57,6 +57,7 @@ import {
   SearchLocationFilter,
   type LocationFilterState,
 } from './components/SearchLocationFilter';
+import { GigApplyLoadingOverlay } from './components/GigApplyLoadingOverlay';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -240,6 +241,7 @@ export default function App() {
   const [applyPhone, setApplyPhone] = useState('');
   const [applyRate, setApplyRate] = useState('');
   const [applySubmitting, setApplySubmitting] = useState(false);
+  const [applyLoadingState, setApplyLoadingState] = useState<'loading' | 'success' | null>(null);
   const [applyError, setApplyError] = useState('');
   const [applyNotice, setApplyNotice] = useState('');
   const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>(() => {
@@ -959,6 +961,8 @@ export default function App() {
         ? businessProfile.email || user.email || ''
         : onboardingProfile?.contactInfo.email || user.email || '';
       const nowIso = new Date().toISOString();
+      setApplyLoadingState('loading');
+      await new Promise((res) => window.setTimeout(res, 900));
       await addDoc(collection(db, 'hireRequests'), {
         kind: 'gig_application',
         serviceId: applyGigRow.id,
@@ -981,10 +985,12 @@ export default function App() {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
+      setApplyLoadingState('success');
+      await new Promise((res) => window.setTimeout(res, 1200));
       setApplyGigRow(null);
-      setApplyNotice(`Application sent for "${title}".`);
-      window.setTimeout(() => setApplyNotice(''), 3500);
+      setApplyLoadingState(null);
     } catch (err: any) {
+      setApplyLoadingState(null);
       setApplyError(err?.message || 'Could not submit application.');
     } finally {
       setApplySubmitting(false);
@@ -2607,6 +2613,14 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* Apply to Gig Loading & Success Overlay */}
+      {applyLoadingState && (
+        <GigApplyLoadingOverlay
+          status={applyLoadingState}
+          title={applyGigRow ? String(applyGigRow.data?.title || 'Gig') : undefined}
+        />
+      )}
 
       {/* Incoming Gig Application Pop-up Alert for Business */}
       {!notifOpen && (() => {
