@@ -246,6 +246,7 @@ export default function App() {
   const [applyLoadingState, setApplyLoadingState] = useState<'loading' | 'success' | null>(null);
   const [applyError, setApplyError] = useState('');
   const [applyNotice, setApplyNotice] = useState('');
+  const [unapplyingRequestId, setUnapplyingRequestId] = useState('');
   const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('casually_dismissed_app_popups');
@@ -996,6 +997,20 @@ export default function App() {
       setApplyError(err?.message || 'Could not submit application.');
     } finally {
       setApplySubmitting(false);
+    }
+  };
+
+  const handleUnapplyGig = async (requestId: string) => {
+    if (!user || !requestId) return;
+    setUnapplyingRequestId(requestId);
+    setApplyNotice('');
+    try {
+      await deleteDoc(doc(db, 'hireRequests', requestId));
+      setApplyNotice('You have unapplied from this gig.');
+    } catch (err: any) {
+      setApplyNotice(err?.message || 'Could not unapply from this gig.');
+    } finally {
+      setUnapplyingRequestId('');
     }
   };
 
@@ -1756,11 +1771,18 @@ export default function App() {
                       );
                     const isOwnGig = Boolean(ownerId && ownerId === user.uid);
                     const canApply = Boolean(ownerId && !isOwnGig);
-                    const alreadyApplied = hireRequests.some(
+                    const myApplication = hireRequests.find(
                       (req) =>
                         req.data?.kind === 'gig_application' &&
                         String(req.data?.serviceId || '') === row.id &&
                         String(req.data?.clientId || '') === user.uid
+                    );
+                    const alreadyApplied = Boolean(myApplication);
+                    const applicationStatus = String(
+                      myApplication?.data?.status || 'pending'
+                    ).toLowerCase();
+                    const isUnapplying = Boolean(
+                      myApplication && unapplyingRequestId === myApplication.id
                     );
                     return (
                       <article
@@ -1803,19 +1825,45 @@ export default function App() {
                               </p>
                             )}
                             {canApply && (
-                              <div className="mt-3 flex items-center justify-end">
-                                <button
-                                  type="button"
-                                  disabled={alreadyApplied}
-                                  onClick={() => handleOpenApplyGig(row)}
-                                  className={`inline-flex h-10 items-center justify-center rounded-xl px-4 text-xs font-semibold transition ${
-                                    alreadyApplied
-                                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default'
-                                      : 'bg-black text-white shadow-xs hover:bg-slate-800'
-                                  }`}
-                                >
-                                  {alreadyApplied ? 'Applied' : 'Apply'}
-                                </button>
+                              <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                                {alreadyApplied && myApplication ? (
+                                  <>
+                                    <span
+                                      className={`inline-flex h-10 items-center rounded-xl border px-3.5 text-xs font-semibold ${
+                                        applicationStatus === 'accepted'
+                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                          : applicationStatus === 'declined'
+                                            ? 'border-red-200 bg-red-50 text-red-700'
+                                            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                      }`}
+                                    >
+                                      {applicationStatus === 'accepted'
+                                        ? 'Accepted'
+                                        : applicationStatus === 'declined'
+                                          ? 'Declined'
+                                          : 'Applied'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={isUnapplying}
+                                      onClick={() => void handleUnapplyGig(myApplication.id)}
+                                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-4 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
+                                    >
+                                      {isUnapplying && (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      )}
+                                      <span>Unapply</span>
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenApplyGig(row)}
+                                    className="inline-flex h-10 items-center justify-center rounded-xl bg-black px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800"
+                                  >
+                                    Apply
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1877,6 +1925,7 @@ export default function App() {
                 ) : (
                   <CircleSlideshow
                     ariaLabel="Businesses slideshow"
+                    columns={4}
                     items={filteredBusinesses.map((row) => {
                       const d = row.data || {};
                       const bp = d.businessProfile || {};
