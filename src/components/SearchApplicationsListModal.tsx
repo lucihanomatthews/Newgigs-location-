@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Briefcase, Check, X, Loader2, Eye, Trash2, FileText, User } from 'lucide-react';
 
 interface SearchApplicationsListModalProps {
@@ -26,12 +26,68 @@ export function SearchApplicationsListModal({
 }: SearchApplicationsListModalProps) {
   const [failedLogos, setFailedLogos] = useState<Record<string, true>>({});
   const [selectedApplicant, setSelectedApplicant] = useState<Record<string, any> | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [clearedAppIds, setClearedAppIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('casually_cleared_app_ids');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
 
-  // Filter requests where user is the provider (incoming gig applications or service requests)
+  const persistClearedAppIds = (next: string[]) => {
+    const unique = Array.from(new Set(next));
+    setClearedAppIds(unique);
+    try {
+      localStorage.setItem('casually_cleared_app_ids', JSON.stringify(unique));
+    } catch {}
+  };
+
+  // Filter requests where user is the provider and not cleared
+  const clearedSet = new Set(clearedAppIds);
   const incomingRequests = hireRequests.filter((req) => {
+    if (clearedSet.has(req.id)) return false;
     const r = req.data || {};
     return String(r.serviceProviderId || '') === currentUserId;
   });
+
+  useEffect(() => {
+    const valid = new Set(incomingRequests.map((r) => r.id));
+    setSelectedIds((prev) => prev.filter((id) => valid.has(id)));
+  }, [incomingRequests]);
+
+  useEffect(() => {
+    if (!open) setSelectedIds([]);
+  }, [open]);
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const allSelected = incomingRequests.length > 0 && selectedIds.length === incomingRequests.length;
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(incomingRequests.map((r) => r.id));
+    }
+  };
+
+  const handleClearSelected = () => {
+    if (selectedIds.length === 0) return;
+    persistClearedAppIds([...clearedAppIds, ...selectedIds]);
+    setSelectedIds([]);
+  };
+
+  const handleClearAll = () => {
+    if (incomingRequests.length === 0) return;
+    persistClearedAppIds([...clearedAppIds, ...incomingRequests.map((r) => r.id)]);
+    setSelectedIds([]);
+  };
 
   const pendingCount = incomingRequests.filter(
     (r) => String(r.data?.status || 'pending').toLowerCase() === 'pending'
@@ -43,7 +99,7 @@ export function SearchApplicationsListModal({
         type="button"
         onClick={onToggle}
         aria-label="View incoming applications list"
-        className="absolute top-1/2 right-14 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+        className="absolute top-1/2 right-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
       >
         <FileText className="h-4 w-4" />
         {pendingCount > 0 && (
@@ -72,6 +128,40 @@ export function SearchApplicationsListModal({
             </button>
           </div>
 
+          {incomingRequests.length > 0 && (
+            <div className="flex items-center justify-between pt-2.5 pb-2 border-b border-slate-100 text-xs text-slate-600">
+              <label className="flex items-center gap-2 cursor-pointer font-medium">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleSelectAll}
+                  aria-label="Select all applications"
+                  className="h-4 w-4 rounded border-slate-300 accent-black cursor-pointer"
+                />
+                <span>Select All</span>
+              </label>
+              <div className="flex items-center gap-2">
+                {selectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearSelected}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Clear Selected ({selectedIds.length})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <span>Clear All</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="mt-3 max-h-80 overflow-y-auto divide-y divide-slate-100">
             {incomingRequests.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-500">
@@ -85,10 +175,23 @@ export function SearchApplicationsListModal({
                 const logo = typeof r.clientLogo === 'string' ? r.clientLogo : '';
                 const logoKey = `app_list_${req.id}`;
                 const showLogo = Boolean(logo && !failedLogos[logoKey]);
+                const isSelected = selectedIds.includes(req.id);
 
                 return (
-                  <div key={req.id} className="py-3 first:pt-0 last:pb-0">
-                    <div className="flex items-start gap-3">
+                  <div
+                    key={req.id}
+                    className={`py-3 first:pt-0 last:pb-0 transition ${
+                      isSelected ? 'bg-slate-50 px-2 rounded-xl' : ''
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(req.id)}
+                        aria-label={`Select application from ${r.clientName || 'Applicant'}`}
+                        className="mt-2 h-4 w-4 shrink-0 rounded border-slate-300 accent-black cursor-pointer"
+                      />
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-900 text-xs font-bold text-white">
                         {showLogo ? (
                           <img

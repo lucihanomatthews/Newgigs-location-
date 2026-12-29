@@ -229,7 +229,10 @@ export function SearchNotificationBell({
           open ? 'bg-black text-white' : 'text-slate-900 hover:bg-slate-100'
         }`}
       >
-        <Bell className="h-4.5 w-4.5" strokeWidth={2.2} />
+        <Bell
+          className={`h-4.5 w-4.5 ${unreadCount > 0 ? 'animate-bounce' : ''}`}
+          strokeWidth={2.2}
+        />
         {unreadCount > 0 && (
           <span
             aria-hidden="true"
