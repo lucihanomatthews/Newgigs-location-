@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { ALL_WORK_TRADES } from '../data/workTrades';
+import { ImageLightbox, type LightboxImage } from './ImageLightbox';
 
 export interface BusinessProfileRecord {
   businessName: string;
@@ -109,6 +110,7 @@ export function BusinessProfileView({
   const [savedBanner, setSavedBanner] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
+  const [previewImage, setPreviewImage] = useState<LightboxImage | null>(null);
 
   const [draft, setDraft] = useState<BusinessProfileRecord>({
     ...profile,
@@ -227,13 +229,26 @@ export function BusinessProfileView({
         {/* Backcover Banner */}
         <div className="relative h-52 w-full overflow-hidden bg-gradient-to-br from-emerald-800 via-slate-800 to-slate-900 sm:h-64 md:h-72">
           {showCover ? (
-            <img
-              src={draft.backcoverURL}
-              alt={`${displayName} backcover`}
-              referrerPolicy="no-referrer"
-              onError={() => setCoverFailed(true)}
-              className="h-full w-full object-cover"
-            />
+            <button
+              type="button"
+              onClick={() =>
+                setPreviewImage({
+                  src: draft.backcoverURL,
+                  alt: `${displayName} backcover`,
+                  shape: 'rect',
+                })
+              }
+              aria-label={`View ${displayName} backcover`}
+              className="block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+            >
+              <img
+                src={draft.backcoverURL}
+                alt={`${displayName} backcover`}
+                referrerPolicy="no-referrer"
+                onError={() => setCoverFailed(true)}
+                className="h-full w-full object-cover"
+              />
+            </button>
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-white/80">
               <Building2 className="h-9 w-9" />
@@ -280,8 +295,19 @@ export function BusinessProfileView({
         <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
           <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-5">
             <div className="relative shrink-0">
-              <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-2xl font-bold text-white shadow-sm sm:h-28 sm:w-28">
-                {showLogo ? (
+              {showLogo ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewImage({
+                      src: draft.logoURL,
+                      alt: `${displayName} logo`,
+                      shape: 'circle',
+                    })
+                  }
+                  aria-label={`View ${displayName} logo`}
+                  className="flex h-24 w-24 cursor-zoom-in items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-2xl font-bold text-white shadow-sm transition hover:opacity-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-black sm:h-28 sm:w-28"
+                >
                   <img
                     src={draft.logoURL}
                     alt={`${displayName} logo`}
@@ -289,10 +315,12 @@ export function BusinessProfileView({
                     onError={() => setLogoFailed(true)}
                     className="h-full w-full object-cover"
                   />
-                ) : (
-                  getInitials(displayName)
-                )}
-              </div>
+                </button>
+              ) : (
+                <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-2xl font-bold text-white shadow-sm sm:h-28 sm:w-28">
+                  {getInitials(displayName)}
+                </div>
+              )}
               <input
                 ref={logoInputRef}
                 type="file"
@@ -618,6 +646,8 @@ export function BusinessProfileView({
           </div>
         )}
       </div>
+
+      <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
     </section>
   );
 }

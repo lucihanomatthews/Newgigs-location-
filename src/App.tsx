@@ -1676,6 +1676,7 @@ export default function App() {
               ) : (
                 <CircleSlideshow
                   ariaLabel="Seekers slideshow"
+                  columns={4}
                   items={seekersList.map((row) => {
                     const d = row.data || {};
                     const name = d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
@@ -1688,7 +1689,7 @@ export default function App() {
                       subtitle: [trade, loc].filter(Boolean).join(' · '),
                       imageUrl: photo,
                       initials: getInitials(name),
-                      accentClass: 'bg-slate-900',
+                      accentClass: 'bg-emerald-700',
                       onSelect: () => setSelectedSeekerRow(row),
                     };
                   })}
@@ -2128,6 +2129,7 @@ export default function App() {
                 ) : (
                   <CircleSlideshow
                     ariaLabel="Hire services slideshow"
+                    columns={4}
                     items={hireableServiceItems}
                   />
                 )}

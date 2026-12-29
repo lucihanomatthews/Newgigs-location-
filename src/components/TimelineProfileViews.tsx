@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { TimelineGigItem } from './BusinessProfileView';
 import type { OnboardingProfile } from './SignupOnboardingFlow';
+import { ImageLightbox, type LightboxImage } from './ImageLightbox';
 
 function getInitials(name: string, fallback = 'U'): string {
   const parts = String(name || '')
@@ -78,6 +79,7 @@ export function FullScreenBusinessTimeline({
 }: FullScreenBusinessTimelineProps) {
   const [logoFailed, setLogoFailed] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
+  const [previewImage, setPreviewImage] = useState<LightboxImage | null>(null);
 
   const showCover = Boolean(backcover && !coverFailed);
   const showLogo = Boolean(logo && !logoFailed);
@@ -112,13 +114,26 @@ export function FullScreenBusinessTimeline({
           {/* Backcover Banner */}
           <div className="relative h-52 w-full overflow-hidden bg-gradient-to-br from-emerald-800 via-slate-800 to-slate-900 sm:h-64 md:h-72">
             {showCover ? (
-              <img
-                src={backcover}
-                alt={`${name} backcover`}
-                referrerPolicy="no-referrer"
-                onError={() => setCoverFailed(true)}
-                className="h-full w-full object-cover"
-              />
+              <button
+                type="button"
+                onClick={() =>
+                  setPreviewImage({
+                    src: backcover,
+                    alt: `${name} backcover`,
+                    shape: 'rect',
+                  })
+                }
+                aria-label={`View ${name} backcover`}
+                className="block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+              >
+                <img
+                  src={backcover}
+                  alt={`${name} backcover`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setCoverFailed(true)}
+                  className="h-full w-full object-cover"
+                />
+              </button>
             ) : (
               <div className="flex h-full w-full items-center justify-center text-white/40">
                 <Building2 className="h-12 w-12" />
@@ -130,8 +145,19 @@ export function FullScreenBusinessTimeline({
           <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
             <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-5">
               <div className="shrink-0">
-                <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-2xl font-bold text-white shadow-sm sm:h-28 sm:w-28">
-                  {showLogo ? (
+                {showLogo ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewImage({
+                        src: logo,
+                        alt: `${name} logo`,
+                        shape: 'circle',
+                      })
+                    }
+                    aria-label={`View ${name} logo`}
+                    className="flex h-24 w-24 cursor-zoom-in items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-2xl font-bold text-white shadow-sm transition hover:opacity-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-black sm:h-28 sm:w-28"
+                  >
                     <img
                       src={logo}
                       alt={`${name} logo`}
@@ -139,10 +165,12 @@ export function FullScreenBusinessTimeline({
                       onError={() => setLogoFailed(true)}
                       className="h-full w-full object-cover"
                     />
-                  ) : (
-                    getInitials(name, 'B')
-                  )}
-                </div>
+                  </button>
+                ) : (
+                  <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-emerald-700 text-2xl font-bold text-white shadow-sm sm:h-28 sm:w-28">
+                    {getInitials(name, 'B')}
+                  </div>
+                )}
               </div>
 
               <div className="min-w-0 flex-1 text-center sm:text-left">
@@ -279,6 +307,8 @@ export function FullScreenBusinessTimeline({
           )}
         </div>
       </div>
+
+      <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
     </div>
   );
 }
