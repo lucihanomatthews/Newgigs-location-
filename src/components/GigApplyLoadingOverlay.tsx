@@ -3,15 +3,27 @@ import { CheckCircle2, Loader2 } from 'lucide-react';
 
 interface GigApplyLoadingOverlayProps {
   status: 'loading' | 'success';
+  mode?: 'apply' | 'hire';
   title?: string;
 }
 
-export function GigApplyLoadingOverlay({ status, title }: GigApplyLoadingOverlayProps) {
+export function GigApplyLoadingOverlay({
+  status,
+  mode = 'apply',
+  title,
+}: GigApplyLoadingOverlayProps) {
+  const isHire = mode === 'hire';
+  const loadingHeading = isHire ? 'Sending hire request...' : 'Applying to gig...';
+  const successHeading = isHire ? 'Successfully hired' : 'Successfully applied';
+  const successSub = isHire
+    ? 'Your hire request was sent to the provider.'
+    : 'Your application was sent to the business.';
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={status === 'loading' ? 'Applying to gig' : 'Successfully applied'}
+      aria-label={status === 'loading' ? loadingHeading : successHeading}
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-md"
     >
       <div className="w-full max-w-xs rounded-3xl border border-white/20 bg-white/95 p-6 text-center shadow-2xl backdrop-blur-xl">
@@ -23,7 +35,7 @@ export function GigApplyLoadingOverlay({ status, title }: GigApplyLoadingOverlay
               <Loader2 className="h-6 w-6 animate-pulse text-black" />
             </div>
             <h3 className="mt-5 font-display text-base font-bold text-slate-900">
-              Applying to gig...
+              {loadingHeading}
             </h3>
             {title && (
               <p className="mt-1 truncate text-xs text-slate-500">{title}</p>
@@ -35,11 +47,9 @@ export function GigApplyLoadingOverlay({ status, title }: GigApplyLoadingOverlay
               <CheckCircle2 className="h-9 w-9" />
             </div>
             <h3 className="mt-4 font-display text-lg font-bold text-slate-900">
-              Successfully applied
+              {successHeading}
             </h3>
-            <p className="mt-1 text-xs text-slate-600">
-              Your application was sent to the business.
-            </p>
+            <p className="mt-1 text-xs text-slate-600">{successSub}</p>
           </div>
         )}
       </div>

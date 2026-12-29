@@ -12,6 +12,8 @@ export interface CircleSlideItem {
   onSelect: () => void;
   actionLabel?: string;
   onAction?: () => void;
+  secondaryActionLabel?: string;
+  onSecondaryAction?: () => void;
 }
 
 interface CircleSlideshowProps {
@@ -126,15 +128,29 @@ export function CircleSlideshow({
                 )}
               </button>
 
-              {item.onAction && item.actionLabel && (
-                <button
-                  type="button"
-                  onClick={() => item.onAction?.()}
-                  className="mt-1.5 inline-flex h-7 max-w-full items-center justify-center rounded-lg bg-black px-2 text-[10px] font-semibold whitespace-nowrap text-white shadow-sm transition hover:bg-slate-800 sm:mt-2 sm:h-9 sm:rounded-xl sm:px-3.5 sm:text-[11px]"
-                >
-                  <span className="truncate">{item.actionLabel}</span>
-                </button>
-              )}
+              {(item.onAction && item.actionLabel) ||
+              (item.onSecondaryAction && item.secondaryActionLabel) ? (
+                <div className="mt-1.5 flex w-full flex-col items-center gap-1 sm:mt-2 sm:flex-row sm:justify-center sm:gap-1.5">
+                  {item.onAction && item.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => item.onAction?.()}
+                      className="inline-flex h-7 max-w-full items-center justify-center rounded-lg bg-black px-2 text-[10px] font-semibold whitespace-nowrap text-white shadow-sm transition hover:bg-slate-800 sm:h-8 sm:rounded-xl sm:px-3 sm:text-[11px]"
+                    >
+                      <span className="truncate">{item.actionLabel}</span>
+                    </button>
+                  )}
+                  {item.onSecondaryAction && item.secondaryActionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => item.onSecondaryAction?.()}
+                      className="inline-flex h-7 max-w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-2 text-[10px] font-semibold whitespace-nowrap text-slate-900 shadow-xs transition hover:bg-slate-50 sm:h-8 sm:rounded-xl sm:px-3 sm:text-[11px]"
+                    >
+                      <span className="truncate">{item.secondaryActionLabel}</span>
+                    </button>
+                  )}
+                </div>
+              ) : null}
             </div>
           );
         })}
@@ -256,18 +272,35 @@ export function CircleSlideshow({
                 )}
               </button>
 
-              {item.onAction && item.actionLabel && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveIndex(idx);
-                    item.onAction?.();
-                  }}
-                  className="mt-2 inline-flex h-9 items-center justify-center rounded-xl bg-black px-3.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-md transition hover:bg-slate-800"
-                >
-                  {item.actionLabel}
-                </button>
-              )}
+              {(item.onAction && item.actionLabel) ||
+              (item.onSecondaryAction && item.secondaryActionLabel) ? (
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                  {item.onAction && item.actionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveIndex(idx);
+                        item.onAction?.();
+                      }}
+                      className="inline-flex h-9 items-center justify-center rounded-xl bg-black px-3.5 text-[11px] font-semibold whitespace-nowrap text-white shadow-md transition hover:bg-slate-800"
+                    >
+                      {item.actionLabel}
+                    </button>
+                  )}
+                  {item.onSecondaryAction && item.secondaryActionLabel && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveIndex(idx);
+                        item.onSecondaryAction?.();
+                      }}
+                      className="inline-flex h-9 items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-[11px] font-semibold whitespace-nowrap text-slate-900 shadow-xs transition hover:bg-slate-50"
+                    >
+                      {item.secondaryActionLabel}
+                    </button>
+                  )}
+                </div>
+              ) : null}
             </div>
           );
         })}

@@ -50,6 +50,7 @@ export function SearchApplicationsListModal({
   const incomingRequests = hireRequests.filter((req) => {
     if (clearedSet.has(req.id)) return false;
     const r = req.data || {};
+    if (r.kind === 'chat_message') return false;
     return String(r.serviceProviderId || '') === currentUserId;
   });
 

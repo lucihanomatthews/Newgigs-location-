@@ -11,7 +11,7 @@ export interface NotificationMessageItem {
   avatarUrl?: string;
   initials: string;
   avatarClass?: string;
-  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'message';
   timestamp: string;
   unread: boolean;
   busy?: boolean;
@@ -51,6 +51,9 @@ function StatusLabel({ status }: { status: NotificationMessageItem['status'] }) 
   }
   if (status === 'cancelled') {
     return <span className="text-[11px] font-semibold text-slate-500">Cancelled</span>;
+  }
+  if (status === 'message') {
+    return <span className="text-[11px] font-semibold text-emerald-700">Message</span>;
   }
   return <span className="text-[11px] font-semibold text-amber-700">Pending</span>;
 }

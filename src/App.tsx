@@ -59,6 +59,11 @@ import {
 } from './components/SearchLocationFilter';
 import { GigApplyLoadingOverlay } from './components/GigApplyLoadingOverlay';
 import { SearchApplicationsListModal } from './components/SearchApplicationsListModal';
+import {
+  ChatModal,
+  type ChatMessageItem,
+  type ChatTarget,
+} from './components/ChatModal';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -229,8 +234,10 @@ export default function App() {
   const [hireBudget, setHireBudget] = useState('');
   const [hireNotes, setHireNotes] = useState('');
   const [hireSubmitting, setHireSubmitting] = useState(false);
+  const [hireLoadingState, setHireLoadingState] = useState<'loading' | 'success' | null>(null);
   const [hireError, setHireError] = useState('');
   const [hireNotice, setHireNotice] = useState('');
+  const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
   const [updatingRequestId, setUpdatingRequestId] = useState('');
   const [notifSeenAt, setNotifSeenAt] = useState<string>(() => {
     try {
@@ -869,6 +876,8 @@ export default function App() {
         ? businessProfile.logoURL || ''
         : onboardingProfile?.photoURL || '';
       const nowIso = new Date().toISOString();
+      setHireLoadingState('loading');
+      await new Promise((res) => window.setTimeout(res, 900));
       await addDoc(collection(db, 'hireRequests'), {
         serviceProviderId: hireTargetRow.id,
         providerName,
@@ -890,15 +899,73 @@ export default function App() {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
+      setHireLoadingState('success');
+      await new Promise((res) => window.setTimeout(res, 1200));
       setHireTargetRow(null);
+      setHireLoadingState(null);
       setActiveTab('hire');
       setHireNotice(`Hire request sent to ${providerName}.`);
       window.setTimeout(() => setHireNotice(''), 3500);
     } catch (err: any) {
+      setHireLoadingState(null);
       setHireError(err?.message || 'Could not send hire request.');
     } finally {
       setHireSubmitting(false);
     }
+  };
+
+  const getChatThreadId = (uidA: string, uidB: string): string =>
+    [uidA, uidB].sort().join('__');
+
+  const openChatWithUser = (
+    targetId: string,
+    targetName: string,
+    targetSubtitle: string,
+    targetAvatar: string,
+    targetType: 'seeker' | 'business'
+  ) => {
+    if (!targetId || targetId === user.uid) return;
+    setChatTarget({
+      id: targetId,
+      name: targetName || (targetType === 'business' ? 'Business' : 'Seeker'),
+      subtitle: targetSubtitle || undefined,
+      avatarUrl: targetAvatar || '',
+      initials: getInitials(targetName || 'U'),
+      type: targetType,
+    });
+  };
+
+  const handleSendChatMessage = async (text: string) => {
+    if (!chatTarget || !user) return;
+    const nowIso = new Date().toISOString();
+    const senderName = isBusiness
+      ? businessProfile.businessName || user.displayName || user.email || 'Business'
+      : onboardingProfile?.basicInfo.fullName || user.displayName || user.email || 'User';
+    const senderLogo = isBusiness
+      ? businessProfile.logoURL || ''
+      : onboardingProfile?.photoURL || '';
+    const threadId = getChatThreadId(user.uid, chatTarget.id);
+    await addDoc(collection(db, 'hireRequests'), {
+      kind: 'chat_message',
+      threadId,
+      serviceId: threadId,
+      serviceProviderId: chatTarget.id,
+      clientId: user.uid,
+      senderId: user.uid,
+      senderName,
+      senderLogo,
+      senderType: isBusiness ? 'business' : 'seeker',
+      recipientId: chatTarget.id,
+      recipientName: chatTarget.name,
+      recipientLogo: chatTarget.avatarUrl || '',
+      recipientType: chatTarget.type,
+      text,
+      serviceTitle: `Message from ${senderName}`,
+      notes: text,
+      status: 'pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
   };
 
   const handleUpdateHireStatus = async (
@@ -1497,6 +1564,42 @@ export default function App() {
           const isIncoming = String(r.serviceProviderId || '') === user.uid;
           const isClient = String(r.clientId || '') === user.uid;
 
+          const isChatMsg = r.kind === 'chat_message';
+          if (isChatMsg) {
+            if (String(r.recipientId || r.serviceProviderId || '') !== user.uid) continue;
+            const msgId = `chat_${req.id}`;
+            if (clearedSet.has(msgId)) continue;
+            const senderId = String(r.senderId || r.clientId || '');
+            const senderName = String(r.senderName || r.clientName || 'User');
+            const senderLogo = typeof r.senderLogo === 'string' ? r.senderLogo : '';
+            const senderType = r.senderType === 'business' ? 'business' : 'seeker';
+            bellMessages.push({
+              id: msgId,
+              kind: 'update',
+              title: `New message from ${senderName}`,
+              subtitle: String(r.text || r.notes || 'Sent a message'),
+              avatarUrl: senderLogo,
+              initials: getInitials(senderName),
+              avatarClass: 'bg-black',
+              status: 'message',
+              timestamp: ts,
+              unread: !seenMs || tsMs > seenMs,
+              onSelect: () => {
+                setNotifOpen(false);
+                setSearchFocused(false);
+                markAllRead();
+                openChatWithUser(
+                  senderId,
+                  senderName,
+                  senderType === 'business' ? 'Business' : 'Seeker',
+                  senderLogo,
+                  senderType
+                );
+              },
+            });
+            continue;
+          }
+
           const isGigApp = r.kind === 'gig_application';
 
           if (isIncoming) {
@@ -1755,6 +1858,18 @@ export default function App() {
                               initials: getInitials(name),
                               accentClass: 'bg-emerald-700',
                               onSelect: () => setSelectedSeekerRow(row),
+                              actionLabel: row.id !== user.uid ? 'Chat' : undefined,
+                              onAction:
+                                row.id !== user.uid
+                                  ? () =>
+                                      openChatWithUser(
+                                        row.id,
+                                        name,
+                                        trade || 'Seeker',
+                                        photo,
+                                        'seeker'
+                                      )
+                                  : undefined,
                             };
                           })}
                         />
@@ -2119,6 +2234,17 @@ export default function App() {
                       location: loc,
                       budget: price,
                     }),
+                  secondaryActionLabel: 'Chat',
+                  onSecondaryAction: () =>
+                    openChatWithUser(
+                      ownerRow.id,
+                      providerName,
+                      category.trim() || serviceTitle,
+                      resolveGigPosterLogo(d) ||
+                        getBusinessLogo(od) ||
+                        getSeekerPhoto(od),
+                      od.profileType === 'business' ? 'business' : 'seeker'
+                    ),
                 };
               })
               .filter(Boolean) as Array<{
@@ -2132,6 +2258,8 @@ export default function App() {
               onSelect: () => void;
               actionLabel: string;
               onAction: () => void;
+              secondaryActionLabel: string;
+              onSecondaryAction: () => void;
             }>;
 
             const businessOfferServices = businessesList
@@ -2171,6 +2299,15 @@ export default function App() {
                       title: serviceName,
                       location: loc,
                     }),
+                  secondaryActionLabel: 'Chat',
+                  onSecondaryAction: () =>
+                    openChatWithUser(
+                      row.id,
+                      businessName,
+                      serviceName || 'Business',
+                      getBusinessLogo(d),
+                      'business'
+                    ),
                 };
               });
 
@@ -2315,6 +2452,24 @@ export default function App() {
             experiences={Array.isArray(d.workExperiences) ? d.workExperiences : []}
             references={Array.isArray(d.references) ? d.references : []}
             onClose={() => setSelectedSeekerRow(null)}
+            onChat={
+              selectedSeekerRow.id !== user.uid
+                ? () => {
+                    const target = selectedSeekerRow;
+                    const td = target.data || {};
+                    const tName =
+                      td.basicInfo?.fullName || td.displayName || td.email || 'Seeker';
+                    setSelectedSeekerRow(null);
+                    openChatWithUser(
+                      target.id,
+                      tName,
+                      String(td.trade || 'Seeker'),
+                      getSeekerPhoto(td),
+                      'seeker'
+                    );
+                  }
+                : undefined
+            }
           />
         );
       })()}
@@ -2345,6 +2500,23 @@ export default function App() {
                     const target = selectedBusinessRow;
                     setSelectedBusinessRow(null);
                     handleOpenHireModal(target);
+                  }
+                : undefined
+            }
+            onChat={
+              !bp.isPrivate && selectedBusinessRow.id !== user.uid
+                ? () => {
+                    const target = selectedBusinessRow;
+                    const td = target.data || {};
+                    const tbp = td.businessProfile || {};
+                    setSelectedBusinessRow(null);
+                    openChatWithUser(
+                      target.id,
+                      tbp.businessName || td.businessName || td.displayName || 'Business',
+                      String(tbp.category || td.trade || 'Business'),
+                      getBusinessLogo(td),
+                      'business'
+                    );
                   }
                 : undefined
             }
@@ -2789,10 +2961,60 @@ export default function App() {
       {/* Apply to Gig Loading & Success Overlay */}
       {applyLoadingState && (
         <GigApplyLoadingOverlay
+          mode="apply"
           status={applyLoadingState}
           title={applyGigRow ? String(applyGigRow.data?.title || 'Gig') : undefined}
         />
       )}
+
+      {/* Hire Service Loading & Success Overlay */}
+      {hireLoadingState && (
+        <GigApplyLoadingOverlay
+          mode="hire"
+          status={hireLoadingState}
+          title={hireServiceTitle || undefined}
+        />
+      )}
+
+      {/* Real-Time Chat Modal */}
+      {chatTarget && (() => {
+        const activeThreadId = getChatThreadId(user.uid, chatTarget.id);
+        const threadMessages: ChatMessageItem[] = hireRequests
+          .filter((req) => {
+            const r = req.data || {};
+            if (r.kind !== 'chat_message') return false;
+            const tid =
+              String(r.threadId || r.serviceId || '') ||
+              getChatThreadId(
+                String(r.senderId || r.clientId || ''),
+                String(r.recipientId || r.serviceProviderId || '')
+              );
+            return tid === activeThreadId;
+          })
+          .map((req) => {
+            const r = req.data || {};
+            return {
+              id: req.id,
+              senderId: String(r.senderId || r.clientId || ''),
+              senderName: String(r.senderName || r.clientName || 'User'),
+              text: String(r.text || r.notes || ''),
+              createdAt: String(r.createdAt || ''),
+            };
+          })
+          .sort(
+            (a, b) =>
+              (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0)
+          );
+        return (
+          <ChatModal
+            target={chatTarget}
+            currentUserId={user.uid}
+            messages={threadMessages}
+            onSend={handleSendChatMessage}
+            onClose={() => setChatTarget(null)}
+          />
+        );
+      })()}
 
       {/* Incoming Gig Application Pop-up Alert for Business */}
       {!notifOpen && (() => {
