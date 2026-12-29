@@ -1131,11 +1131,54 @@ export default function App() {
     return true;
   };
 
+  const matchesTradeFilter = (
+    selectedTrade: string,
+    fields: Array<string | undefined | null>
+  ): boolean => {
+    const target = selectedTrade.trim().toLowerCase();
+    if (!target) return true;
+    const branches = target
+      .split(/[/&]/)
+      .map((part) => part.trim())
+      .filter((part) => part.length >= 3);
+    const candidates = branches.length > 0 ? branches : [target];
+
+    return fields.some((raw) => {
+      if (!raw || typeof raw !== 'string') return false;
+      const val = raw.trim().toLowerCase();
+      if (!val) return false;
+      if (val === target || val.includes(target) || target.includes(val)) return true;
+      return candidates.some((cand) => {
+        if (val === cand || val.includes(cand) || (val.length >= 4 && cand.includes(val))) {
+          return true;
+        }
+        if (!cand.includes(' ')) {
+          const stem = cand.replace(/(er|ist|ian|ing)$/i, '').slice(0, 5);
+          if (stem.length >= 4 && val.includes(stem)) return true;
+        }
+        return false;
+      });
+    });
+  };
+
   const seekersList = mergedUserRows.filter((row) => {
     const d = row.data || {};
     if (d.profileType === 'business') return false;
-    const trade = String(d.trade || '').trim();
-    if (seekerTradeFilter && !matchesTradeFilter(seekerTradeFilter, [trade, d.basicInfo?.bio])) {
+    const trade = String(d.trade || d.category || '').trim();
+    const experienceFields: Array<string | undefined> = Array.isArray(d.workExperiences)
+      ? d.workExperiences.flatMap((exp: any) => [
+          typeof exp?.role === 'string' ? exp.role : undefined,
+          typeof exp?.description === 'string' ? exp.description : undefined,
+        ])
+      : [];
+    if (
+      seekerTradeFilter &&
+      !matchesTradeFilter(seekerTradeFilter, [
+        trade,
+        d.basicInfo?.bio,
+        ...experienceFields,
+      ])
+    ) {
       return false;
     }
     const loc = String(d.basicInfo?.location || d.contactInfo?.address || '').trim();
@@ -1146,10 +1189,11 @@ export default function App() {
     const hay = [
       d.basicInfo?.fullName,
       d.displayName,
-      d.trade,
+      trade,
       d.basicInfo?.location,
       d.basicInfo?.bio,
       d.email,
+      ...experienceFields,
     ]
       .filter(Boolean)
       .join(' ')
@@ -1207,22 +1251,6 @@ export default function App() {
       .toLowerCase();
     return hay.includes(normalizedQuery);
   });
-
-  const matchesTradeFilter = (
-    selectedTrade: string,
-    fields: Array<string | undefined | null>
-  ): boolean => {
-    const target = selectedTrade.trim().toLowerCase();
-    if (!target) return true;
-    const targetStem = target.replace(/(er|ist|ian|ing)$/i, '').slice(0, 5);
-    return fields.some((raw) => {
-      if (!raw || typeof raw !== 'string') return false;
-      const val = raw.trim().toLowerCase();
-      if (!val) return false;
-      if (val === target || val.includes(target) || target.includes(val)) return true;
-      return targetStem.length >= 4 && val.includes(targetStem);
-    });
-  };
 
   const gigsList = serviceRows.filter((row) => {
     const d = row.data || {};
@@ -1699,7 +1727,7 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {groupByTrade(seekersList, (row) => String(row.data?.trade || '')).map(
+                  {groupByTrade(seekersList, (row) => String(row.data?.trade || row.data?.category || '')).map(
                     ({ trade: groupTrade, items: groupItems }) => (
                       <div key={groupTrade}>
                         <div className="mb-1.5 flex items-center justify-between border-b border-slate-200/80 pb-1.5">
@@ -1718,7 +1746,7 @@ export default function App() {
                             const name =
                               d.basicInfo?.fullName || d.displayName || d.email || 'Seeker';
                             const photo = getSeekerPhoto(d);
-                            const trade = String(d.trade || '').trim();
+                            const trade = String(d.trade || d.category || '').trim();
                             return {
                               id: row.id,
                               name,
