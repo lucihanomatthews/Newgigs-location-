@@ -53,6 +53,10 @@ import {
   type NotificationMessageItem,
 } from './components/SearchNotificationBell';
 import { TradeFilterSelect } from './components/TradeFilterSelect';
+import {
+  LocationFilterBar,
+  type LocationFilterState,
+} from './components/LocationFilterBar';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -222,6 +226,12 @@ export default function App() {
   const [businessTradeFilter, setBusinessTradeFilter] = useState('');
   const [hireTradeFilter, setHireTradeFilter] = useState('');
   const [gigTradeFilter, setGigTradeFilter] = useState('');
+  const [seekerTradeFilter, setSeekerTradeFilter] = useState('');
+  const [locationFilter, setLocationFilter] = useState<LocationFilterState>({
+    country: '',
+    province: '',
+    place: '',
+  });
   const [applyGigRow, setApplyGigRow] = useState<{
     id: string;
     data: Record<string, any>;
@@ -1053,9 +1063,38 @@ export default function App() {
     }
   }
 
+  const matchesLocationFilter = (
+    fields: Array<string | undefined | null>
+  ): boolean => {
+    const country = locationFilter.country.trim().toLowerCase();
+    const province = locationFilter.province.trim().toLowerCase();
+    const place = locationFilter.place.trim().toLowerCase();
+    if (!country && !province && !place) return true;
+
+    const combined = fields
+      .filter(Boolean)
+      .map((s) => String(s).trim().toLowerCase())
+      .join(' ');
+
+    if (!combined) return false;
+
+    if (country && !combined.includes(country)) return false;
+    if (province && !combined.includes(province)) return false;
+    if (place && !combined.includes(place)) return false;
+    return true;
+  };
+
   const seekersList = mergedUserRows.filter((row) => {
     const d = row.data || {};
     if (d.profileType === 'business') return false;
+    const trade = String(d.trade || '').trim();
+    if (seekerTradeFilter && !matchesTradeFilter(seekerTradeFilter, [trade, d.basicInfo?.bio])) {
+      return false;
+    }
+    const loc = String(d.basicInfo?.location || d.contactInfo?.address || '').trim();
+    if (!matchesLocationFilter([loc, trade, d.basicInfo?.fullName, d.displayName])) {
+      return false;
+    }
     if (!normalizedQuery) return true;
     const hay = [
       d.basicInfo?.fullName,
@@ -1099,6 +1138,11 @@ export default function App() {
         (typeof d.businessName === 'string' && d.businessName.trim())
     );
     if (!hasName) return false;
+    const loc = String(bp.address || d.basicInfo?.location || '').trim();
+    const trade = String(bp.category || d.trade || '').trim();
+    if (!matchesLocationFilter([loc, trade, bp.businessName, bp.description])) {
+      return false;
+    }
     if (!normalizedQuery) return true;
     const hay = [
       bp.businessName,
@@ -1135,7 +1179,12 @@ export default function App() {
 
   const gigsList = serviceRows.filter((row) => {
     const d = row.data || {};
-    if (gigTradeFilter && !matchesTradeFilter(gigTradeFilter, [d.category, d.trade, d.title])) {
+    const category = String(d.category || d.trade || '').trim();
+    const loc = String(d.locationLabel || d.locationName || d.address || '').trim();
+    if (gigTradeFilter && !matchesTradeFilter(gigTradeFilter, [category, d.title])) {
+      return false;
+    }
+    if (!matchesLocationFilter([loc, category, d.title, d.posterName])) {
       return false;
     }
     if (!normalizedQuery) return true;
@@ -1563,14 +1612,29 @@ export default function App() {
         <div className="mx-auto w-full max-w-3xl">
           {activeTab === 'seekers' && (
             <section aria-label="Seekers">
-              <h2 className="mb-3 font-display text-base font-bold text-slate-900">Seekers</h2>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                <h2 className="font-display text-base font-bold text-slate-900">Seekers</h2>
+                <TradeFilterSelect
+                  value={seekerTradeFilter}
+                  onChange={setSeekerTradeFilter}
+                  ariaLabel="Filter seekers by work trade"
+                />
+              </div>
+
+              <LocationFilterBar
+                location={locationFilter}
+                onChange={setLocationFilter}
+              />
+
               {loadingDirectory ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
                 </div>
               ) : seekersList.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                  No seekers found.
+                  {seekerTradeFilter || locationFilter.country || locationFilter.province || locationFilter.place
+                    ? 'No seekers found matching the selected trade and location filters.'
+                    : 'No seekers found.'}
                 </div>
               ) : (
                 <CircleSlideshow
@@ -1633,14 +1697,19 @@ export default function App() {
                 </div>
               )}
 
+              <LocationFilterBar
+                location={locationFilter}
+                onChange={setLocationFilter}
+              />
+
               {loadingDirectory ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
                 </div>
               ) : gigsList.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                  {gigTradeFilter
-                    ? `No gigs found for ${gigTradeFilter}.`
+                  {gigTradeFilter || locationFilter.country || locationFilter.province || locationFilter.place
+                    ? 'No gigs found matching the selected trade and location filters.'
                     : 'No gigs found.'}
                 </div>
               ) : (
@@ -1778,14 +1847,19 @@ export default function App() {
                   </div>
                 )}
 
+                <LocationFilterBar
+                  location={locationFilter}
+                  onChange={setLocationFilter}
+                />
+
                 {loadingDirectory ? (
                   <div className="flex justify-center py-12">
                     <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
                   </div>
                 ) : filteredBusinesses.length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                    {businessTradeFilter
-                      ? `No businesses found for ${businessTradeFilter}.`
+                    {businessTradeFilter || locationFilter.country || locationFilter.province || locationFilter.place
+                      ? 'No businesses found matching the selected trade and location filters.'
                       : 'No businesses found.'}
                   </div>
                 ) : (
@@ -1980,14 +2054,19 @@ export default function App() {
                   </div>
                 )}
 
+                <LocationFilterBar
+                  location={locationFilter}
+                  onChange={setLocationFilter}
+                />
+
                 {loadingDirectory ? (
                   <div className="flex justify-center py-12">
                     <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
                   </div>
                 ) : hireableServiceItems.length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-white/95 p-8 text-center text-xs text-slate-500">
-                    {hireTradeFilter
-                      ? `No services available for ${hireTradeFilter} right now.`
+                    {hireTradeFilter || locationFilter.country || locationFilter.province || locationFilter.place
+                      ? 'No services available matching the selected trade and location filters right now.'
                       : 'No services available to hire right now.'}
                   </div>
                 ) : (
