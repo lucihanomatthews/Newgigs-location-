@@ -54,9 +54,9 @@ import {
 } from './components/SearchNotificationBell';
 import { TradeFilterSelect } from './components/TradeFilterSelect';
 import {
-  LocationFilterBar,
+  SearchLocationFilter,
   type LocationFilterState,
-} from './components/LocationFilterBar';
+} from './components/SearchLocationFilter';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -1523,18 +1523,22 @@ export default function App() {
                   }}
                   placeholder={searchPlaceholder}
                   aria-label={searchPlaceholder}
-                  className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-20 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                  className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-28 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear search"
-                    className="absolute top-1/2 right-12 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="absolute top-1/2 right-20 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
+                <SearchLocationFilter
+                  location={locationFilter}
+                  onChange={setLocationFilter}
+                />
                 <SearchNotificationBell
                   open={notifOpen}
                   onToggle={() => {
@@ -1621,11 +1625,6 @@ export default function App() {
                 />
               </div>
 
-              <LocationFilterBar
-                location={locationFilter}
-                onChange={setLocationFilter}
-              />
-
               {loadingDirectory ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
@@ -1696,11 +1695,6 @@ export default function App() {
                   </button>
                 </div>
               )}
-
-              <LocationFilterBar
-                location={locationFilter}
-                onChange={setLocationFilter}
-              />
 
               {loadingDirectory ? (
                 <div className="flex justify-center py-12">
@@ -1846,11 +1840,6 @@ export default function App() {
                     </button>
                   </div>
                 )}
-
-                <LocationFilterBar
-                  location={locationFilter}
-                  onChange={setLocationFilter}
-                />
 
                 {loadingDirectory ? (
                   <div className="flex justify-center py-12">
@@ -2053,11 +2042,6 @@ export default function App() {
                     </button>
                   </div>
                 )}
-
-                <LocationFilterBar
-                  location={locationFilter}
-                  onChange={setLocationFilter}
-                />
 
                 {loadingDirectory ? (
                   <div className="flex justify-center py-12">
