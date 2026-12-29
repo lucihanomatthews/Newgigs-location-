@@ -58,6 +58,7 @@ import {
   type LocationFilterState,
 } from './components/SearchLocationFilter';
 import { GigApplyLoadingOverlay } from './components/GigApplyLoadingOverlay';
+import { SearchApplicationsListModal } from './components/SearchApplicationsListModal';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -215,6 +216,7 @@ export default function App() {
     }
   });
   const [notifOpen, setNotifOpen] = useState(false);
+  const [applicationsModalOpen, setApplicationsModalOpen] = useState(false);
   const [clearedNotifIds, setClearedNotifIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('casually_cleared_notif_ids');
@@ -1545,10 +1547,25 @@ export default function App() {
                   location={locationFilter}
                   onChange={setLocationFilter}
                 />
+                <SearchApplicationsListModal
+                  open={applicationsModalOpen}
+                  onToggle={() => {
+                    setSearchFocused(false);
+                    setNotifOpen(false);
+                    setApplicationsModalOpen((prev) => !prev);
+                  }}
+                  onClose={() => setApplicationsModalOpen(false)}
+                  hireRequests={hireRequests}
+                  currentUserId={user.uid}
+                  isBusiness={isBusiness}
+                  onAccept={(id) => void handleUpdateHireStatus(id, 'accepted')}
+                  onDecline={(id) => void handleUpdateHireStatus(id, 'declined')}
+                />
                 <SearchNotificationBell
                   open={notifOpen}
                   onToggle={() => {
                     setSearchFocused(false);
+                    setApplicationsModalOpen(false);
                     setNotifOpen((prev) => !prev);
                   }}
                   onClose={() => setNotifOpen(false)}
