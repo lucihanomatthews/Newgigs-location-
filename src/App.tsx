@@ -54,11 +54,10 @@ import {
 } from './components/SearchNotificationBell';
 import { TradeFilterSelect } from './components/TradeFilterSelect';
 import {
-  SearchLocationFilter,
   type LocationFilterState,
 } from './components/SearchLocationFilter';
 import { GigApplyLoadingOverlay } from './components/GigApplyLoadingOverlay';
-import { SearchApplicationsListModal } from './components/SearchApplicationsListModal';
+import { SearchMoreMenu } from './components/SearchMoreMenu';
 
 type ProfileType = 'seeker' | 'business';
 
@@ -1513,9 +1512,9 @@ export default function App() {
         };
 
         return (
-          <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
-            <div className="pointer-events-auto relative w-full max-w-xl">
-              <div className="relative">
+          <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex flex-col items-center px-3 sm:px-5">
+            <div className="w-full max-w-xl flex items-center gap-2">
+              <div className="pointer-events-auto relative flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
                 <input
                   type="text"
@@ -1531,41 +1530,22 @@ export default function App() {
                   }}
                   placeholder={searchPlaceholder}
                   aria-label={searchPlaceholder}
-                  className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-28 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                  className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-14 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear search"
-                    className="absolute top-1/2 right-20 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    className="absolute top-1/2 right-14 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
-                <SearchLocationFilter
-                  location={locationFilter}
-                  onChange={setLocationFilter}
-                />
-                <SearchApplicationsListModal
-                  open={applicationsModalOpen}
-                  onToggle={() => {
-                    setSearchFocused(false);
-                    setNotifOpen(false);
-                    setApplicationsModalOpen((prev) => !prev);
-                  }}
-                  onClose={() => setApplicationsModalOpen(false)}
-                  hireRequests={hireRequests}
-                  currentUserId={user.uid}
-                  isBusiness={isBusiness}
-                  onAccept={(id) => void handleUpdateHireStatus(id, 'accepted')}
-                  onDecline={(id) => void handleUpdateHireStatus(id, 'declined')}
-                />
                 <SearchNotificationBell
                   open={notifOpen}
                   onToggle={() => {
                     setSearchFocused(false);
-                    setApplicationsModalOpen(false);
                     setNotifOpen((prev) => !prev);
                   }}
                   onClose={() => setNotifOpen(false)}
@@ -1577,8 +1557,21 @@ export default function App() {
                 />
               </div>
 
+              <div className="pointer-events-auto">
+                <SearchMoreMenu
+                  location={locationFilter}
+                  onLocationChange={setLocationFilter}
+                  hireRequests={hireRequests}
+                  currentUserId={user.uid}
+                  isBusiness={isBusiness}
+                  onAccept={(id) => void handleUpdateHireStatus(id, 'accepted')}
+                  onDecline={(id) => void handleUpdateHireStatus(id, 'declined')}
+                />
+              </div>
+            </div>
+
             {!notifOpen && searchFocused && normalizedQuery && matchingTrades.length > 0 && (
-              <div className="mt-2 max-h-56 overflow-y-auto rounded-2xl border border-slate-200 bg-white/98 p-2 shadow-xl backdrop-blur-md">
+              <div className="pointer-events-auto mt-2 w-full max-w-xl max-h-56 overflow-y-auto rounded-2xl border border-slate-200 bg-white/98 p-2 shadow-xl backdrop-blur-md">
                 <ul className="divide-y divide-slate-100">
                   {matchingTrades.map((trade) => (
                     <li key={trade}>
@@ -1599,7 +1592,6 @@ export default function App() {
               </div>
             )}
           </div>
-        </div>
         );
       })()}
 
