@@ -10,6 +10,7 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Navigation,
   Pencil,
   Phone,
   Plus,
@@ -248,6 +249,7 @@ export function GigsView({
   } | null>(null);
   const [mapViewerOpen, setMapViewerOpen] = useState(false);
   const [mapInitialGigId, setMapInitialGigId] = useState<string | null>(null);
+  const [mapAutoNavigate, setMapAutoNavigate] = useState(false);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible =
@@ -769,6 +771,7 @@ export function GigsView({
               type="button"
               onClick={() => {
                 setMapInitialGigId(filteredGigs[0]?.id ?? null);
+                setMapAutoNavigate(false);
                 setMapViewerOpen(true);
               }}
               className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 active:scale-95"
@@ -938,10 +941,11 @@ export function GigsView({
                       type="button"
                       onClick={() => {
                         setMapInitialGigId(gig.id);
+                        setMapAutoNavigate(false);
                         setMapViewerOpen(true);
                       }}
                       aria-label={`View ${gig.title} on map`}
-                      title="View GiG post on map"
+                      title="View or navigate to GiG post on map"
                       className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 active:scale-95"
                     >
                       <MapPin className="h-3 w-3 shrink-0" strokeWidth={2.2} />
@@ -1122,6 +1126,18 @@ export function GigsView({
                             )}
                           </>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMapInitialGigId(gig.id);
+                            setMapAutoNavigate(true);
+                            setMapViewerOpen(true);
+                          }}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white transition hover:bg-slate-800 active:scale-95"
+                        >
+                          <Navigation className="h-3 w-3 text-emerald-400" />
+                          <span>Navigate</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -1732,16 +1748,22 @@ export function GigsView({
         open={mapViewerOpen}
         gigs={filteredGigs}
         initialGigId={mapInitialGigId}
+        autoNavigate={mapAutoNavigate}
         userId={user.uid}
         requests={requests}
         onlineUsers={onlineUsers}
-        onClose={() => setMapViewerOpen(false)}
+        onClose={() => {
+          setMapViewerOpen(false);
+          setMapAutoNavigate(false);
+        }}
         onApplyGig={(g) => {
           setMapViewerOpen(false);
+          setMapAutoNavigate(false);
           handleOpenApply(g);
         }}
         onInspectWaiting={(req, g) => {
           setMapViewerOpen(false);
+          setMapAutoNavigate(false);
           setWaitingRequest({
             requestId: req.id,
             gigId: g.id,

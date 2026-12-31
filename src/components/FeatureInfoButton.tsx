@@ -53,8 +53,8 @@ const FEATURE_INFO: Record<FeatureInfoId, FeatureInfoEntry> = {
     description:
       'Short-term and everyday casual gigs you can apply to or post for quick help.',
     points: [
-      'Expand any card to read the full details, pay, hours, and contact info.',
-      'Tap Map on any card or View GiGs on map to see GiG pins, road distance, and travel time from your location.',
+      'Expand any card to read full details, pay, hours, contact info, or tap Navigate.',
+      'Tap Map on any card or View GiGs on map to see GiG pins, road distance, travel time, and start turn-by-turn navigation to any GiG post on the map.',
       'Apply in one tap and receive real-time notifications when reviewed.',
       'Tap the + button in the search bar to post a new GiG.',
     ],
