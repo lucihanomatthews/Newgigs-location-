@@ -10,6 +10,8 @@ import {
   Compass,
   CornerUpLeft,
   CornerUpRight,
+  Eye,
+  EyeOff,
   Flag,
   ListOrdered,
   Loader2,
@@ -608,6 +610,7 @@ export function GigNavigationMap({
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [hideBars, setHideBars] = useState(false);
 
   // Preload browser speech synthesis voices so a female voice is ready immediately
   useEffect(() => {
@@ -1369,8 +1372,9 @@ export function GigNavigationMap({
       <div ref={mapContainerRef} className="absolute inset-0 h-full w-full" />
 
       {/* Top floating navigation card + exact turn-by-turn road directions */}
-      <div className="pointer-events-none relative z-20 flex items-start justify-between gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] sm:p-4">
-        <div className="pointer-events-auto flex min-w-0 max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md">
+      {!hideBars && (
+        <div className="pointer-events-none relative z-20 flex items-start justify-between gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] sm:p-4">
+          <div className="pointer-events-auto flex min-w-0 max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md">
           <div className="px-3.5 py-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -1636,18 +1640,63 @@ export function GigNavigationMap({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Hide navigation map"
-          title="Hide map"
-          className="pointer-events-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-lg backdrop-blur-md transition hover:bg-white hover:text-slate-900 active:scale-95"
-        >
-          <X className="h-5 w-5" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setHideBars((prev) => !prev)}
+            aria-label={hideBars ? 'Show floating bars' : 'Hide floating bars'}
+            title={hideBars ? 'Show floating bars' : 'Hide floating bars'}
+            className="pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-full border border-slate-200 bg-white/95 px-3.5 text-xs font-semibold text-slate-700 shadow-lg backdrop-blur-md transition hover:bg-white active:scale-95"
+          >
+            {hideBars ? (
+              <>
+                <Eye className="h-4 w-4 text-emerald-700" />
+                <span>Show bars</span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="h-4 w-4 text-slate-500" />
+                <span>Hide bars</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Hide navigation map"
+            title="Hide map"
+            className="pointer-events-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-lg backdrop-blur-md transition hover:bg-white hover:text-slate-900 active:scale-95"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
       </div>
+      )}
+
+      {hideBars && (
+        <div className="pointer-events-none relative z-20 flex items-start justify-between gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] sm:p-4">
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHideBars(false)}
+              className="pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xl backdrop-blur-md transition hover:bg-emerald-700 active:scale-95"
+            >
+              <Eye className="h-4 w-4" />
+              <span>Show navigation bars</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="pointer-events-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-lg backdrop-blur-md transition hover:bg-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Bottom section: separated Zoom bubbles above the bottom action card */}
+      {!hideBars && (
       <div className="pointer-events-none relative z-20 mt-auto flex flex-col gap-3 p-3 pb-[max(0.875rem,env(safe-area-inset-bottom,0px))] sm:p-4">
         <div className="flex justify-end pr-0.5">
           <div className="pointer-events-auto flex flex-col items-center gap-2.5">
@@ -1825,6 +1874,7 @@ export function GigNavigationMap({
           )}
         </div>
       </div>
+      )}
 
       {/* Required-Reason Cancel Navigation Modal */}
       {showCancelModal && (

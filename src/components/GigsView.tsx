@@ -633,7 +633,31 @@ export function GigsView({
     }
   };
 
+  const [hasSeekerProfile, setHasSeekerProfile] = useState(false);
+
+  useEffect(() => {
+    const colRef = collection(db, 'marketListings');
+    const unsub = onSnapshot(colRef, (snap) => {
+      let found = false;
+      snap.docs.forEach((d) => {
+        const raw = d.data();
+        if (raw && raw.type === 'seeker' && (raw.userId === user.uid || raw.user_id === user.uid)) {
+          found = true;
+        }
+      });
+      setHasSeekerProfile(found);
+    });
+    return () => unsub();
+  }, [user.uid]);
+
   const handleOpenApply = (gig: GigListing) => {
+    if (!hasSeekerProfile) {
+      setPopupMessage({
+        title: 'Seeker Profile Required',
+        text: 'You must be on the add a seeker listing list to be able to apply to gigs. Please post your seeker profile first!',
+      });
+      return;
+    }
     setApplyingGig(gig);
     setApplyName(defaults.posterName || user.displayName || '');
     setApplyPhone(defaults.phone || '');

@@ -44,6 +44,7 @@ import { GigRequestPopup } from './components/GigRequestPopup';
 import { LegalTermsModal, type LegalTab } from './components/LegalTermsModal';
 import { HelpAboutModal } from './components/HelpAboutModal';
 import { ShareAppModal } from './components/ShareAppModal';
+import { NewUserOnboardingModal } from './components/NewUserOnboardingModal';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
@@ -149,7 +150,10 @@ export default function App() {
     peerId?: string;
     peerName?: string;
   } | null>(null);
-  const [showIntro, setShowIntro] = useState(() => !isDirectJoinLink());
+  const [showIntro, setShowIntro] = useState(
+    () => !isDirectJoinLink() && !localStorage.getItem('osm_current_auth_user')
+  );
+  const [showOnboardingModal, setShowOnboardingModal] = useState(false);
   const [introClosing, setIntroClosing] = useState(false);
   const [welcomeBackOpen, setWelcomeBackOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
@@ -224,7 +228,20 @@ export default function App() {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
+        setShowIntro(false);
         setActiveTab((prev) => prev ?? 'gigs');
+        getDoc(doc(db, 'users', nextUser.uid))
+          .then((snap) => {
+            if (!active) return;
+            const data = snap.exists() ? snap.data() : null;
+            if (!data?.onboardingCompleted) {
+              setShowOnboardingModal(true);
+            }
+          })
+          .catch(() => {
+            if (!active) return;
+            setShowOnboardingModal(true);
+          });
       }
     });
     return () => {
@@ -1281,6 +1298,29 @@ export default function App() {
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
       />
+
+      {user && (
+        <NewUserOnboardingModal
+          open={showOnboardingModal}
+          user={user}
+          onComplete={(profileType, selectedTrade) => {
+            setShowOnboardingModal(false);
+            if (profileType === 'seeker') {
+              setActiveTab('seekers');
+              setSelectedTrades((prev) => ({ ...prev, seekers: selectedTrade }));
+              setShowAddSeekerModal(true);
+            } else if (profileType === 'service') {
+              setActiveTab('services');
+              setSelectedTrades((prev) => ({ ...prev, services: selectedTrade }));
+              setShowAddServiceModal(true);
+            } else {
+              setActiveTab('business');
+              setSelectedTrades((prev) => ({ ...prev, business: selectedTrade }));
+              setShowAddBusinessModal(true);
+            }
+          }}
+        />
+      )}
 
       {showIntro && (
         <WelcomeSlideshow
