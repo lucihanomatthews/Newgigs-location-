@@ -6,12 +6,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Compass,
   CornerUpLeft,
   CornerUpRight,
   Flag,
   ListOrdered,
   Loader2,
+  LocateFixed,
   MapPin,
   Minus,
   Navigation,
@@ -150,6 +152,30 @@ function formatDistanceLabel(meters: number): string {
     return `${Math.round(m / 10) * 10} m`;
   }
   return `${Math.max(10, Math.round(m / 5) * 5)} m`;
+}
+
+function formatKilosLabel(distanceKm: number): string {
+  const km = Math.max(0, Number(distanceKm) || 0);
+  if (km < 1) {
+    return `${km.toFixed(2)} km`;
+  }
+  return `${km.toFixed(1)} km`;
+}
+
+function formatTravelTimeLabel(durationMin: number): string {
+  const mins = Math.max(1, Math.round(Number(durationMin) || 0));
+  if (mins < 60) {
+    return `${mins} min`;
+  }
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${hrs} hr ${rem} min` : `${hrs} hr`;
+}
+
+function formatEtaTimeLabel(durationMin: number): string {
+  const mins = Math.max(1, Math.round(Number(durationMin) || 0));
+  const eta = new Date(Date.now() + mins * 60_000);
+  return eta.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 function formatBearingCompass(bearing?: number): string {
@@ -315,11 +341,29 @@ async function geocodeAddress(query: string, signal: AbortSignal): Promise<LatLn
       clean
     )}&limit=1&accept-language=en`;
     const res = await fetch(url, { signal });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (Array.isArray(data) && data.length > 0) {
-      const lat = Number(data[0]?.lat);
-      const lng = Number(data[0]?.lon);
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        const lat = Number(data[0]?.lat);
+        const lng = Number(data[0]?.lon);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          return { lat, lng };
+        }
+      }
+    }
+  } catch {
+    if (signal.aborted) return null;
+  }
+
+  // Fallback geocoder via OpenStreetMap Photon
+  try {
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&limit=1&lang=en`;
+    const res = await fetch(photonUrl, { signal });
+    if (res.ok) {
+      const data = await res.json();
+      const coords = data?.features?.[0]?.geometry?.coordinates;
+      const lng = Array.isArray(coords) ? Number(coords[0]) : NaN;
+      const lat = Array.isArray(coords) ? Number(coords[1]) : NaN;
       if (Number.isFinite(lat) && Number.isFinite(lng)) {
         return { lat, lng };
       }
@@ -494,8 +538,10 @@ export function GigNavigationMap({
   const destMarkerRef = useRef<L.Marker | null>(null);
   const routeCasingRef = useRef<L.Polyline | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
+  const routeBadgeMarkerRef = useRef<L.Marker | null>(null);
   const stepFocusMarkerRef = useRef<L.CircleMarker | null>(null);
   const fittedRef = useRef(false);
+  const hasLocalGpsRef = useRef(false);
   const lastRoutedFromRef = useRef<LatLng | null>(null);
   const spokenStartRef = useRef(false);
   const spokenArrivedRef = useRef(false);
@@ -522,8 +568,11 @@ export function GigNavigationMap({
       : null
   );
   const [geocoding, setGeocoding] = useState(true);
-  const [geoStatus, setGeoStatus] = useState<string>('Locating road route…');
+  const [geoStatus, setGeoStatus] = useState<string>('Locating exact GPS & road route…');
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsLocating, setGpsLocating] = useState(false);
   const [navStarted, setNavStarted] = useState(false);
+  const [followUser, setFollowUser] = useState(false);
   const [arrived, setArrived] = useState(false);
   const [routeInfo, setRouteInfo] = useState<{
     distanceKm: number;
@@ -604,15 +653,17 @@ export function GigNavigationMap({
 
   // Sync live remote coordinates pushed by the other party via Supabase realtime
   useEffect(() => {
+    if (role === 'seeker' && hasLocalGpsRef.current) return;
     if (
       typeof request.seekerLat === 'number' &&
       typeof request.seekerLng === 'number'
     ) {
       setSeekerCoords({ lat: request.seekerLat, lng: request.seekerLng });
     }
-  }, [request.seekerLat, request.seekerLng]);
+  }, [request.seekerLat, request.seekerLng, role]);
 
   useEffect(() => {
+    if (role === 'owner' && hasLocalGpsRef.current) return;
     if (
       typeof request.ownerLat === 'number' &&
       typeof request.ownerLng === 'number'
@@ -620,9 +671,9 @@ export function GigNavigationMap({
       setDestCoords({ lat: request.ownerLat, lng: request.ownerLng });
       setGeocoding(false);
     }
-  }, [request.ownerLat, request.ownerLng]);
+  }, [request.ownerLat, request.ownerLng, role]);
 
-  // Geocode GiG owner's address using free OpenStreetMap Nominatim (if live owner GPS isn't available yet)
+  // Geocode GiG owner's address using free OpenStreetMap Nominatim + Photon (if live owner GPS isn't available yet)
   useEffect(() => {
     if (typeof request.ownerLat === 'number' && typeof request.ownerLng === 'number') {
       setGeocoding(false);
@@ -667,56 +718,91 @@ export function GigNavigationMap({
     };
   }, [request.gigAddress, request.gigLocation, request.ownerLat, request.ownerLng]);
 
-  // Watch live GPS on BOTH devices so both user/service and GiG owner see live movement
+  const applyGpsPosition = useCallback(
+    (pos: GeolocationPosition) => {
+      const next: LatLng = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+      };
+      hasLocalGpsRef.current = true;
+      setGpsError(null);
+      setGpsLocating(false);
+
+      if (role === 'seeker') {
+        setSeekerCoords(next);
+        setGeoStatus('Navigating from your exact location');
+      } else {
+        setDestCoords(next);
+        setGeocoding(false);
+      }
+
+      const now = Date.now();
+      const prevSaved = lastSavedGpsRef.current.coords;
+      const movedKm = prevSaved ? haversineKm(prevSaved, next) : 999;
+
+      // Share movement in real time whenever user moves >= 6m or every 2.5 seconds
+      if (movedKm >= 0.006 || now - lastSavedGpsRef.current.time > 2500) {
+        lastSavedGpsRef.current = { time: now, coords: next };
+        const patch =
+          role === 'seeker'
+            ? { seekerLat: next.lat, seekerLng: next.lng, updatedAt: new Date().toISOString() }
+            : { ownerLat: next.lat, ownerLng: next.lng, updatedAt: new Date().toISOString() };
+        void setDoc(doc(db, 'marketRequests', request.id), patch, { merge: true }).catch(
+          () => {}
+        );
+      }
+    },
+    [role, request.id]
+  );
+
+  const requestExactGpsNow = useCallback(() => {
+    if (!navigator.geolocation) {
+      setGpsError('Location services are unavailable on this device.');
+      return;
+    }
+    setGpsLocating(true);
+    setGpsError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => applyGpsPosition(pos),
+      (err) => {
+        setGpsLocating(false);
+        const msg =
+          err?.code === 1
+            ? 'Allow location access to navigate from your exact position.'
+            : 'Could not lock exact GPS yet. Tap retry outside or near a window.';
+        setGpsError(msg);
+        if (role === 'seeker') {
+          setGeoStatus('Enable GPS to start exact road directions');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  }, [applyGpsPosition, role]);
+
+  // Grab immediate exact location & watch live GPS on BOTH devices
   useEffect(() => {
     if (!navigator.geolocation) {
       if (role === 'seeker') {
         setGeoStatus('Location services unavailable on this device');
+        setGpsError('Location services unavailable on this device.');
       }
       return;
     }
 
+    requestExactGpsNow();
+
     const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const next: LatLng = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        };
-
-        if (role === 'seeker') {
-          setSeekerCoords(next);
-          setGeoStatus('Live GPS movement active');
-        } else {
-          setDestCoords(next);
-          setGeocoding(false);
-        }
-
-        const now = Date.now();
-        const prevSaved = lastSavedGpsRef.current.coords;
-        const movedKm = prevSaved ? haversineKm(prevSaved, next) : 999;
-
-        // Share movement in real time whenever user moves >= 8m or every 2.5 seconds
-        if (movedKm >= 0.008 || now - lastSavedGpsRef.current.time > 2500) {
-          lastSavedGpsRef.current = { time: now, coords: next };
-          const patch =
-            role === 'seeker'
-              ? { seekerLat: next.lat, seekerLng: next.lng, updatedAt: new Date().toISOString() }
-              : { ownerLat: next.lat, ownerLng: next.lng, updatedAt: new Date().toISOString() };
-          void setDoc(doc(db, 'marketRequests', request.id), patch, { merge: true }).catch(
-            () => {}
-          );
-        }
-      },
+      (pos) => applyGpsPosition(pos),
       () => {
-        if (role === 'seeker') {
-          setGeoStatus('Enable GPS so both sides see live movement');
+        if (role === 'seeker' && !hasLocalGpsRef.current) {
+          setGeoStatus('Enable GPS so road directions start from your exact location');
         }
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 2000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 1500 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [role, request.id]);
+  }, [role, requestExactGpsNow, applyGpsPosition]);
 
   // Initialize Leaflet map with free OpenStreetMap tiles (no default top-right zoom control)
   useEffect(() => {
@@ -736,6 +822,10 @@ export function GigNavigationMap({
       attribution: '&copy; OpenStreetMap',
     }).addTo(map);
 
+    map.on('dragstart', () => {
+      setFollowUser(false);
+    });
+
     mapRef.current = map;
 
     window.setTimeout(() => {
@@ -749,6 +839,7 @@ export function GigNavigationMap({
       destMarkerRef.current = null;
       routeCasingRef.current = null;
       routeLineRef.current = null;
+      routeBadgeMarkerRef.current = null;
       stepFocusMarkerRef.current = null;
       fittedRef.current = false;
       lastRoutedFromRef.current = null;
@@ -777,16 +868,20 @@ export function GigNavigationMap({
     if (seekerCoords) {
       if (!seekerMarkerRef.current) {
         seekerMarkerRef.current = L.marker([seekerCoords.lat, seekerCoords.lng], {
-          icon: makeDivIcon('#2563eb', 'S', true),
+          icon: makeDivIcon('#2563eb', role === 'seeker' ? 'You' : 'S', true),
         })
           .bindPopup(
             role === 'seeker'
-              ? 'Your live location'
+              ? 'Your exact location (Start)'
               : `${escapeHtml(request.applicantName)} (moving)`
           )
           .addTo(map);
       } else {
         seekerMarkerRef.current.setLatLng([seekerCoords.lat, seekerCoords.lng]);
+      }
+
+      if (followUser && role === 'seeker') {
+        map.panTo([seekerCoords.lat, seekerCoords.lng], { animate: true, duration: 0.55 });
       }
     }
 
@@ -796,9 +891,9 @@ export function GigNavigationMap({
         announceArrived();
       }
 
-      // Refresh road route when first available, retried manually, or after moving >= 25m
+      // Refresh road route when first available, retried manually, or after moving >= 20m
       const prevFrom = lastRoutedFromRef.current;
-      const shouldReroute = !prevFrom || haversineKm(prevFrom, seekerCoords) >= 0.025;
+      const shouldReroute = !prevFrom || haversineKm(prevFrom, seekerCoords) >= 0.02;
 
       if (shouldReroute) {
         lastRoutedFromRef.current = seekerCoords;
@@ -827,9 +922,8 @@ export function GigNavigationMap({
                 : 'Showing direct route (road routing unavailable)'
           );
 
-          if (!spokenStartRef.current && res.distanceKm > ARRIVAL_RADIUS_KM && role === 'seeker') {
+          if (!spokenStartRef.current && res.distanceKm > ARRIVAL_RADIUS_KM && role === 'seeker' && navStarted) {
             spokenStartRef.current = true;
-            setNavStarted(true);
             if (!voiceMuted) {
               speakOnce(
                 computedNextStep
@@ -852,7 +946,16 @@ export function GigNavigationMap({
             speakOnce(computedNextStep);
           }
 
-          const latLngs = res.coords.map((c) => [c.lat, c.lng] as [number, number]);
+          // Ensure route polyline visually anchors right at exact start GPS -> road -> destination
+          const routePoints: LatLng[] = [...res.coords];
+          if (haversineKm(seekerCoords, routePoints[0]) > 0.004) {
+            routePoints.unshift(seekerCoords);
+          }
+          if (haversineKm(destCoords, routePoints[routePoints.length - 1]) > 0.004) {
+            routePoints.push(destCoords);
+          }
+          const latLngs = routePoints.map((c) => [c.lat, c.lng] as [number, number]);
+
           if (routeCasingRef.current) {
             routeCasingRef.current.setLatLngs(latLngs);
             routeCasingRef.current.setStyle({
@@ -884,10 +987,39 @@ export function GigNavigationMap({
             }).addTo(mapRef.current);
           }
 
+          // Display Time & Kilometers badge directly along the middle of the road line on the map
+          const midPt = routePoints[Math.floor(routePoints.length / 2)] || seekerCoords;
+          const timeLabel = formatTravelTimeLabel(res.durationMin);
+          const kilosLabel = formatKilosLabel(res.distanceKm);
+          const badgeIcon = L.divIcon({
+            className: '',
+            html: `<div style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:4px 9px;border-radius:9999px;background:#0f172a;color:#ffffff;border:2px solid #10b981;box-shadow:0 4px 12px rgba(15,23,42,0.32);font-size:11px;font-weight:700;transform:translate(-50%,-50%);">
+              <span>${escapeHtml(timeLabel)}</span>
+              <span style="opacity:0.65;">·</span>
+              <span style="color:#6ee7b7;">${escapeHtml(kilosLabel)}</span>
+            </div>`,
+            iconSize: [0, 0],
+            iconAnchor: [0, 0],
+          });
+
+          if (routeBadgeMarkerRef.current) {
+            routeBadgeMarkerRef.current.setLatLng([midPt.lat, midPt.lng]);
+            routeBadgeMarkerRef.current.setIcon(badgeIcon);
+          } else {
+            routeBadgeMarkerRef.current = L.marker([midPt.lat, midPt.lng], {
+              icon: badgeIcon,
+              interactive: false,
+            }).addTo(mapRef.current);
+          }
+
           if (!fittedRef.current) {
             fittedRef.current = true;
-            const bounds = L.latLngBounds(latLngs);
-            mapRef.current.fitBounds(bounds, { padding: [80, 90] });
+            if (followUser && role === 'seeker') {
+              mapRef.current.setView([seekerCoords.lat, seekerCoords.lng], 17);
+            } else {
+              const bounds = L.latLngBounds(latLngs);
+              mapRef.current.fitBounds(bounds, { padding: [80, 90] });
+            }
           }
         });
 
@@ -910,6 +1042,7 @@ export function GigNavigationMap({
     role,
     routeAttemptKey,
     navStarted,
+    followUser,
     voiceMuted,
     announceStart,
     announceArrived,
@@ -926,6 +1059,7 @@ export function GigNavigationMap({
   const handleRecenter = () => {
     const map = mapRef.current;
     if (!map) return;
+    setFollowUser(false);
     if (seekerCoords && destCoords) {
       const bounds = L.latLngBounds([
         [seekerCoords.lat, seekerCoords.lng],
@@ -939,8 +1073,19 @@ export function GigNavigationMap({
     }
   };
 
+  const handleFollowMyLocation = () => {
+    requestExactGpsNow();
+    setFollowUser(true);
+    const map = mapRef.current;
+    if (map && seekerCoords) {
+      map.flyTo([seekerCoords.lat, seekerCoords.lng], 17, { duration: 0.65 });
+    }
+  };
+
   const handleStartNavigation = () => {
+    requestExactGpsNow();
     setNavStarted(true);
+    setFollowUser(true);
     spokenStartRef.current = true;
     const firstTurn = routeInfo?.nextStep;
     if (!voiceMuted) {
@@ -949,7 +1094,12 @@ export function GigNavigationMap({
         lastSpokenStepInstructionRef.current = firstTurn;
       }
     }
-    handleRecenter();
+    const map = mapRef.current;
+    if (map && seekerCoords) {
+      map.flyTo([seekerCoords.lat, seekerCoords.lng], 17, { duration: 0.7 });
+    } else {
+      handleRecenter();
+    }
   };
 
   const handleRetryRoadRoute = () => {
@@ -1186,27 +1336,73 @@ export function GigNavigationMap({
               </p>
             )}
 
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-              {routeInfo ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-800">
-                  {routeInfo.distanceKm < 1
-                    ? `${Math.round(routeInfo.distanceKm * 1000)} m`
-                    : `${routeInfo.distanceKm.toFixed(1)} km`}{' '}
-                  · {routeInfo.durationMin} min
-                </span>
-              ) : geocoding || routingNow ? (
-                <span className="inline-flex items-center gap-1 text-slate-500">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  Finding road route…
-                </span>
-              ) : (
-                <span className="text-slate-500">{geoStatus}</span>
-              )}
+            {routeInfo ? (
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                  <Clock className="h-4 w-4 shrink-0 text-emerald-700" strokeWidth={2.2} />
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-semibold tracking-wide text-slate-400 uppercase">
+                      Est. Time
+                    </p>
+                    <p className="text-xs font-extrabold leading-tight text-slate-900">
+                      {formatTravelTimeLabel(routeInfo.durationMin)}
+                    </p>
+                    <p className="text-[10px] font-medium text-slate-500">
+                      Arrive ~{formatEtaTimeLabel(routeInfo.durationMin)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                  <Navigation className="h-4 w-4 shrink-0 text-blue-600" strokeWidth={2.2} />
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-semibold tracking-wide text-slate-400 uppercase">
+                      Distance
+                    </p>
+                    <p className="text-xs font-extrabold leading-tight text-slate-900">
+                      {formatKilosLabel(routeInfo.distanceKm)}
+                    </p>
+                    <p className="text-[10px] font-medium text-slate-500">
+                      {routeInfo.isRoadRoute ? 'Exact road route' : 'Direct estimate'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px]">
+                {geocoding || routingNow || gpsLocating ? (
+                  <span className="inline-flex items-center gap-1.5 text-slate-600">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                    <span>{gpsLocating ? 'Locking your exact GPS location…' : 'Finding road route, time & km…'}</span>
+                  </span>
+                ) : (
+                  <span className="text-slate-600">{gpsError || geoStatus}</span>
+                )}
+              </div>
+            )}
 
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                {arrived ? 'Arrived' : seekerCoords ? 'Live GPS' : 'Waiting for GPS'}
+                {arrived
+                  ? 'Arrived'
+                  : seekerCoords
+                    ? role === 'seeker'
+                      ? 'From your exact location'
+                      : 'Seeker live GPS'
+                    : 'Waiting for exact GPS'}
               </span>
+
+              {!seekerCoords && role === 'seeker' && (
+                <button
+                  type="button"
+                  onClick={requestExactGpsNow}
+                  disabled={gpsLocating}
+                  className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                >
+                  <LocateFixed className="h-3 w-3" />
+                  <span>{gpsLocating ? 'Locating…' : 'Use exact GPS'}</span>
+                </button>
+              )}
 
               {routeSteps.length > 0 && (
                 <button
@@ -1359,17 +1555,40 @@ export function GigNavigationMap({
                   ? request.posterName || request.gigTitle
                   : request.applicantName}
               </p>
+              {routeInfo && (
+                <p className="mt-0.5 text-[11px] font-semibold text-emerald-700">
+                  {formatTravelTimeLabel(routeInfo.durationMin)} · {formatKilosLabel(routeInfo.distanceKm)}
+                </p>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={handleRecenter}
-              aria-label="Recenter map"
-              title="Recenter map"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              <Compass className="h-3.5 w-3.5" />
-              <span>Recenter</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {role === 'seeker' && (
+                <button
+                  type="button"
+                  onClick={handleFollowMyLocation}
+                  aria-label="Follow my exact location"
+                  title="Follow my exact location"
+                  className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                    followUser
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <LocateFixed className="h-3.5 w-3.5" />
+                  <span>{followUser ? 'Following' : 'My location'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRecenter}
+                aria-label="Show full road route"
+                title="Show full road route"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                <Compass className="h-3.5 w-3.5" />
+                <span>Full route</span>
+              </button>
+            </div>
           </div>
 
           {role === 'seeker' && !seekerDoneBanner && !navStarted && (
