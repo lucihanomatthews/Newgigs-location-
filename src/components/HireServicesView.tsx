@@ -15,6 +15,7 @@ import {
   Plus,
   Save,
   Send,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import {
   matchesLocationFilter,
   type LocationFilterValue,
 } from './LocationFilterDropdown';
+import type { UserRatingsMap } from '../hooks/useUserRatings';
 
 export interface HireServiceListing {
   id: string;
@@ -82,6 +84,7 @@ interface HireServicesViewProps {
   onOpenCreateModal: () => void;
   onModalOpenChange?: (open: boolean) => void;
   onlineUsers?: Record<string, boolean>;
+  userRatings?: UserRatingsMap;
 }
 
 const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => ({
@@ -189,6 +192,7 @@ export function HireServicesView({
   onOpenCreateModal,
   onModalOpenChange,
   onlineUsers = {},
+  userRatings = {},
 }: HireServicesViewProps) {
   const [services, setServices] = useState<HireServiceListing[]>([]);
   const [loading, setLoading] = useState(true);
@@ -582,6 +586,20 @@ export function HireServicesView({
                         <p className="truncate text-[11px] text-slate-500">
                           {metaParts.join(' · ')}
                         </p>
+                      )}
+                      {service.userId && userRatings[service.userId] && (
+                        <div
+                          aria-label={`Rated ${userRatings[service.userId].avg} out of 5 stars from ${userRatings[service.userId].count} review${userRatings[service.userId].count > 1 ? 's' : ''}`}
+                          className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                        >
+                          <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
+                          <span className="tabular-nums">
+                            {userRatings[service.userId].avg.toFixed(1)}
+                          </span>
+                          <span className="font-normal text-amber-700/80 tabular-nums">
+                            ({userRatings[service.userId].count})
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>

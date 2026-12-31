@@ -14,6 +14,7 @@ import {
   Plus,
   Save,
   Send,
+  Star,
   Trash2,
   Users,
   X,
@@ -36,6 +37,7 @@ import {
   type LocationFilterValue,
 } from './LocationFilterDropdown';
 import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
+import type { UserRatingsMap } from '../hooks/useUserRatings';
 
 export type SeekerGoal = 'gigs' | 'employment' | 'both';
 
@@ -82,6 +84,7 @@ interface SeekersViewProps {
   onClearCategory?: () => void;
   locationFilter?: LocationFilterValue;
   onlineUsers?: Record<string, boolean>;
+  userRatings?: UserRatingsMap;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
@@ -198,6 +201,7 @@ export function SeekersView({
   onClearCategory,
   locationFilter,
   onlineUsers = {},
+  userRatings = {},
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
@@ -584,6 +588,20 @@ export function SeekersView({
                         <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500">
                           {metaParts.join(' · ')}
                         </p>
+                      )}
+                      {seeker.userId && userRatings[seeker.userId] && (
+                        <div
+                          aria-label={`Rated ${userRatings[seeker.userId].avg} out of 5 stars from ${userRatings[seeker.userId].count} review${userRatings[seeker.userId].count > 1 ? 's' : ''}`}
+                          className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                        >
+                          <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
+                          <span className="tabular-nums">
+                            {userRatings[seeker.userId].avg.toFixed(1)}
+                          </span>
+                          <span className="font-normal text-amber-700/80 tabular-nums">
+                            ({userRatings[seeker.userId].count})
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>

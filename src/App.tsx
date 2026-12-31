@@ -49,6 +49,7 @@ import {
   usePresenceHeartbeat,
 } from './hooks/usePresence';
 import { useNotifications } from './hooks/useNotifications';
+import { useUserRatings } from './hooks/useUserRatings';
 import {
   isBellSoundEnabled,
   isClickSoundEnabled,
@@ -113,6 +114,7 @@ export default function App() {
 
   usePresenceHeartbeat(user);
   const onlineUsers = useOnlineUsersMap(Boolean(user));
+  const userRatings = useUserRatings(Boolean(user));
   const { notifications, unreadCount, markAllRead, clearAll } = useNotifications(user);
 
   useEffect(() => {
@@ -388,6 +390,7 @@ export default function App() {
             onOpenCreateModal={() => setShowAddSeekerModal(true)}
             onModalOpenChange={setSeekerModalOpen}
             onlineUsers={onlineUsers}
+            userRatings={userRatings}
           />
         )}
         {user && activeTab === 'vacancies' && (
@@ -420,6 +423,7 @@ export default function App() {
             onOpenCreateModal={() => setShowAddServiceModal(true)}
             onModalOpenChange={setServiceModalOpen}
             onlineUsers={onlineUsers}
+            userRatings={userRatings}
           />
         )}
         {user && activeTab === 'gigs' && (

@@ -526,6 +526,8 @@ export function GigsView({
         type: 'gig_application',
         gigId: applyingGig.id,
         gigTitle: applyingGig.title,
+        gigAddress: applyingGig.address || '',
+        gigLocation: applyingGig.location || '',
         posterName: applyingGig.posterName,
         ownerId: applyingGig.userId,
         buyerId: user.uid,
@@ -562,22 +564,28 @@ export function GigsView({
   const handleOwnerDecision = async (req: GigApplicationRequest, status: 'approved' | 'rejected') => {
     setDecisionBusyId(req.id);
     try {
+      const targetGig = gigs.find((g) => g.id === req.gigId);
+      const updates: Record<string, any> = {
+        status,
+        ownerDismissed: true,
+        updatedAt: new Date().toISOString(),
+      };
+      if (status === 'approved') {
+        updates.navigationActive = true;
+        updates.gigAddress = req.gigAddress || targetGig?.address || '';
+        updates.gigLocation = req.gigLocation || targetGig?.location || '';
+      }
       await setDoc(
         doc(db, 'marketRequests', req.id),
-        {
-          status,
-          ownerDismissed: true,
-          updatedAt: new Date().toISOString(),
-        },
+        updates,
         { merge: true }
       );
-      setPopupMessage({
-        title: status === 'approved' ? 'Approved' : 'Rejected',
-        text:
-          status === 'approved'
-            ? `${req.applicantName}'s request was approved.`
-            : `${req.applicantName}'s request was rejected.`,
-      });
+      if (status !== 'approved') {
+        setPopupMessage({
+          title: 'Rejected',
+          text: `${req.applicantName}'s request was rejected.`,
+        });
+      }
     } finally {
       setDecisionBusyId(null);
     }

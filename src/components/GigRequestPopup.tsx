@@ -3,7 +3,9 @@ import {
   Check,
   Loader2,
   Mail,
+  Navigation,
   Phone,
+  Star,
   UserCheck,
   X,
   XCircle,
@@ -12,16 +14,20 @@ import {
   collection,
   db,
   doc,
+  getDoc,
   onSnapshot,
   setDoc,
   type AppAuthUser,
 } from '../lib/supabaseData';
+import { GigNavigationMap } from './GigNavigationMap';
 
 export interface GigApplicationRequest {
   id: string;
   type: 'gig_application' | 'vacancy_application';
   gigId: string;
   gigTitle: string;
+  gigAddress?: string;
+  gigLocation?: string;
   posterName: string;
   ownerId: string;
   buyerId: string;
@@ -32,6 +38,13 @@ export interface GigApplicationRequest {
   status: 'pending' | 'approved' | 'rejected';
   ownerDismissed?: boolean;
   applicantNotifiedStatus?: 'approved' | 'rejected' | '';
+  navigationActive?: boolean;
+  seekerLat?: number;
+  seekerLng?: number;
+  gigCompleted?: boolean;
+  rating?: number;
+  ratingComment?: string;
+  ratedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -53,6 +66,8 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
         : reqType === 'vacancy_application'
           ? 'Permanent Vacancy'
           : 'GiG',
+    gigAddress: typeof raw.gigAddress === 'string' ? raw.gigAddress : '',
+    gigLocation: typeof raw.gigLocation === 'string' ? raw.gigLocation : '',
     posterName: typeof raw.posterName === 'string' ? raw.posterName : '',
     ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : (typeof raw.owner_id === 'string' ? raw.owner_id : ''),
     buyerId: typeof raw.buyerId === 'string' ? raw.buyerId : (typeof raw.buyer_id === 'string' ? raw.buyer_id : ''),
@@ -66,6 +81,13 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
       raw.applicantNotifiedStatus === 'approved' || raw.applicantNotifiedStatus === 'rejected'
         ? raw.applicantNotifiedStatus
         : '',
+    navigationActive: raw.navigationActive === undefined ? undefined : Boolean(raw.navigationActive),
+    seekerLat: typeof raw.seekerLat === 'number' && Number.isFinite(raw.seekerLat) ? raw.seekerLat : undefined,
+    seekerLng: typeof raw.seekerLng === 'number' && Number.isFinite(raw.seekerLng) ? raw.seekerLng : undefined,
+    gigCompleted: Boolean(raw.gigCompleted),
+    rating: typeof raw.rating === 'number' && Number.isFinite(raw.rating) ? raw.rating : undefined,
+    ratingComment: typeof raw.ratingComment === 'string' ? raw.ratingComment : '',
+    ratedAt: typeof raw.ratedAt === 'string' ? raw.ratedAt : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };
@@ -78,6 +100,17 @@ interface GigRequestPopupProps {
 export function GigRequestPopup({ user }: GigRequestPopupProps) {
   const [incomingRequest, setIncomingRequest] = useState<GigApplicationRequest | null>(null);
   const [applicantOutcome, setApplicantOutcome] = useState<GigApplicationRequest | null>(null);
+  const [activeNavRequest, setActiveNavRequest] = useState<{
+    req: GigApplicationRequest;
+    role: 'seeker' | 'owner';
+  } | null>(null);
+  const [minimizedNavIds, setMinimizedNavIds] = useState<Record<string, boolean>>({});
+  const [thankYouModal, setThankYouModal] = useState<{
+    stars: number;
+    applicantName: string;
+    gigTitle: string;
+  } | null>(null);
+  const [seekerRatedNotice, setSeekerRatedNotice] = useState<GigApplicationRequest | null>(null);
   const [busyAction, setBusyAction] = useState<'approved' | 'rejected' | 'dismiss' | null>(null);
   const [resultNotice, setResultNotice] = useState<{ title: string; text: string } | null>(null);
   const [localDismissedIds, setLocalDismissedIds] = useState<Record<string, boolean>>({});
@@ -94,10 +127,13 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     const unsub = onSnapshot(reqCol, (snap) => {
       const pendingForOwner: GigApplicationRequest[] = [];
       const outcomesForApplicant: GigApplicationRequest[] = [];
+      const activeNavCandidates: Array<{ req: GigApplicationRequest; role: 'seeker' | 'owner' }> = [];
+      const ratedForSeeker: GigApplicationRequest[] = [];
 
       snap.docs.forEach((d) => {
         const mapped = mapDocToGigRequest(d.id, d.data());
         if (!mapped) return;
+
         if (
           mapped.ownerId === user.uid &&
           mapped.status === 'pending' &&
@@ -106,13 +142,43 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         ) {
           pendingForOwner.push(mapped);
         }
+
+        // Only show plain approval/rejection alert for vacancy applications
+        // (approved gig applications immediately launch the full-screen navigation map!)
         if (
           mapped.buyerId === user.uid &&
           (mapped.status === 'approved' || mapped.status === 'rejected') &&
           mapped.applicantNotifiedStatus !== mapped.status &&
-          !localDismissedIds[`outcome_${mapped.id}_${mapped.status}`]
+          !localDismissedIds[`outcome_${mapped.id}_${mapped.status}`] &&
+          !(mapped.type === 'gig_application' && mapped.status === 'approved')
         ) {
           outcomesForApplicant.push(mapped);
+        }
+
+        // Active full-screen GiG navigation map for both accepted seeker and GiG owner
+        if (
+          mapped.type === 'gig_application' &&
+          mapped.status === 'approved' &&
+          !mapped.ratedAt &&
+          mapped.navigationActive !== false
+        ) {
+          if (mapped.buyerId === user.uid) {
+            activeNavCandidates.push({ req: mapped, role: 'seeker' });
+          } else if (mapped.ownerId === user.uid) {
+            activeNavCandidates.push({ req: mapped, role: 'owner' });
+          }
+        }
+
+        // Notify seeker when they receive a star rating
+        if (
+          mapped.type === 'gig_application' &&
+          mapped.buyerId === user.uid &&
+          mapped.ratedAt &&
+          typeof mapped.rating === 'number' &&
+          mapped.rating >= 1 &&
+          !localDismissedIds[`rated_${mapped.id}`]
+        ) {
+          ratedForSeeker.push(mapped);
         }
       });
 
@@ -126,9 +192,21 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         const tb = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
         return tb - ta;
       });
+      activeNavCandidates.sort((a, b) => {
+        const ta = a.req.updatedAt ? new Date(a.req.updatedAt).getTime() : 0;
+        const tb = b.req.updatedAt ? new Date(b.req.updatedAt).getTime() : 0;
+        return tb - ta;
+      });
+      ratedForSeeker.sort((a, b) => {
+        const ta = a.ratedAt ? new Date(a.ratedAt).getTime() : 0;
+        const tb = b.ratedAt ? new Date(b.ratedAt).getTime() : 0;
+        return tb - ta;
+      });
 
       setIncomingRequest(pendingForOwner[0] || null);
       setApplicantOutcome(outcomesForApplicant[0] || null);
+      setActiveNavRequest(activeNavCandidates[0] || null);
+      setSeekerRatedNotice(ratedForSeeker[0] || null);
     });
 
     return () => unsub();
@@ -139,23 +217,49 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     setBusyAction(decision);
     setErrorText(null);
     try {
+      const updates: Record<string, any> = {
+        status: decision,
+        ownerDismissed: true,
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (decision === 'approved' && incomingRequest.type === 'gig_application') {
+        let gigAddress = incomingRequest.gigAddress || '';
+        let gigLocation = incomingRequest.gigLocation || '';
+        if ((!gigAddress && !gigLocation) && incomingRequest.gigId) {
+          try {
+            const gigSnap = await getDoc(doc(db, 'marketListings', incomingRequest.gigId));
+            if (gigSnap.exists()) {
+              const raw = gigSnap.data();
+              if (typeof raw?.address === 'string') gigAddress = raw.address;
+              if (typeof raw?.location === 'string') gigLocation = raw.location;
+            }
+          } catch {
+            // Continue even if listing lookup fails
+          }
+        }
+        updates.gigAddress = gigAddress;
+        updates.gigLocation = gigLocation;
+        updates.navigationActive = true;
+      }
+
       await setDoc(
         doc(db, 'marketRequests', incomingRequest.id),
-        {
-          status: decision,
-          ownerDismissed: true,
-          updatedAt: new Date().toISOString(),
-        },
+        updates,
         { merge: true }
       );
       setLocalDismissedIds((prev) => ({ ...prev, [incomingRequest.id]: true }));
-      setResultNotice({
-        title: decision === 'approved' ? 'Approved' : 'Rejected',
-        text:
-          decision === 'approved'
-            ? `${incomingRequest.applicantName}'s application for "${incomingRequest.gigTitle}" was approved.`
-            : `${incomingRequest.applicantName}'s application for "${incomingRequest.gigTitle}" was rejected.`,
-      });
+      if (decision === 'approved' && incomingRequest.type === 'gig_application') {
+        setMinimizedNavIds((prev) => ({ ...prev, [incomingRequest.id]: false }));
+      } else {
+        setResultNotice({
+          title: decision === 'approved' ? 'Approved' : 'Rejected',
+          text:
+            decision === 'approved'
+              ? `${incomingRequest.applicantName}'s application for "${incomingRequest.gigTitle}" was approved.`
+              : `${incomingRequest.applicantName}'s application for "${incomingRequest.gigTitle}" was rejected.`,
+        });
+      }
       setIncomingRequest(null);
     } catch (err: any) {
       setErrorText(err?.message || 'Could not update application.');
@@ -200,6 +304,65 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     }
   };
 
+  const handleAckSeekerRated = () => {
+    if (!seekerRatedNotice) return;
+    setLocalDismissedIds((prev) => ({ ...prev, [`rated_${seekerRatedNotice.id}`]: true }));
+    setSeekerRatedNotice(null);
+  };
+
+  // Thank-you modal for GiG owner after leaving a star rating
+  if (thankYouModal) {
+    return (
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="thank-you-rating-title"
+        onClick={() => setThankYouModal(null)}
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+        >
+          <div className="mx-auto flex items-center justify-center gap-1">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <Star
+                key={n}
+                className={`h-6 w-6 ${
+                  n <= thankYouModal.stars
+                    ? 'fill-amber-400 text-amber-400'
+                    : 'text-slate-200'
+                }`}
+              />
+            ))}
+          </div>
+          <h3
+            id="thank-you-rating-title"
+            className="font-display mt-3.5 text-lg font-bold text-slate-900"
+          >
+            Thank you!
+          </h3>
+          <p className="mt-1.5 break-words text-xs leading-relaxed text-slate-600">
+            Thank you for giving{' '}
+            <span className="font-semibold text-slate-900">
+              {thankYouModal.applicantName}
+            </span>{' '}
+            a {thankYouModal.stars}-star rating and for using{' '}
+            <span className="font-semibold text-emerald-700">Casually</span>.
+          </p>
+          <button
+            type="button"
+            onClick={() => setThankYouModal(null)}
+            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Incoming application pop-up for GiG/Vacancy owner
   if (incomingRequest) {
     return (
       <div
@@ -307,6 +470,96 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
               </button>
             </div>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Full-screen live navigation map when a GiG apply request is accepted
+  if (activeNavRequest) {
+    const isMinimized = Boolean(minimizedNavIds[activeNavRequest.req.id]);
+    if (!isMinimized) {
+      return (
+        <GigNavigationMap
+          request={activeNavRequest.req}
+          role={activeNavRequest.role}
+          onClose={() =>
+            setMinimizedNavIds((prev) => ({
+              ...prev,
+              [activeNavRequest.req.id]: true,
+            }))
+          }
+          onRated={(stars, applicantName, gigTitle) => {
+            setThankYouModal({ stars, applicantName, gigTitle });
+          }}
+        />
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          setMinimizedNavIds((prev) => ({
+            ...prev,
+            [activeNavRequest.req.id]: false,
+          }))
+        }
+        className="fixed right-3 bottom-20 z-40 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition hover:bg-emerald-700 active:scale-95 sm:right-5"
+      >
+        <Navigation className="h-3.5 w-3.5" />
+        <span>
+          {activeNavRequest.role === 'owner' && activeNavRequest.req.gigCompleted
+            ? 'Rate Seeker'
+            : 'Open GiG Map'}
+        </span>
+      </button>
+    );
+  }
+
+  // Seeker receives star rating confirmation pop-up
+  if (seekerRatedNotice && seekerRatedNotice.rating) {
+    return (
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        onClick={handleAckSeekerRated}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+        >
+          <div className="mx-auto flex items-center justify-center gap-1">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <Star
+                key={n}
+                className={`h-6 w-6 ${
+                  n <= (seekerRatedNotice.rating || 0)
+                    ? 'fill-amber-400 text-amber-400'
+                    : 'text-slate-200'
+                }`}
+              />
+            ))}
+          </div>
+          <h3 className="font-display mt-3.5 text-lg font-bold text-slate-900">
+            You received {seekerRatedNotice.rating} star
+            {seekerRatedNotice.rating > 1 ? 's' : ''}!
+          </h3>
+          <p className="mt-1.5 break-words text-xs leading-relaxed text-slate-600">
+            Your new rating for{' '}
+            <span className="font-semibold text-slate-900">
+              {seekerRatedNotice.gigTitle}
+            </span>{' '}
+            is now showing on your Seekers and Hire Services listings.
+          </p>
+          <button
+            type="button"
+            onClick={handleAckSeekerRated}
+            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+          >
+            OK
+          </button>
         </div>
       </div>
     );
