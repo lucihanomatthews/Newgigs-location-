@@ -38,6 +38,7 @@ import {
   type LocationFilterValue,
 } from './components/LocationFilterDropdown';
 import { FeatureInfoButton } from './components/FeatureInfoButton';
+import { WelcomeSlideshow } from './components/WelcomeSlideshow';
 import {
   NotificationBellButton,
   NotificationPopover,
@@ -106,6 +107,8 @@ export default function App() {
   const [clickSoundOn, setClickSoundOn] = useState<boolean>(() => isClickSoundEnabled());
   const [bellSoundOn, setBellSoundOn] = useState<boolean>(() => isBellSoundEnabled());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [showIntro, setShowIntro] = useState(true);
+  const [introClosing, setIntroClosing] = useState(false);
   const anyModalOpen = serviceModalOpen || gigModalOpen || vacancyModalOpen || seekerModalOpen;
 
   usePresenceHeartbeat(user);
@@ -236,7 +239,9 @@ export default function App() {
     }
   };
 
-  if (!authReady) {
+  const introVisible = showIntro && !introClosing;
+
+  if (!authReady && !showIntro) {
     return (
       <div className="relative flex min-h-dvh items-center justify-center bg-slate-100 text-xs font-medium text-slate-600">
         <ToolsWallpaper />
@@ -567,7 +572,13 @@ export default function App() {
         )}
         {(!user || activeTab === null) &&
           (!user ? (
-            <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
+            <div
+              className={`w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px] transition-all duration-700 ease-out ${
+                introVisible
+                  ? 'translate-y-5 scale-[0.96] opacity-0'
+                  : 'translate-y-0 scale-100 opacity-100'
+              }`}
+            >
               <form onSubmit={handleSubmit} className="space-y-2.5">
                 <div className="mb-1 text-center">
                   <span className="font-display text-lg font-extrabold tracking-tight text-black">
@@ -770,6 +781,16 @@ export default function App() {
       )}
 
       {user && <GigRequestPopup user={user} />}
+
+      {showIntro && (
+        <WelcomeSlideshow
+          onStartClose={() => setIntroClosing(true)}
+          onClose={() => {
+            setShowIntro(false);
+            setIntroClosing(false);
+          }}
+        />
+      )}
     </div>
   );
 }
