@@ -9,7 +9,6 @@ import {
   Globe,
   Loader2,
   Mail,
-  MapPin,
   Pencil,
   Phone,
   Plus,
@@ -680,12 +679,6 @@ export function HireServicesView({
                           <span className="truncate">{service.email}</span>
                         </a>
                       )}
-                      {service.address && (
-                        <p className="flex items-center gap-2 text-slate-600">
-                          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{service.address}</span>
-                        </p>
-                      )}
                       {service.hours && (
                         <p className="flex items-center gap-2 tabular-nums text-slate-600">
                           <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -941,31 +934,17 @@ export function HireServicesView({
                   </div>
                 </div>
 
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Address
-                    </label>
-                    <LocationAutocompleteInput
-                      mode="address"
-                      value={form.address}
-                      onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
-                      placeholder="Street address"
-                      ariaLabel="Address"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Hours
-                    </label>
-                    <input
-                      type="text"
-                      value={form.hours}
-                      onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
-                      placeholder="Mon–Fri, 08:00–17:00"
-                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-                    />
-                  </div>
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Hours
+                  </label>
+                  <input
+                    type="text"
+                    value={form.hours}
+                    onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
+                    placeholder="Mon–Fri, 08:00–17:00"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
                 </div>
 
                 <div className="mt-3">

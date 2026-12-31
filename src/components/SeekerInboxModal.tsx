@@ -10,7 +10,9 @@ import {
   addDoc,
   collection,
   db,
+  doc,
   onSnapshot,
+  setDoc,
   type AppAuthUser,
 } from '../lib/supabaseData';
 
@@ -25,6 +27,7 @@ export interface DirectMessageRecord {
   recipientName: string;
   subject: string;
   body: string;
+  read?: boolean;
   createdAt: string;
 }
 
@@ -49,6 +52,7 @@ export function mapDocToDirectMessage(id: string, raw: any): DirectMessageRecord
     recipientName: typeof raw.recipientName === 'string' ? raw.recipientName : 'Seeker',
     subject: typeof raw.subject === 'string' ? raw.subject : '',
     body,
+    read: raw.read === undefined ? undefined : Boolean(raw.read),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
   };
 }
@@ -172,6 +176,21 @@ export function SeekerInboxModal({
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [threadMessages.length]);
 
+  // Mark unread messages addressed to the current user in the active conversation as read
+  useEffect(() => {
+    const unreadIncoming = threadMessages.filter(
+      (msg) => msg.recipientId === user.uid && msg.read !== true
+    );
+    if (unreadIncoming.length === 0) return;
+    unreadIncoming.forEach((msg) => {
+      void setDoc(
+        doc(db, 'marketRequests', msg.id),
+        { read: true, updatedAt: new Date().toISOString() },
+        { merge: true }
+      ).catch(() => {});
+    });
+  }, [threadMessages, user.uid]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanBody = draft.trim();
@@ -193,6 +212,7 @@ export function SeekerInboxModal({
         recipientName: activePeerName,
         subject: firstSubject,
         body: cleanBody,
+        read: false,
         createdAt: now,
         updatedAt: now,
       });

@@ -8,7 +8,6 @@ import {
   Globe,
   Loader2,
   Mail,
-  MapPin,
   MessageSquare,
   Pencil,
   Phone,
@@ -94,6 +93,12 @@ interface SeekersViewProps {
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  pendingOpenInbox?: {
+    seekerListingId: string;
+    peerId?: string;
+    peerName?: string;
+  } | null;
+  onHandledPendingInbox?: () => void;
 }
 
 const EMPTY_FORM = (defaults?: Partial<SeekerFormState>): SeekerFormState => ({
@@ -211,6 +216,8 @@ export function SeekersView({
   onCloseCreateModal,
   onOpenCreateModal,
   onModalOpenChange,
+  pendingOpenInbox,
+  onHandledPendingInbox,
 }: SeekersViewProps) {
   const [seekers, setSeekers] = useState<SeekerListing[]>([]);
   const [loading, setLoading] = useState(true);
@@ -230,7 +237,12 @@ export function SeekersView({
   const [formError, setFormError] = useState<string | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
   const [inboxSeeker, setInboxSeeker] = useState<SeekerListing | null>(null);
+  const [inboxInitialPeer, setInboxInitialPeer] = useState<{
+    peerId?: string;
+    peerName?: string;
+  } | null>(null);
   const [messageCounts, setMessageCounts] = useState<Record<string, number>>({});
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingSeeker !== null || inboxSeeker !== null;
@@ -260,18 +272,36 @@ export function SeekersView({
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'marketRequests'), (snap) => {
       const counts: Record<string, number> = {};
+      const unread: Record<string, number> = {};
       snap.docs.forEach((d) => {
         const msg = mapDocToDirectMessage(d.id, d.data());
         if (!msg) return;
         if (msg.senderId !== user.uid && msg.recipientId !== user.uid) return;
         if (msg.seekerListingId) {
           counts[msg.seekerListingId] = (counts[msg.seekerListingId] || 0) + 1;
+          if (msg.recipientId === user.uid && msg.read !== true) {
+            unread[msg.seekerListingId] = (unread[msg.seekerListingId] || 0) + 1;
+          }
         }
       });
       setMessageCounts(counts);
+      setUnreadCounts(unread);
     });
     return () => unsub();
   }, [user.uid]);
+
+  useEffect(() => {
+    if (!pendingOpenInbox || loading) return;
+    const match = seekers.find((s) => s.id === pendingOpenInbox.seekerListingId);
+    if (match) {
+      setInboxInitialPeer({
+        peerId: pendingOpenInbox.peerId,
+        peerName: pendingOpenInbox.peerName,
+      });
+      setInboxSeeker(match);
+    }
+    onHandledPendingInbox?.();
+  }, [pendingOpenInbox, loading, seekers, onHandledPendingInbox]);
 
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'marketListings'), (snap) => {
@@ -662,10 +692,13 @@ export function SeekersView({
                   <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setInboxSeeker(seeker)}
+                      onClick={() => {
+                        setInboxInitialPeer(null);
+                        setInboxSeeker(seeker);
+                      }}
                       aria-label={isOwner ? `Open inbox for ${seeker.title}` : `Inbox ${seeker.fullName || seeker.title}`}
                       title={isOwner ? 'Open inbox' : 'Inbox seeker for a job opportunity'}
-                      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95 ${
+                      className={`relative inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95 ${
                         isOwner
                           ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                           : 'bg-emerald-600 text-white hover:bg-emerald-700'
@@ -676,6 +709,14 @@ export function SeekersView({
                         Inbox
                         {messageCounts[seeker.id] > 0 ? ` (${messageCounts[seeker.id]})` : ''}
                       </span>
+                      {unreadCounts[seeker.id] > 0 && (
+                        <span
+                          aria-label={`${unreadCounts[seeker.id]} unread`}
+                          className="absolute -top-1 -right-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white"
+                        >
+                          {unreadCounts[seeker.id] > 9 ? '9+' : unreadCounts[seeker.id]}
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -723,12 +764,6 @@ export function SeekersView({
                           <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
                           <span className="min-w-0 break-all">{seeker.email}</span>
                         </a>
-                      )}
-                      {seeker.address && (
-                        <p className="flex min-w-0 items-start gap-2 text-slate-600">
-                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="min-w-0 break-words">{seeker.address}</span>
-                        </p>
                       )}
                       {seeker.hours && (
                         <p className="flex min-w-0 items-start gap-2 tabular-nums text-slate-600">
@@ -1025,31 +1060,17 @@ export function SeekersView({
                   </div>
                 </div>
 
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <div className="min-w-0">
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Address
-                    </label>
-                    <LocationAutocompleteInput
-                      mode="address"
-                      value={form.address}
-                      onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
-                      placeholder="Street address"
-                      ariaLabel="Address"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Availability
-                    </label>
-                    <input
-                      type="text"
-                      value={form.hours}
-                      onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
-                      placeholder="Weekdays & weekends"
-                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-                    />
-                  </div>
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Availability
+                  </label>
+                  <input
+                    type="text"
+                    value={form.hours}
+                    onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
+                    placeholder="Weekdays & weekends"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
                 </div>
 
                 <div className="mt-3">
@@ -1140,7 +1161,12 @@ export function SeekersView({
           seekerTitle={inboxSeeker.title}
           seekerOwnerId={inboxSeeker.userId}
           seekerOwnerName={inboxSeeker.fullName || inboxSeeker.title}
-          onClose={() => setInboxSeeker(null)}
+          initialPeerId={inboxInitialPeer?.peerId}
+          initialPeerName={inboxInitialPeer?.peerName}
+          onClose={() => {
+            setInboxSeeker(null);
+            setInboxInitialPeer(null);
+          }}
         />
       )}
     </div>

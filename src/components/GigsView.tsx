@@ -8,7 +8,6 @@ import {
   Globe,
   Loader2,
   Mail,
-  MapPin,
   Pencil,
   Phone,
   Plus,
@@ -159,6 +158,7 @@ function compressGigLogo(file: File): Promise<string> {
 function mapDocToGig(id: string, raw: any): GigListing | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.type !== 'gig') return null;
+  if (raw.completed === true || raw.hidden === true || raw.status === 'completed') return null;
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   const description = typeof raw.description === 'string' ? raw.description.trim() : '';
   if (!title && !description) return null;
@@ -221,6 +221,7 @@ export function GigsView({
   const [formError, setFormError] = useState<string | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
   const [waitingRequest, setWaitingRequest] = useState<{
+    requestId?: string;
     gigId: string;
     gigTitle: string;
   } | null>(null);
@@ -252,10 +253,17 @@ export function GigsView({
 
   useEffect(() => {
     if (!waitingRequest) return;
-    const matching = requests.find(
-      (r) => r.gigId === waitingRequest.gigId && r.buyerId === user.uid
-    );
-    if (matching && (matching.status === 'approved' || matching.status === 'rejected')) {
+    const matching = waitingRequest.requestId
+      ? requests.find((r) => r.id === waitingRequest.requestId)
+      : requests.find(
+          (r) => r.gigId === waitingRequest.gigId && r.buyerId === user.uid
+        );
+    if (
+      matching &&
+      (matching.status === 'approved' ||
+        matching.status === 'rejected' ||
+        matching.status === 'cancelled')
+    ) {
       setWaitingRequest(null);
     }
   }, [requests, waitingRequest, user.uid]);
@@ -522,7 +530,7 @@ export function GigsView({
     setApplyError(null);
     try {
       const now = new Date().toISOString();
-      await addDoc(collection(db, 'marketRequests'), {
+      const docRef = await addDoc(collection(db, 'marketRequests'), {
         type: 'gig_application',
         gigId: applyingGig.id,
         gigTitle: applyingGig.title,
@@ -543,8 +551,12 @@ export function GigsView({
       });
       const gigId = applyingGig.id;
       const title = applyingGig.title;
+      const createdReqId =
+        docRef && typeof (docRef as any).id === 'string'
+          ? (docRef as any).id
+          : undefined;
       setApplyingGig(null);
-      setWaitingRequest({ gigId, gigTitle: title });
+      setWaitingRequest({ requestId: createdReqId, gigId, gigTitle: title });
     } catch (err: any) {
       setApplyError(err?.message || 'Could not send apply request.');
     } finally {
@@ -586,6 +598,52 @@ export function GigsView({
           text: `${req.applicantName}'s request was rejected.`,
         });
       }
+    } finally {
+      setDecisionBusyId(null);
+    }
+  };
+
+  const handleOwnerListingDecision = async (
+    gig: GigListing,
+    req: GigApplicationRequest,
+    decision: 'remove' | 'keep'
+  ) => {
+    setDecisionBusyId(req.id);
+    try {
+      const now = new Date().toISOString();
+      if (decision === 'remove') {
+        try {
+          await setDoc(
+            doc(db, 'marketListings', gig.id),
+            { completed: true, hidden: true, status: 'completed', updatedAt: now },
+            { merge: true }
+          );
+        } catch {
+          // Proceed to delete attempt
+        }
+        try {
+          await deleteDoc(doc(db, 'marketListings', gig.id));
+        } catch {
+          // Flagged completed/hidden so it disappears from app & map immediately
+        }
+      }
+      await setDoc(
+        doc(db, 'marketRequests', req.id),
+        {
+          ownerRemovalDecision: decision === 'remove' ? 'removed' : 'kept',
+          gigListingRemoved: decision === 'remove',
+          navigationActive: false,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      setPopupMessage({
+        title: decision === 'remove' ? 'GiG removed' : 'GiG kept live',
+        text:
+          decision === 'remove'
+            ? `"${gig.title}" has been removed from the app and map.`
+            : `"${gig.title}" stays posted for others to view and apply.`,
+      });
     } finally {
       setDecisionBusyId(null);
     }
@@ -650,6 +708,11 @@ export function GigsView({
             const safeWebsite = normalizeWebsiteHref(gig.website);
             const gigRequests = requests.filter((r) => r.gigId === gig.id);
             const myRequest = gigRequests.find((r) => r.buyerId === user.uid) || null;
+            const pendingRemovalReq = isOwner
+              ? gigRequests.find(
+                  (r) => r.gigCompleted && !r.ownerRemovalDecision
+                ) || null
+              : null;
 
             return (
               <article
@@ -738,35 +801,55 @@ export function GigsView({
                     {gig.pay || '\u00A0'}
                   </p>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {!isOwner && (
-                      !myRequest ? (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenApply(gig)}
-                          aria-label={`Apply to ${gig.title}`}
-                          title="Apply"
-                          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
-                        >
-                          <Send className="h-3 w-3 shrink-0" strokeWidth={2.2} />
-                          <span>Apply</span>
-                        </button>
-                      ) : myRequest.status === 'pending' ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setWaitingRequest({
-                              gigId: gig.id,
-                              gigTitle: gig.title,
-                            })
-                          }
-                          aria-label={`Waiting for approval on ${gig.title}`}
-                          title="Waiting for approval"
-                          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
-                        >
-                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                          <span>Pending</span>
-                        </button>
-                      ) : myRequest.status === 'approved' ? (
+                    {!isOwner && (() => {
+                      const canApplyAgain =
+                        !myRequest ||
+                        myRequest.status === 'rejected' ||
+                        myRequest.status === 'cancelled' ||
+                        (myRequest.status === 'approved' &&
+                          Boolean(myRequest.ratedAt || myRequest.gigCompleted));
+
+                      if (canApplyAgain) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenApply(gig)}
+                            aria-label={
+                              myRequest
+                                ? `Apply again to ${gig.title}`
+                                : `Apply to ${gig.title}`
+                            }
+                            title={myRequest ? 'Apply again' : 'Apply'}
+                            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
+                          >
+                            <Send className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                            <span>{myRequest ? 'Apply again' : 'Apply'}</span>
+                          </button>
+                        );
+                      }
+
+                      if (myRequest.status === 'pending') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWaitingRequest({
+                                requestId: myRequest.id,
+                                gigId: gig.id,
+                                gigTitle: gig.title,
+                              })
+                            }
+                            aria-label={`Waiting for approval on ${gig.title}`}
+                            title="Waiting for approval"
+                            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                          >
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                            <span>Pending</span>
+                          </button>
+                        );
+                      }
+
+                      return (
                         <span
                           aria-label="Application approved"
                           title="Application approved"
@@ -774,16 +857,8 @@ export function GigsView({
                         >
                           <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
                         </span>
-                      ) : (
-                        <span
-                          aria-label="Application rejected"
-                          title="Application rejected"
-                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"
-                        >
-                          <XCircle className="h-3.5 w-3.5" strokeWidth={2.2} />
-                        </span>
-                      )
-                    )}
+                      );
+                    })()}
                     <button
                       type="button"
                       aria-expanded={isExpanded}
@@ -804,6 +879,36 @@ export function GigsView({
                     </button>
                   </div>
                 </div>
+
+                {pendingRemovalReq && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                    <span className="min-w-0 font-medium leading-snug">
+                      GiG completed — remove from app &amp; map?
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={decisionBusyId === pendingRemovalReq.id}
+                        onClick={() =>
+                          void handleOwnerListingDecision(gig, pendingRemovalReq, 'keep')
+                        }
+                        className="rounded-md border border-amber-300 bg-white px-2 py-1 text-[10px] font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60"
+                      >
+                        Keep
+                      </button>
+                      <button
+                        type="button"
+                        disabled={decisionBusyId === pendingRemovalReq.id}
+                        onClick={() =>
+                          void handleOwnerListingDecision(gig, pendingRemovalReq, 'remove')
+                        }
+                        className="rounded-md bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {isExpanded && (
                   <div className="mt-3 min-w-0 border-t border-slate-100 pt-3">
@@ -831,12 +936,6 @@ export function GigsView({
                           <span className="min-w-0 break-all">{gig.email}</span>
                         </a>
                       )}
-                      {gig.address && (
-                        <p className="flex min-w-0 items-start gap-2 text-slate-600">
-                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="min-w-0 break-words">{gig.address}</span>
-                        </p>
-                      )}
                       {gig.hours && (
                         <p className="flex min-w-0 items-start gap-2 tabular-nums text-slate-600">
                           <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -863,7 +962,7 @@ export function GigsView({
                     </div>
 
                     {!isOwner && (
-                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                         {!myRequest ? (
                           <button
                             type="button"
@@ -880,6 +979,7 @@ export function GigsView({
                                 type="button"
                                 onClick={() =>
                                   setWaitingRequest({
+                                    requestId: myRequest.id,
                                     gigId: gig.id,
                                     gigTitle: gig.title,
                                   })
@@ -891,20 +991,22 @@ export function GigsView({
                               </button>
                             ) : (
                               <span
-                                className={`text-xs font-semibold ${
+                                className={`min-w-0 break-words text-xs font-semibold ${
                                   myRequest.status === 'approved'
                                     ? 'text-emerald-700'
                                     : 'text-red-600'
                                 }`}
                               >
                                 {myRequest.status === 'approved'
-                                  ? 'Application approved'
+                                  ? myRequest.ratedAt || myRequest.gigCompleted
+                                    ? 'Previously completed'
+                                    : 'Application approved'
                                   : myRequest.status === 'cancelled'
                                     ? `Cancelled${myRequest.cancelReason ? `: ${myRequest.cancelReason}` : ''}`
                                     : 'Application rejected'}
                               </span>
                             )}
-                            {myRequest.status === 'pending' && (
+                            {myRequest.status === 'pending' ? (
                               <button
                                 type="button"
                                 disabled={decisionBusyId === myRequest.id}
@@ -916,6 +1018,19 @@ export function GigsView({
                                 )}
                                 <span>Unapply</span>
                               </button>
+                            ) : (
+                              (myRequest.status === 'rejected' ||
+                                myRequest.status === 'cancelled' ||
+                                Boolean(myRequest.ratedAt || myRequest.gigCompleted)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenApply(gig)}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-[11px] font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
+                                >
+                                  <Send className="h-3 w-3" />
+                                  <span>Apply again</span>
+                                </button>
+                              )
                             )}
                           </>
                         )}
@@ -1247,31 +1362,17 @@ export function GigsView({
                   </div>
                 </div>
 
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Address
-                    </label>
-                    <LocationAutocompleteInput
-                      mode="address"
-                      value={form.address}
-                      onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
-                      placeholder="Street address"
-                      ariaLabel="Address"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Hours
-                    </label>
-                    <input
-                      type="text"
-                      value={form.hours}
-                      onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
-                      placeholder="Mon–Fri, 08:00–17:00"
-                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-                    />
-                  </div>
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Hours
+                  </label>
+                  <input
+                    type="text"
+                    value={form.hours}
+                    onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
+                    placeholder="Mon–Fri, 08:00–17:00"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
                 </div>
 
                 <div className="mt-3">

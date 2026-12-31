@@ -17,9 +17,40 @@ export interface AppNotificationItem {
   targetTab: 'gigs' | 'vacancies' | 'seekers';
   createdAt: string;
   unread: boolean;
+  seekerListingId?: string;
+  peerId?: string;
+  peerName?: string;
 }
 
 const MAX_NOTIFICATIONS = 30;
+const MAX_CLEARED_IDS = 200;
+
+function clearedStorageKey(uid: string): string {
+  return `casually_cleared_notifications_${uid}`;
+}
+
+function loadClearedIds(uid: string): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(clearedStorageKey(uid));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((v): v is string => typeof v === 'string'));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveClearedIds(uid: string, ids: Set<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const arr = Array.from(ids).slice(-MAX_CLEARED_IDS);
+    window.localStorage.setItem(clearedStorageKey(uid), JSON.stringify(arr));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function formatListingCategory(raw: any): string {
   const parts: string[] = [];
@@ -38,18 +69,33 @@ export function useNotifications(user: AppAuthUser | null) {
   const seenListingIdsRef = useRef<Set<string>>(new Set());
   const requestsInitRef = useRef(false);
   const seenRequestStatesRef = useRef<Map<string, string>>(new Map());
+  const clearedIdsRef = useRef<Set<string>>(new Set());
   const lastUserIdRef = useRef<string | null>(null);
 
-  const pushNotifications = useCallback((incoming: AppNotificationItem[]) => {
-    if (incoming.length === 0) return;
-    setItems((prev) => {
-      const existingIds = new Set(prev.map((n) => n.id));
-      const fresh = incoming.filter((n) => !existingIds.has(n.id));
-      if (fresh.length === 0) return prev;
-      return [...fresh, ...prev].slice(0, MAX_NOTIFICATIONS);
-    });
-    playBellSound();
-  }, []);
+  const pushNotifications = useCallback(
+    (incoming: AppNotificationItem[], playSound = true) => {
+      if (incoming.length === 0) return;
+      let addedCount = 0;
+      setItems((prev) => {
+        const existingIds = new Set(prev.map((n) => n.id));
+        const fresh = incoming.filter(
+          (n) => !existingIds.has(n.id) && !clearedIdsRef.current.has(n.id)
+        );
+        if (fresh.length === 0) return prev;
+        addedCount = fresh.length;
+        return [...fresh, ...prev]
+          .sort(
+            (a, b) =>
+              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          )
+          .slice(0, MAX_NOTIFICATIONS);
+      });
+      if (playSound && addedCount > 0) {
+        playBellSound();
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const uid = user?.uid ?? null;
@@ -59,6 +105,7 @@ export function useNotifications(user: AppAuthUser | null) {
       seenListingIdsRef.current = new Set();
       requestsInitRef.current = false;
       seenRequestStatesRef.current = new Map();
+      clearedIdsRef.current = uid ? loadClearedIds(uid) : new Set();
       setItems([]);
     }
     if (!user) return;
@@ -142,7 +189,8 @@ export function useNotifications(user: AppAuthUser | null) {
     });
 
     const unsubRequests = onSnapshot(collection(db, 'marketRequests'), (snap) => {
-      const fresh: AppNotificationItem[] = [];
+      const freshLive: AppNotificationItem[] = [];
+      const freshInitial: AppNotificationItem[] = [];
       const isInitial = !requestsInitRef.current;
 
       snap.docs.forEach((d) => {
@@ -150,23 +198,33 @@ export function useNotifications(user: AppAuthUser | null) {
         if (!raw || typeof raw !== 'object') return;
         const type = typeof raw.type === 'string' ? raw.type : '';
 
-        // Direct inbox messages from Services to Seekers
+        // Direct inbox messages between Services and Seekers
         if (type === 'direct_message') {
           const prevSeen = seenRequestStatesRef.current.get(d.id);
           seenRequestStatesRef.current.set(d.id, 'dm');
-          if (isInitial || prevSeen !== undefined) return;
+          if (prevSeen !== undefined) return;
 
           const recipientId = typeof raw.recipientId === 'string' ? raw.recipientId : '';
           if (recipientId !== user.uid) return;
 
+          const notifId = `dm-${d.id}`;
+          if (clearedIdsRef.current.has(notifId)) return;
+
+          const alreadyRead = raw.read === true;
+          // On initial mount, only surface unread messages so the bell alerts without resurrecting old read chats
+          if (isInitial && alreadyRead) return;
+
+          const senderId = typeof raw.senderId === 'string' ? raw.senderId : '';
           const senderName =
             typeof raw.senderName === 'string' && raw.senderName.trim()
               ? raw.senderName.trim()
               : 'New message';
+          const seekerListingId =
+            typeof raw.seekerListingId === 'string' ? raw.seekerListingId : '';
           const subject = typeof raw.subject === 'string' ? raw.subject.trim() : '';
           const body = typeof raw.body === 'string' ? raw.body.trim() : '';
-          fresh.push({
-            id: `dm-${d.id}`,
+          const item: AppNotificationItem = {
+            id: notifId,
             kind: 'message',
             title: `Message from ${senderName}`,
             subtitle: subject || body || 'Job opportunity inquiry',
@@ -176,7 +234,16 @@ export function useNotifications(user: AppAuthUser | null) {
                 ? raw.createdAt
                 : new Date().toISOString(),
             unread: true,
-          });
+            seekerListingId: seekerListingId || undefined,
+            peerId: senderId || undefined,
+            peerName: senderName,
+          };
+
+          if (isInitial) {
+            freshInitial.push(item);
+          } else {
+            freshLive.push(item);
+          }
           return;
         }
 
@@ -225,7 +292,7 @@ export function useNotifications(user: AppAuthUser | null) {
 
         // Brand-new incoming request for the owner
         if (prevStatus === undefined && ownerId === user.uid && status === 'pending') {
-          fresh.push({
+          freshLive.push({
             id: `req-new-${d.id}`,
             kind: 'request',
             title: `${applicantName} applied`,
@@ -243,7 +310,7 @@ export function useNotifications(user: AppAuthUser | null) {
           (status === 'approved' || status === 'rejected') &&
           buyerId === user.uid
         ) {
-          fresh.push({
+          freshLive.push({
             id: `req-status-${d.id}-${status}`,
             kind: 'request',
             title: `Application ${status}`,
@@ -264,7 +331,7 @@ export function useNotifications(user: AppAuthUser | null) {
         ) {
           const reasonText =
             typeof raw.cancelReason === 'string' ? raw.cancelReason.trim() : '';
-          fresh.push({
+          freshLive.push({
             id: `req-cancel-${d.id}`,
             kind: 'request',
             title: `Navigation cancelled`,
@@ -277,8 +344,11 @@ export function useNotifications(user: AppAuthUser | null) {
       });
 
       requestsInitRef.current = true;
-      if (fresh.length > 0) {
-        pushNotifications(fresh);
+      if (freshInitial.length > 0) {
+        pushNotifications(freshInitial, false);
+      }
+      if (freshLive.length > 0) {
+        pushNotifications(freshLive, true);
       }
     });
 
@@ -296,14 +366,34 @@ export function useNotifications(user: AppAuthUser | null) {
     );
   }, []);
 
+  const clearSelected = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const toRemove = new Set(ids);
+      ids.forEach((id) => clearedIdsRef.current.add(id));
+      if (user?.uid) {
+        saveClearedIds(user.uid, clearedIdsRef.current);
+      }
+      setItems((prev) => prev.filter((item) => !toRemove.has(item.id)));
+    },
+    [user?.uid]
+  );
+
   const clearAll = useCallback(() => {
-    setItems([]);
-  }, []);
+    setItems((prev) => {
+      prev.forEach((item) => clearedIdsRef.current.add(item.id));
+      if (user?.uid) {
+        saveClearedIds(user.uid, clearedIdsRef.current);
+      }
+      return [];
+    });
+  }, [user?.uid]);
 
   return {
     notifications: items,
     unreadCount,
     markAllRead,
     clearAll,
+    clearSelected,
   };
 }

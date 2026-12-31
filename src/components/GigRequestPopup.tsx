@@ -13,6 +13,7 @@ import {
 import {
   collection,
   db,
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -44,6 +45,8 @@ export interface GigApplicationRequest {
   ownerLat?: number;
   ownerLng?: number;
   gigCompleted?: boolean;
+  gigListingRemoved?: boolean;
+  ownerRemovalDecision?: 'removed' | 'kept' | '';
   cancelledBy?: string;
   cancelledByRole?: 'seeker' | 'owner' | '';
   cancelReason?: string;
@@ -99,6 +102,11 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
     ownerLat: typeof raw.ownerLat === 'number' && Number.isFinite(raw.ownerLat) ? raw.ownerLat : undefined,
     ownerLng: typeof raw.ownerLng === 'number' && Number.isFinite(raw.ownerLng) ? raw.ownerLng : undefined,
     gigCompleted: Boolean(raw.gigCompleted),
+    gigListingRemoved: Boolean(raw.gigListingRemoved),
+    ownerRemovalDecision:
+      raw.ownerRemovalDecision === 'removed' || raw.ownerRemovalDecision === 'kept'
+        ? raw.ownerRemovalDecision
+        : '',
     cancelledBy: typeof raw.cancelledBy === 'string' ? raw.cancelledBy : '',
     cancelledByRole:
       raw.cancelledByRole === 'seeker' || raw.cancelledByRole === 'owner'
@@ -132,7 +140,10 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     stars: number;
     applicantName: string;
     gigTitle: string;
+    gigId: string;
+    requestId: string;
   } | null>(null);
+  const [removalDecisionBusy, setRemovalDecisionBusy] = useState<'remove' | 'keep' | null>(null);
   const [seekerRatedNotice, setSeekerRatedNotice] = useState<GigApplicationRequest | null>(null);
   const [cancelledNotice, setCancelledNotice] = useState<GigApplicationRequest | null>(null);
   const [busyAction, setBusyAction] = useState<'approved' | 'rejected' | 'dismiss' | null>(null);
@@ -185,6 +196,7 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
           mapped.type === 'gig_application' &&
           mapped.status === 'approved' &&
           !mapped.ratedAt &&
+          !mapped.gigListingRemoved &&
           mapped.navigationActive !== false
         ) {
           if (mapped.buyerId === user.uid) {
@@ -374,15 +386,59 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     }
   };
 
-  // Thank-you modal for GiG owner after leaving a star rating
+  const handleOwnerListingDecision = async (decision: 'remove' | 'keep') => {
+    if (!thankYouModal) return;
+    const { gigId, requestId, gigTitle } = thankYouModal;
+    setRemovalDecisionBusy(decision);
+    try {
+      const now = new Date().toISOString();
+      if (decision === 'remove' && gigId) {
+        try {
+          await setDoc(
+            doc(db, 'marketListings', gigId),
+            { completed: true, hidden: true, status: 'completed', updatedAt: now },
+            { merge: true }
+          );
+        } catch {
+          // Proceed to delete attempt
+        }
+        try {
+          await deleteDoc(doc(db, 'marketListings', gigId));
+        } catch {
+          // Listing is already flagged completed/hidden so it disappears from app & map
+        }
+      }
+      await setDoc(
+        doc(db, 'marketRequests', requestId),
+        {
+          ownerRemovalDecision: decision === 'remove' ? 'removed' : 'kept',
+          gigListingRemoved: decision === 'remove',
+          navigationActive: false,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      setThankYouModal(null);
+      setResultNotice({
+        title: decision === 'remove' ? 'GiG removed' : 'GiG kept live',
+        text:
+          decision === 'remove'
+            ? `"${gigTitle}" has been removed from the app and map.`
+            : `"${gigTitle}" will remain visible for others to view and apply.`,
+      });
+    } finally {
+      setRemovalDecisionBusy(null);
+    }
+  };
+
+  // Thank-you modal for GiG owner after leaving a star rating — owner decides whether to remove listing
   if (thankYouModal) {
     return (
       <div
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="thank-you-rating-title"
-        onClick={() => setThankYouModal(null)}
-        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -414,13 +470,37 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
             a {thankYouModal.stars}-star rating and for using{' '}
             <span className="font-semibold text-emerald-700">Casually</span>.
           </p>
-          <button
-            type="button"
-            onClick={() => setThankYouModal(null)}
-            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-          >
-            Done
-          </button>
+          <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-700">
+            Should{' '}
+            <span className="font-semibold text-slate-900">
+              {thankYouModal.gigTitle}
+            </span>{' '}
+            disappear from the app and map now?
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={removalDecisionBusy !== null}
+              onClick={() => void handleOwnerListingDecision('keep')}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+            >
+              {removalDecisionBusy === 'keep' && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              <span>Keep posted</span>
+            </button>
+            <button
+              type="button"
+              disabled={removalDecisionBusy !== null}
+              onClick={() => void handleOwnerListingDecision('remove')}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {removalDecisionBusy === 'remove' && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              <span>Remove GiG</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -554,8 +634,8 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
               [activeNavRequest.req.id]: true,
             }))
           }
-          onRated={(stars, applicantName, gigTitle) => {
-            setThankYouModal({ stars, applicantName, gigTitle });
+          onRated={(stars, applicantName, gigTitle, gigId, requestId) => {
+            setThankYouModal({ stars, applicantName, gigTitle, gigId, requestId });
           }}
           onCancelled={(reason) => {
             setResultNotice({

@@ -1,11 +1,15 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  CheckSquare,
   ClipboardList,
   MessageSquare,
+  Square,
+  Trash2,
   UserCheck,
   Users,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { AppNotificationItem } from '../hooks/useNotifications';
 
@@ -16,6 +20,7 @@ interface NotificationBellProps {
   onToggle: () => void;
   onClose: () => void;
   onClearAll: () => void;
+  onClearSelected: (ids: string[]) => void;
   onSelectNotification: (item: AppNotificationItem) => void;
 }
 
@@ -108,14 +113,42 @@ export function NotificationPopover({
   open,
   onClose,
   onClearAll,
+  onClearSelected,
   onSelectNotification,
 }: Omit<NotificationBellProps, 'unreadCount' | 'onToggle'>) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Reset selection state when closed or when list becomes empty
+  useEffect(() => {
+    if (!open || notifications.length === 0) {
+      setSelectMode(false);
+      setSelectedIds([]);
+    }
+  }, [open, notifications.length]);
+
+  // Keep selectedIds synced with still-existing notifications
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = new Set(notifications.map((n) => n.id));
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [notifications]);
 
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (selectMode) {
+          setSelectMode(false);
+          setSelectedIds([]);
+        } else {
+          onClose();
+        }
+      }
     };
     const handleOutside = (e: MouseEvent) => {
       if (!panelRef.current) return;
@@ -131,9 +164,34 @@ export function NotificationPopover({
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('mousedown', handleOutside);
     };
-  }, [open, onClose]);
+  }, [open, onClose, selectMode]);
 
   if (!open) return null;
+
+  const selectedSet = new Set(selectedIds);
+  const allSelected =
+    notifications.length > 0 && selectedIds.length === notifications.length;
+
+  const toggleItem = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(notifications.map((n) => n.id));
+    }
+  };
+
+  const handleConfirmClearSelected = () => {
+    if (selectedIds.length === 0) return;
+    onClearSelected(selectedIds);
+    setSelectedIds([]);
+    setSelectMode(false);
+  };
 
   return (
     <div
@@ -142,58 +200,156 @@ export function NotificationPopover({
       aria-label="Notifications list"
       className="pointer-events-auto mt-2 w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white/98 shadow-xl backdrop-blur-md"
     >
-      <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
         <span className="font-display text-xs font-bold text-slate-900">
           Notifications
         </span>
         {notifications.length > 0 && (
-          <button
-            type="button"
-            onClick={onClearAll}
-            className="text-[11px] font-semibold text-emerald-700 transition hover:underline"
-          >
-            Clear all
-          </button>
+          <div className="flex items-center gap-3">
+            {selectMode ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleConfirmClearSelected}
+                  disabled={selectedIds.length === 0}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 transition hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>
+                    Clear{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectMode(false);
+                    setSelectedIds([]);
+                  }}
+                  className="text-[11px] font-semibold text-slate-600 transition hover:text-slate-900 hover:underline"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSelectMode(true)}
+                  className="text-[11px] font-semibold text-slate-600 transition hover:text-slate-900 hover:underline"
+                >
+                  Select
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectMode(false);
+                    setSelectedIds([]);
+                    onClearAll();
+                  }}
+                  className="text-[11px] font-semibold text-emerald-700 transition hover:underline"
+                >
+                  Clear all
+                </button>
+              </>
+            )}
+          </div>
         )}
       </div>
 
+      {selectMode && notifications.length > 0 && (
+        <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-4 py-1.5">
+          <button
+            type="button"
+            onClick={handleToggleSelectAll}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 transition hover:text-emerald-700"
+          >
+            {allSelected ? (
+              <CheckSquare className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Square className="h-3.5 w-3.5 text-slate-400" />
+            )}
+            <span>{allSelected ? 'Deselect all' : 'Select all'}</span>
+          </button>
+          <span className="text-[10px] font-medium text-slate-500">
+            {selectedIds.length} selected
+          </span>
+        </div>
+      )}
+
       {notifications.length === 0 ? (
         <div className="px-4 py-6 text-center text-xs text-slate-500">
-          No new requests, GiGs, vacancies, or seekers yet.
+          No new messages, requests, GiGs, vacancies, or seekers yet.
         </div>
       ) : (
         <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
-          {notifications.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                onClick={() => onSelectNotification(item)}
-                className="flex w-full items-start gap-2.5 px-4 py-3 text-left transition hover:bg-slate-50"
+          {notifications.map((item) => {
+            const isSelected = selectedSet.has(item.id);
+            return (
+              <li
+                key={item.id}
+                className={`group flex items-stretch transition ${
+                  isSelected ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
+                }`}
               >
-                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50">
-                  {renderKindIcon(item.kind)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[10px] font-semibold text-emerald-700">
-                      {kindLabel(item.kind)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectMode) {
+                      toggleItem(item.id);
+                    } else {
+                      onSelectNotification(item);
+                    }
+                  }}
+                  className="flex min-w-0 flex-1 items-start gap-2.5 px-4 py-3 text-left"
+                >
+                  {selectMode && (
+                    <span className="mt-1.5 shrink-0">
+                      {isSelected ? (
+                        <CheckSquare className="h-4 w-4 text-emerald-600" />
+                      ) : (
+                        <Square className="h-4 w-4 text-slate-300" />
+                      )}
                     </span>
-                    <span className="shrink-0 text-[10px] text-slate-400">
-                      {formatTimeAgo(item.createdAt)}
-                    </span>
-                  </div>
-                  <p className="break-words text-xs font-semibold leading-snug text-slate-900">
-                    {item.title}
-                  </p>
-                  {item.subtitle && (
-                    <p className="break-words text-[11px] leading-snug text-slate-500">
-                      {item.subtitle}
-                    </p>
                   )}
-                </div>
-              </button>
-            </li>
-          ))}
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50">
+                    {renderKindIcon(item.kind)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-emerald-700">
+                        {kindLabel(item.kind)}
+                      </span>
+                      <span className="shrink-0 text-[10px] text-slate-400">
+                        {formatTimeAgo(item.createdAt)}
+                      </span>
+                    </div>
+                    <p className="break-words text-xs font-semibold leading-snug text-slate-900">
+                      {item.title}
+                    </p>
+                    {item.subtitle && (
+                      <p className="break-words text-[11px] leading-snug text-slate-500">
+                        {item.subtitle}
+                      </p>
+                    )}
+                  </div>
+                </button>
+                {!selectMode && (
+                  <button
+                    type="button"
+                    aria-label={`Clear notification: ${item.title}`}
+                    title="Clear notification"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onClearSelected([item.id]);
+                    }}
+                    className="flex w-9 shrink-0 items-center justify-center text-slate-300 transition hover:bg-red-50 hover:text-red-500"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

@@ -108,6 +108,11 @@ export default function App() {
   const [clickSoundOn, setClickSoundOn] = useState<boolean>(() => isClickSoundEnabled());
   const [bellSoundOn, setBellSoundOn] = useState<boolean>(() => isBellSoundEnabled());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [pendingInboxOpen, setPendingInboxOpen] = useState<{
+    seekerListingId: string;
+    peerId?: string;
+    peerName?: string;
+  } | null>(null);
   const [showIntro, setShowIntro] = useState(true);
   const [introClosing, setIntroClosing] = useState(false);
   const anyModalOpen = serviceModalOpen || gigModalOpen || vacancyModalOpen || seekerModalOpen;
@@ -115,7 +120,7 @@ export default function App() {
   usePresenceHeartbeat(user);
   const onlineUsers = useOnlineUsersMap(Boolean(user));
   const userRatings = useUserRatings(Boolean(user));
-  const { notifications, unreadCount, markAllRead, clearAll } = useNotifications(user);
+  const { notifications, unreadCount, markAllRead, clearAll, clearSelected } = useNotifications(user);
 
   useEffect(() => {
     const handleUnlock = () => {
@@ -156,6 +161,9 @@ export default function App() {
       if (!active) return;
       setUser(nextUser);
       setAuthReady(true);
+      if (nextUser) {
+        setActiveTab((prev) => prev ?? 'gigs');
+      }
     });
     return () => {
       active = false;
@@ -222,6 +230,7 @@ export default function App() {
       setShowAddSeekerModal(false);
       setSeekerModalOpen(false);
       setNotificationsOpen(false);
+      setPendingInboxOpen(null);
       setSelectedTrades({
         seekers: 'All',
         vacancies: 'All',
@@ -337,9 +346,19 @@ export default function App() {
             open={notificationsOpen}
             onClose={() => setNotificationsOpen(false)}
             onClearAll={clearAll}
+            onClearSelected={clearSelected}
             onSelectNotification={(item) => {
               markAllRead();
               setNotificationsOpen(false);
+              if (item.kind === 'message' && item.seekerListingId) {
+                setPendingInboxOpen({
+                  seekerListingId: item.seekerListingId,
+                  peerId: item.peerId,
+                  peerName: item.peerName,
+                });
+                setActiveTab('seekers');
+                return;
+              }
               setActiveTab(item.targetTab);
             }}
           />
@@ -391,6 +410,8 @@ export default function App() {
             onModalOpenChange={setSeekerModalOpen}
             onlineUsers={onlineUsers}
             userRatings={userRatings}
+            pendingOpenInbox={pendingInboxOpen}
+            onHandledPendingInbox={() => setPendingInboxOpen(null)}
           />
         )}
         {user && activeTab === 'vacancies' && (
@@ -534,7 +555,7 @@ export default function App() {
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900">Bell sound</p>
                     <p className="text-[11px] leading-snug text-slate-500">
-                      Ring for new requests, GiGs, vacancies &amp; seekers
+                      Ring for messages, requests, GiGs, vacancies &amp; seekers
                     </p>
                   </div>
                 </div>
@@ -764,6 +785,7 @@ export default function App() {
           onClose={() => {
             setShowIntro(false);
             setIntroClosing(false);
+            setActiveTab('gigs');
           }}
         />
       )}

@@ -222,7 +222,13 @@ interface GigNavigationMapProps {
   userId: string;
   role: 'seeker' | 'owner';
   onClose: () => void;
-  onRated?: (stars: number, applicantName: string, gigTitle: string) => void;
+  onRated?: (
+    stars: number,
+    applicantName: string,
+    gigTitle: string,
+    gigId: string,
+    requestId: string
+  ) => void;
   onCancelled?: (reason: string) => void;
 }
 
@@ -323,7 +329,10 @@ export function GigNavigationMap({
       setSeekerDoneBanner(true);
       announceArrived();
     }
-  }, [role, request.gigCompleted, request.ratedAt, announceArrived]);
+    if (request.gigListingRemoved) {
+      onClose();
+    }
+  }, [role, request.gigCompleted, request.ratedAt, request.gigListingRemoved, announceArrived, onClose]);
 
   // Allow Escape to close map (when no modal dialog is open)
   useEffect(() => {
@@ -659,7 +668,7 @@ export function GigNavigationMap({
         { merge: true }
       );
       setShowRatingModal(false);
-      onRated?.(stars, request.applicantName, request.gigTitle);
+      onRated?.(stars, request.applicantName, request.gigTitle, request.gigId, request.id);
     } catch (err: any) {
       setRatingError(err?.message || 'Could not submit star rating.');
     } finally {
