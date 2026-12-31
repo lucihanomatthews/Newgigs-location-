@@ -41,6 +41,8 @@ export interface GigApplicationRequest {
   navigationActive?: boolean;
   seekerLat?: number;
   seekerLng?: number;
+  ownerLat?: number;
+  ownerLng?: number;
   gigCompleted?: boolean;
   rating?: number;
   ratingComment?: string;
@@ -84,6 +86,8 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
     navigationActive: raw.navigationActive === undefined ? undefined : Boolean(raw.navigationActive),
     seekerLat: typeof raw.seekerLat === 'number' && Number.isFinite(raw.seekerLat) ? raw.seekerLat : undefined,
     seekerLng: typeof raw.seekerLng === 'number' && Number.isFinite(raw.seekerLng) ? raw.seekerLng : undefined,
+    ownerLat: typeof raw.ownerLat === 'number' && Number.isFinite(raw.ownerLat) ? raw.ownerLat : undefined,
+    ownerLng: typeof raw.ownerLng === 'number' && Number.isFinite(raw.ownerLng) ? raw.ownerLng : undefined,
     gigCompleted: Boolean(raw.gigCompleted),
     rating: typeof raw.rating === 'number' && Number.isFinite(raw.rating) ? raw.rating : undefined,
     ratingComment: typeof raw.ratingComment === 'string' ? raw.ratingComment : '',
