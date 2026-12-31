@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Eye,
   EyeOff,
+  HelpCircle,
   Loader2,
   Lock,
   LogOut,
@@ -40,6 +41,7 @@ import { VacanciesView } from './components/VacanciesView';
 import { SeekersView } from './components/SeekersView';
 import { GigRequestPopup } from './components/GigRequestPopup';
 import { LegalTermsModal, type LegalTab } from './components/LegalTermsModal';
+import { HelpAboutModal } from './components/HelpAboutModal';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
@@ -137,6 +139,7 @@ export default function App() {
   const [welcomeBackOpen, setWelcomeBackOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
+  const [helpAboutOpen, setHelpAboutOpen] = useState(false);
   const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
   const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
@@ -190,11 +193,13 @@ export default function App() {
   useEffect(() => {
     if (!settingsOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSettingsOpen(false);
+      if (e.key === 'Escape' && !helpAboutOpen && !legalModalOpen) {
+        setSettingsOpen(false);
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [settingsOpen]);
+  }, [settingsOpen, helpAboutOpen, legalModalOpen]);
 
   useEffect(() => {
     let active = true;
@@ -395,6 +400,7 @@ export default function App() {
       setMode('signup');
       setActiveTab(null);
       setSettingsOpen(false);
+      setHelpAboutOpen(false);
       setSearchQuery('');
       setShowAddServiceModal(false);
       setServiceModalOpen(false);
@@ -920,9 +926,9 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            className="flex max-h-[90dvh] w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
-            <div className="flex items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5">
+            <div className="flex items-center justify-between gap-2.5 border-b border-slate-100 px-5 pt-5 pb-3.5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-black">
                   <Settings className="h-5 w-5" strokeWidth={2.2} />
@@ -947,6 +953,7 @@ export default function App() {
               </div>
             </div>
 
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
             <div className="mt-4 space-y-2.5 border-b border-slate-100 pb-4">
               <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
                 Sound
@@ -1104,6 +1111,34 @@ export default function App() {
               </button>
             </div>
 
+            <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
+              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                Help &amp; About
+              </p>
+              <button
+                type="button"
+                onClick={() => setHelpAboutOpen(true)}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-emerald-700 shadow-xs">
+                    <HelpCircle className="h-4 w-4" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">
+                      Help &amp; About Casually
+                    </p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Complete guide explaining every feature &amp; how the app works
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 text-[11px] font-semibold text-emerald-700">
+                  Open
+                </span>
+              </button>
+            </div>
+
             {notice && (
               <div className="mt-3 break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                 {notice.text}
@@ -1123,6 +1158,7 @@ export default function App() {
               )}
               <span>Log out</span>
             </button>
+            </div>
           </div>
         </div>
       )}
@@ -1176,6 +1212,18 @@ export default function App() {
               }
             : undefined
         }
+      />
+
+      <HelpAboutModal
+        open={helpAboutOpen}
+        onClose={() => setHelpAboutOpen(false)}
+        onOpenLegal={(tab) => {
+          setHelpAboutOpen(false);
+          setLegalModalTab(tab);
+          setLegalModalOpen(true);
+        }}
+        countryName={userCurrency.countryName}
+        currencyLabel={`${userCurrency.currencyName} (${userCurrency.currencyCode})`}
       />
 
       {showIntro && (
