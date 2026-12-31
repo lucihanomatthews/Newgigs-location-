@@ -174,6 +174,132 @@ app.post('/api/supabase-auth/signin', async (req, res) => {
   }
 });
 
+app.get('/api/places-suggest', async (req, res) => {
+  const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const mode = req.query.mode === 'address' ? 'address' : 'area';
+
+  if (rawQuery.length < 2 || rawQuery.length > 140) {
+    return res.json({ suggestions: [] });
+  }
+
+  const formatPhotonFeature = (feature: any): string | null => {
+    const p = feature?.properties;
+    if (!p || typeof p !== 'object') return null;
+    if (mode === 'address') {
+      const streetLine = [p.housenumber, p.street].filter(Boolean).join(' ').trim();
+      const parts = [
+        p.name && p.name !== p.street ? p.name : '',
+        streetLine,
+        p.district || p.suburb || '',
+        p.city || p.town || p.village || p.county || '',
+        p.state || '',
+        p.country || '',
+      ]
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .filter(Boolean);
+      const unique = Array.from(new Set(parts));
+      return unique.length > 0 ? unique.join(', ') : null;
+    }
+
+    const parts = [
+      p.name || p.district || p.suburb || '',
+      p.city || p.town || p.village || '',
+      p.state || '',
+      p.country || '',
+    ]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .filter(Boolean);
+    const unique = Array.from(new Set(parts));
+    return unique.length > 0 ? unique.join(', ') : null;
+  };
+
+  const fetchWithTimeout = async (url: string, headers?: Record<string, string>) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(url, { signal: controller.signal, headers });
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  // Primary: Photon (fast type-ahead autocomplete built on OpenStreetMap)
+  const photonUrl = new URL('https://photon.komoot.io/api/');
+  photonUrl.searchParams.set('q', rawQuery);
+  photonUrl.searchParams.set('limit', '6');
+  photonUrl.searchParams.set('lang', 'en');
+  if (mode === 'area') {
+    photonUrl.searchParams.set('osm_tag', 'place');
+  }
+
+  let suggestions: string[] = [];
+  const photonData = await fetchWithTimeout(photonUrl.toString(), {
+    'User-Agent': 'CasuallyApp/1.0',
+    Accept: 'application/json',
+  });
+  if (Array.isArray(photonData?.features)) {
+    const seen = new Set<string>();
+    for (const f of photonData.features) {
+      const label = formatPhotonFeature(f);
+      if (label && !seen.has(label.toLowerCase())) {
+        seen.add(label.toLowerCase());
+        suggestions.push(label);
+      }
+    }
+  }
+
+  // Retry Photon without osm_tag filter if area query returned no hits (e.g., neighborhoods/suburbs)
+  if (suggestions.length === 0 && mode === 'area') {
+    const broadUrl = new URL('https://photon.komoot.io/api/');
+    broadUrl.searchParams.set('q', rawQuery);
+    broadUrl.searchParams.set('limit', '6');
+    broadUrl.searchParams.set('lang', 'en');
+    const broadData = await fetchWithTimeout(broadUrl.toString(), {
+      'User-Agent': 'CasuallyApp/1.0',
+      Accept: 'application/json',
+    });
+    if (Array.isArray(broadData?.features)) {
+      const seen = new Set<string>();
+      for (const f of broadData.features) {
+        const label = formatPhotonFeature(f);
+        if (label && !seen.has(label.toLowerCase())) {
+          seen.add(label.toLowerCase());
+          suggestions.push(label);
+        }
+      }
+    }
+  }
+
+  // Fallback: OpenStreetMap Nominatim
+  if (suggestions.length === 0) {
+    const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
+    nomUrl.searchParams.set('format', 'jsonv2');
+    nomUrl.searchParams.set('q', rawQuery);
+    nomUrl.searchParams.set('limit', '6');
+    nomUrl.searchParams.set('addressdetails', '1');
+    const nomData = await fetchWithTimeout(nomUrl.toString(), {
+      'User-Agent': 'CasuallyApp/1.0',
+      Accept: 'application/json',
+    });
+    if (Array.isArray(nomData)) {
+      const seen = new Set<string>();
+      for (const item of nomData) {
+        const label = typeof item?.display_name === 'string' ? item.display_name.trim() : '';
+        if (label && !seen.has(label.toLowerCase())) {
+          seen.add(label.toLowerCase());
+          suggestions.push(label);
+        }
+      }
+    }
+  }
+
+  return res.json({ suggestions: suggestions.slice(0, 6) });
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

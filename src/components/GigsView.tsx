@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Loader2,
   Mail,
+  MapPin,
   Pencil,
   Phone,
   Plus,
@@ -32,6 +33,8 @@ import {
   mapDocToGigRequest,
   type GigApplicationRequest,
 } from './GigRequestPopup';
+import { LocationAutocompleteInput } from './LocationAutocompleteInput';
+import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 
 export interface GigListing {
   id: string;
@@ -40,6 +43,7 @@ export interface GigListing {
   posterName: string;
   category: string;
   location: string;
+  address?: string;
   pay: string;
   description: string;
   phone: string;
@@ -54,6 +58,7 @@ interface GigFormState {
   posterName: string;
   category: string;
   location: string;
+  address: string;
   pay: string;
   description: string;
   phone: string;
@@ -75,6 +80,7 @@ const EMPTY_GIG_FORM = (defaults?: Partial<GigFormState>): GigFormState => ({
   posterName: defaults?.posterName || '',
   category: defaults?.category || '',
   location: defaults?.location || '',
+  address: defaults?.address || '',
   pay: defaults?.pay || '',
   description: defaults?.description || '',
   phone: defaults?.phone || '',
@@ -132,6 +138,7 @@ function mapDocToGig(id: string, raw: any): GigListing | null {
     posterName: typeof raw.posterName === 'string' ? raw.posterName : '',
     category: typeof raw.category === 'string' ? raw.category : '',
     location: typeof raw.location === 'string' ? raw.location : '',
+    address: typeof raw.address === 'string' ? raw.address : '',
     pay: typeof raw.pay === 'string' ? raw.pay : '',
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
@@ -176,6 +183,7 @@ export function GigsView({
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingGig !== null || applyingGig !== null;
@@ -253,6 +261,7 @@ export function GigsView({
               : user.displayName || '',
           category: typeof bp.category === 'string' ? bp.category : '',
           location: typeof bp.location === 'string' ? bp.location : '',
+          address: typeof bp.address === 'string' ? bp.address : '',
           phone: typeof bp.phone === 'string' ? bp.phone : '',
           email:
             typeof bp.contactEmail === 'string' && bp.contactEmail.trim()
@@ -269,22 +278,42 @@ export function GigsView({
 
   useEffect(() => {
     if (createModalOpen && !editingGig) {
-      setForm(EMPTY_GIG_FORM(defaults));
+      setForm(
+        EMPTY_GIG_FORM({
+          ...defaults,
+          category: selectedCategory !== 'All' ? selectedCategory : defaults.category || '',
+        })
+      );
       setFormLogoBroken(false);
       setFormError(null);
     }
-  }, [createModalOpen, editingGig, defaults]);
+  }, [createModalOpen, editingGig, defaults, selectedCategory]);
 
   const filteredGigs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return gigs;
-    return gigs.filter((g) =>
-      [g.title, g.posterName, g.category, g.location, g.description, g.pay]
+    const cat = selectedCategory === 'All' ? '' : selectedCategory.toLowerCase();
+    const catKeywords = cat
+      ? cat
+          .split(/[&/,]+/)
+          .map((part) => part.trim())
+          .filter((part) => part.length >= 3)
+      : [];
+
+    return gigs.filter((g) => {
+      if (cat) {
+        const haystack = [g.category, g.title, g.description].join(' ').toLowerCase();
+        const matchesCategory =
+          haystack.includes(cat) ||
+          catKeywords.some((kw) => haystack.includes(kw));
+        if (!matchesCategory) return false;
+      }
+      if (!q) return true;
+      return [g.title, g.posterName, g.category, g.location, g.address || '', g.description, g.pay]
         .join(' ')
         .toLowerCase()
-        .includes(q)
-    );
-  }, [gigs, searchQuery]);
+        .includes(q);
+    });
+  }, [gigs, searchQuery, selectedCategory]);
 
   const closeFormModal = () => {
     setEditingGig(null);
@@ -301,6 +330,7 @@ export function GigsView({
       posterName: gig.posterName,
       category: gig.category,
       location: gig.location,
+      address: gig.address || '',
       pay: gig.pay,
       description: gig.description,
       phone: gig.phone,
@@ -354,6 +384,7 @@ export function GigsView({
         posterName: form.posterName.trim() || user.displayName || user.email,
         category: form.category.trim(),
         location: form.location.trim(),
+        address: form.address.trim(),
         pay: form.pay.trim(),
         description: cleanDescription,
         phone: form.phone.trim(),
@@ -488,6 +519,46 @@ export function GigsView({
 
   return (
     <div className="mx-auto w-full max-w-5xl px-3 pt-20 pb-8 sm:px-5">
+      {/* Casual Simple GiG Types Filter Strip */}
+      <div
+        role="tablist"
+        aria-label="Casual gig types"
+        className="mb-3 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedCategory === 'All'}
+          onClick={() => setSelectedCategory('All')}
+          className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
+            selectedCategory === 'All'
+              ? 'bg-slate-900 text-white shadow-sm'
+              : 'border border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          All GiGs
+        </button>
+        {CASUAL_GIG_TYPES.map((type) => {
+          const active = selectedCategory === type;
+          return (
+            <button
+              key={type}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelectedCategory(type)}
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
+                active
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'border border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {type}
+            </button>
+          );
+        })}
+      </div>
+
       {loading ? (
         <div className="flex justify-center pt-10">
           <div className="flex items-center gap-2 rounded-2xl bg-white/95 px-5 py-3.5 text-sm font-medium text-slate-600 shadow-sm backdrop-blur-md">
@@ -501,22 +572,39 @@ export function GigsView({
             <Wrench className="h-6 w-6" strokeWidth={2} />
           </div>
           <h2 className="font-display mt-3 text-base font-bold text-slate-900">
-            {searchQuery.trim() ? 'No matching GiGs' : 'No GiGs available yet'}
+            {searchQuery.trim()
+              ? 'No matching GiGs'
+              : selectedCategory !== 'All'
+                ? `No ${selectedCategory} GiGs yet`
+                : 'No GiGs available yet'}
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
             {searchQuery.trim()
               ? 'Try a different search term or clear the search bar.'
-              : 'Use the + icon inside the search bar to post a GiG that users can apply to.'}
+              : selectedCategory !== 'All'
+                ? `Be the first to post a ${selectedCategory} gig, or browse all casual gig types.`
+                : 'Use the + icon inside the search bar to post a GiG that users can apply to.'}
           </p>
           {!searchQuery.trim() && (
-            <button
-              type="button"
-              onClick={onOpenCreateModal}
-              className="mt-4 inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add GiG</span>
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenCreateModal}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{selectedCategory !== 'All' ? `Post ${selectedCategory}` : 'Add GiG'}</span>
+              </button>
+              {selectedCategory !== 'All' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('All')}
+                  className="inline-flex min-h-[42px] items-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Show all
+                </button>
+              )}
+            </div>
           )}
         </div>
       ) : (
@@ -661,9 +749,15 @@ export function GigsView({
                       {gig.description}
                     </p>
 
-                    {(gig.phone || gig.email) && (
+                    {(gig.address || gig.phone || gig.email) && (
                       <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs">
-                        <p className="font-semibold text-slate-900">Contact</p>
+                        <p className="font-semibold text-slate-900">Details &amp; contact</p>
+                        {gig.address && (
+                          <p className="flex items-start gap-2 text-slate-600">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <span>{gig.address}</span>
+                          </p>
+                        )}
                         {gig.phone && (
                           <a
                             href={`tel:${gig.phone.replace(/[^\d+]/g, '')}`}
@@ -930,29 +1024,55 @@ export function GigsView({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Trade / category
+                    Gig type / category
                   </label>
                   <input
                     type="text"
+                    list="casual-gig-types"
                     value={form.category}
                     onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
-                    placeholder="e.g. Painting"
+                    placeholder="Choose or type a casual gig"
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
+                  <datalist id="casual-gig-types">
+                    {CASUAL_GIG_TYPES.map((type) => (
+                      <option key={type} value={type} />
+                    ))}
+                  </datalist>
                 </div>
+              </div>
+
+              <div className="-mt-1 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {CASUAL_GIG_TYPES.map((type) => {
+                  const selected = form.category.trim().toLowerCase() === type.toLowerCase();
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, category: type }))}
+                      className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                        selected
+                          ? 'bg-emerald-600 text-white'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Location
+                    Location / area
                   </label>
-                  <input
-                    type="text"
+                  <LocationAutocompleteInput
+                    mode="area"
                     value={form.location}
-                    onChange={(e) => setForm((prev) => ({ ...prev, location: e.target.value }))}
+                    onChange={(val) => setForm((prev) => ({ ...prev, location: val }))}
                     placeholder="e.g. Johannesburg"
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    ariaLabel="Location / area"
                   />
                 </div>
                 <div>
@@ -967,6 +1087,19 @@ export function GigsView({
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Address
+                </label>
+                <LocationAutocompleteInput
+                  mode="address"
+                  value={form.address}
+                  onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
+                  placeholder="Street address (optional)"
+                  ariaLabel="Address"
+                />
               </div>
 
               <div>

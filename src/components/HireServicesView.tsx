@@ -30,6 +30,7 @@ import {
   type AppAuthUser,
 } from '../lib/supabaseData';
 import { uploadProfilePictureToStorage } from '../lib/supabase';
+import { LocationAutocompleteInput } from './LocationAutocompleteInput';
 
 export interface HireServiceListing {
   id: string;
@@ -801,12 +802,12 @@ export function HireServicesView({
                   <label className="mb-1 block text-xs font-medium text-slate-700">
                     Location / area
                   </label>
-                  <input
-                    type="text"
+                  <LocationAutocompleteInput
+                    mode="area"
                     value={form.location}
-                    onChange={(e) => setForm((prev) => ({ ...prev, location: e.target.value }))}
+                    onChange={(val) => setForm((prev) => ({ ...prev, location: val }))}
                     placeholder="e.g. Cape Town"
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    ariaLabel="Location / area"
                   />
                 </div>
                 <div>
@@ -871,12 +872,12 @@ export function HireServicesView({
                     <label className="mb-1 block text-xs font-medium text-slate-700">
                       Address
                     </label>
-                    <input
-                      type="text"
+                    <LocationAutocompleteInput
+                      mode="address"
                       value={form.address}
-                      onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
+                      onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
                       placeholder="Street address"
-                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                      ariaLabel="Address"
                     />
                   </div>
                   <div>
