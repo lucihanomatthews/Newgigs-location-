@@ -665,6 +665,7 @@ export function GigsView({
                           })
                         }
                         aria-label={`View ${gig.posterName || gig.title} logo full screen`}
+                        title="View logo"
                         className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
                       >
                         <img
@@ -976,6 +977,7 @@ export function GigsView({
                   disabled={saving || uploadingLogo}
                   onClick={closeFormModal}
                   aria-label="Close"
+                  title="Close"
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 hover:text-slate-900 disabled:opacity-60"
                 >
                   <X className="h-4 w-4" />
@@ -991,7 +993,7 @@ export function GigsView({
               )}
 
               <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                   {form.logoUrl && !formLogoBroken ? (
                     <img
                       src={form.logoUrl}
@@ -1002,12 +1004,15 @@ export function GigsView({
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-emerald-700">
-                      <Wrench className="h-5 w-5" strokeWidth={2} />
+                      <Wrench className="h-6 w-6" strokeWidth={2} />
                     </div>
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-slate-900">Logo picture</p>
+                  <p className="text-xs font-semibold text-slate-900">GiG picture logo</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Shown on your listing for all users.
+                  </p>
                   <input
                     ref={logoInputRef}
                     type="file"
@@ -1015,12 +1020,12 @@ export function GigsView({
                     onChange={(e) => void handleLogoSelected(e)}
                     className="sr-only"
                   />
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       disabled={uploadingLogo || saving}
                       onClick={() => logoInputRef.current?.click()}
-                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
                     >
                       {uploadingLogo ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1037,7 +1042,7 @@ export function GigsView({
                           setFormLogoBroken(false);
                           setForm((prev) => ({ ...prev, logoUrl: '' }));
                         }}
-                        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-red-600 transition hover:bg-red-50"
+                        className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>Remove</span>
@@ -1092,26 +1097,6 @@ export function GigsView({
                     ))}
                   </datalist>
                 </div>
-              </div>
-
-              <div className="-mt-1 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {CASUAL_GIG_TYPES.map((type) => {
-                  const selected = form.category.trim().toLowerCase() === type.toLowerCase();
-                  return (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setForm((prev) => ({ ...prev, category: type }))}
-                      className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                        selected
-                          ? 'bg-emerald-600 text-white'
-                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {type}
-                    </button>
-                  );
-                })}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
