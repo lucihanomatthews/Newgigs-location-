@@ -6,6 +6,7 @@ import {
   EyeOff,
   Loader2,
   LogOut,
+  Plus,
   Search,
   User,
   Users,
@@ -22,6 +23,7 @@ import {
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 import { BusinessProfileView } from './components/BusinessProfileView';
+import { HireServicesView } from './components/HireServicesView';
 
 type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'profile';
 
@@ -29,7 +31,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
   { id: 'seekers', label: 'Seekers', icon: Users },
   { id: 'vacancies', label: 'Vacancies', icon: ClipboardList },
   { id: 'gigs', label: 'GiGs', icon: Wrench },
-  { id: 'services', label: 'Services', icon: Briefcase },
+  { id: 'services', label: 'Hire Services', icon: Briefcase },
   { id: 'profile', label: 'Profile', icon: User },
 ];
 
@@ -45,6 +47,7 @@ export default function App() {
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAddServiceModal, setShowAddServiceModal] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -108,6 +111,7 @@ export default function App() {
       setMode('signup');
       setActiveTab(null);
       setSearchQuery('');
+      setShowAddServiceModal(false);
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -131,7 +135,7 @@ export default function App() {
         ? 'Search vacancies...'
         : activeTab === 'gigs'
           ? 'Search gigs...'
-          : 'Search services...';
+          : 'Search hire services...';
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
@@ -147,16 +151,31 @@ export default function App() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-11 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              className={`h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 ${
+                activeTab === 'services' ? 'pr-20' : 'pr-11'
+              }`}
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-3 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className={`absolute top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 ${
+                  activeTab === 'services' ? 'right-11' : 'right-3'
+                }`}
               >
                 <X className="h-4 w-4" />
+              </button>
+            )}
+            {activeTab === 'services' && (
+              <button
+                type="button"
+                onClick={() => setShowAddServiceModal(true)}
+                aria-label="Add service"
+                title="Add service"
+                className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.5} />
               </button>
             )}
           </div>
@@ -165,13 +184,22 @@ export default function App() {
 
       <main
         className={`relative z-10 flex min-h-0 flex-1 ${
-          user && activeTab === 'profile'
+          user && (activeTab === 'profile' || activeTab === 'services')
             ? 'items-start overflow-y-auto'
             : 'items-center justify-center p-4'
         }`}
       >
         {user && activeTab === 'profile' && (
           <BusinessProfileView user={user} busy={busy} onSignOut={handleSignOut} />
+        )}
+        {user && activeTab === 'services' && (
+          <HireServicesView
+            user={user}
+            searchQuery={searchQuery}
+            createModalOpen={showAddServiceModal}
+            onCloseCreateModal={() => setShowAddServiceModal(false)}
+            onOpenCreateModal={() => setShowAddServiceModal(true)}
+          />
         )}
         {(!user || activeTab === null) &&
           (!user ? (
@@ -334,7 +362,10 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab((prev) => (prev === item.id ? null : item.id))}
+                  onClick={() => {
+                    setShowAddServiceModal(false);
+                    setActiveTab((prev) => (prev === item.id ? null : item.id));
+                  }}
                   aria-current={active ? 'page' : undefined}
                   aria-label={item.label}
                   className="flex flex-col items-center justify-center gap-0.5 py-1 text-black transition active:scale-95"
@@ -344,7 +375,7 @@ export default function App() {
                     strokeWidth={active ? 2.6 : 2}
                   />
                   <span
-                    className={`text-[10px] leading-tight text-black ${
+                    className={`whitespace-nowrap text-[10px] leading-tight text-black ${
                       active ? 'font-bold' : 'font-medium'
                     }`}
                   >

@@ -1,0 +1,698 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Briefcase,
+  Check,
+  Clock,
+  Globe,
+  Loader2,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  addDoc,
+  collection,
+  db,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  setDoc,
+  type AppAuthUser,
+} from '../lib/supabaseData';
+
+export interface HireServiceListing {
+  id: string;
+  userId: string;
+  title: string;
+  businessName: string;
+  category: string;
+  location: string;
+  rate: string;
+  description: string;
+  phone: string;
+  email: string;
+  address: string;
+  website: string;
+  hours: string;
+  logoUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+interface ServiceFormState {
+  title: string;
+  businessName: string;
+  category: string;
+  location: string;
+  rate: string;
+  description: string;
+  phone: string;
+  email: string;
+  address: string;
+  website: string;
+  hours: string;
+}
+
+interface HireServicesViewProps {
+  user: AppAuthUser;
+  searchQuery: string;
+  createModalOpen: boolean;
+  onCloseCreateModal: () => void;
+  onOpenCreateModal: () => void;
+}
+
+const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => ({
+  title: defaults?.title || '',
+  businessName: defaults?.businessName || '',
+  category: defaults?.category || '',
+  location: defaults?.location || '',
+  rate: defaults?.rate || '',
+  description: defaults?.description || '',
+  phone: defaults?.phone || '',
+  email: defaults?.email || '',
+  address: defaults?.address || '',
+  website: defaults?.website || '',
+  hours: defaults?.hours || '',
+});
+
+function normalizeWebsiteHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function mapDocToService(id: string, raw: any): HireServiceListing | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+  if (!title && !description) return null;
+  return {
+    id,
+    userId: typeof raw.userId === 'string' ? raw.userId : (typeof raw.user_id === 'string' ? raw.user_id : ''),
+    title: title || 'Service',
+    businessName: typeof raw.businessName === 'string' ? raw.businessName : '',
+    category: typeof raw.category === 'string' ? raw.category : '',
+    location: typeof raw.location === 'string' ? raw.location : '',
+    rate: typeof raw.rate === 'string' ? raw.rate : '',
+    description,
+    phone: typeof raw.phone === 'string' ? raw.phone : '',
+    email: typeof raw.email === 'string' ? raw.email : '',
+    address: typeof raw.address === 'string' ? raw.address : '',
+    website: typeof raw.website === 'string' ? raw.website : '',
+    hours: typeof raw.hours === 'string' ? raw.hours : '',
+    logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+  };
+}
+
+export function HireServicesView({
+  user,
+  searchQuery,
+  createModalOpen,
+  onCloseCreateModal,
+  onOpenCreateModal,
+}: HireServicesViewProps) {
+  const [services, setServices] = useState<HireServiceListing[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingService, setEditingService] = useState<HireServiceListing | null>(null);
+  const [form, setForm] = useState<ServiceFormState>(() => EMPTY_FORM({ email: user.email }));
+  const [profileDefaults, setProfileDefaults] = useState<Partial<ServiceFormState> & { logoUrl?: string }>({
+    email: user.email,
+  });
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const modalVisible = createModalOpen || editingService !== null;
+
+  useEffect(() => {
+    const colRef = collection(db, 'services');
+    const unsub = onSnapshot(colRef, (snap) => {
+      const next: HireServiceListing[] = [];
+      snap.docs.forEach((d) => {
+        const mapped = mapDocToService(d.id, d.data());
+        if (mapped) next.push(mapped);
+      });
+      next.sort((a, b) => {
+        const ta = a.updatedAt || a.createdAt ? new Date(a.updatedAt || a.createdAt || '').getTime() : 0;
+        const tb = b.updatedAt || b.createdAt ? new Date(b.updatedAt || b.createdAt || '').getTime() : 0;
+        return tb - ta;
+      });
+      setServices(next);
+      setLoading(false);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getDoc(doc(db, 'users', user.uid))
+      .then((snap) => {
+        if (!active) return;
+        const data = snap.exists() ? snap.data() : null;
+        const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
+        setProfileDefaults({
+          businessName: typeof bp.businessName === 'string' ? bp.businessName : '',
+          category: typeof bp.category === 'string' ? bp.category : '',
+          location: typeof bp.location === 'string' ? bp.location : '',
+          phone: typeof bp.phone === 'string' ? bp.phone : '',
+          email: typeof bp.contactEmail === 'string' && bp.contactEmail.trim() ? bp.contactEmail : user.email,
+          address: typeof bp.address === 'string' ? bp.address : '',
+          website: typeof bp.website === 'string' ? bp.website : '',
+          hours: typeof bp.hours === 'string' ? bp.hours : '',
+          logoUrl: typeof bp.logoUrl === 'string' ? bp.logoUrl : undefined,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user.uid, user.email]);
+
+  useEffect(() => {
+    if (createModalOpen && !editingService) {
+      setForm(EMPTY_FORM(profileDefaults));
+      setFormError(null);
+    }
+  }, [createModalOpen, editingService, profileDefaults]);
+
+  const filteredServices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return services;
+    return services.filter((s) =>
+      [s.title, s.businessName, s.category, s.location, s.description, s.rate]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [services, searchQuery]);
+
+  const closeModal = () => {
+    setEditingService(null);
+    setFormError(null);
+    onCloseCreateModal();
+  };
+
+  const handleOpenEdit = (service: HireServiceListing) => {
+    setEditingService(service);
+    setFormError(null);
+    setForm({
+      title: service.title,
+      businessName: service.businessName,
+      category: service.category,
+      location: service.location,
+      rate: service.rate,
+      description: service.description,
+      phone: service.phone,
+      email: service.email,
+      address: service.address,
+      website: service.website,
+      hours: service.hours,
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = form.title.trim();
+    const cleanDescription = form.description.trim();
+    if (!cleanTitle) {
+      setFormError('Please enter a service title.');
+      return;
+    }
+    if (!cleanDescription) {
+      setFormError('Please enter a description of the service.');
+      return;
+    }
+    if (!form.phone.trim() && !form.email.trim()) {
+      setFormError('Please provide at least a phone number or contact email.');
+      return;
+    }
+
+    setSaving(true);
+    setFormError(null);
+    setFeedback(null);
+    try {
+      const now = new Date().toISOString();
+      const payload = {
+        userId: user.uid,
+        title: cleanTitle,
+        businessName: form.businessName.trim(),
+        category: form.category.trim(),
+        location: form.location.trim(),
+        rate: form.rate.trim(),
+        description: cleanDescription,
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+        address: form.address.trim(),
+        website: form.website.trim(),
+        hours: form.hours.trim(),
+        logoUrl: editingService?.logoUrl || profileDefaults.logoUrl || '',
+        updatedAt: now,
+      };
+
+      if (editingService) {
+        await setDoc(
+          doc(db, 'services', editingService.id),
+          payload,
+          { merge: true }
+        );
+        setFeedback({ type: 'ok', text: 'Service listing updated.' });
+      } else {
+        await addDoc(collection(db, 'services'), {
+          ...payload,
+          createdAt: now,
+        });
+        setFeedback({ type: 'ok', text: 'Service listing added.' });
+      }
+      closeModal();
+    } catch (err: any) {
+      setFormError(err?.message || 'Could not save service listing.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (service: HireServiceListing) => {
+    setDeletingId(service.id);
+    setFeedback(null);
+    try {
+      await deleteDoc(doc(db, 'services', service.id));
+      setFeedback({ type: 'ok', text: 'Service listing removed.' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Could not delete service listing.' });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-3 pt-20 pb-8 sm:px-5">
+      {feedback && (
+        <div
+          className={`mb-4 flex items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-medium shadow-sm backdrop-blur-md ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50/95 text-emerald-800'
+              : 'bg-red-50/95 text-red-700'
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            {feedback.type === 'ok' && <Check className="h-3.5 w-3.5 shrink-0" />}
+            {feedback.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Dismiss message"
+            className="rounded p-0.5 opacity-70 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex justify-center pt-10">
+          <div className="flex items-center gap-2 rounded-2xl bg-white/95 px-5 py-3.5 text-sm font-medium text-slate-600 shadow-sm backdrop-blur-md">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+            <span>Loading services…</span>
+          </div>
+        </div>
+      ) : filteredServices.length === 0 ? (
+        <div className="mx-auto mt-6 max-w-md rounded-2xl border border-slate-200 bg-white/95 p-7 text-center shadow-md backdrop-blur-md">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+            <Briefcase className="h-6 w-6" strokeWidth={2} />
+          </div>
+          <h2 className="font-display mt-3 text-base font-bold text-slate-900">
+            {searchQuery.trim() ? 'No matching services' : 'No services listed yet'}
+          </h2>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+            {searchQuery.trim()
+              ? 'Try a different search term or clear the search bar.'
+              : 'Use the + icon inside the search bar to list a service ready to be hired.'}
+          </p>
+          {!searchQuery.trim() && (
+            <button
+              type="button"
+              onClick={onOpenCreateModal}
+              className="mt-4 inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add service</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredServices.map((service) => {
+            const isOwner = service.userId === user.uid;
+            const metaParts = [service.businessName, service.category, service.location].filter(Boolean);
+            const safeWebsite = normalizeWebsiteHref(service.website);
+
+            return (
+              <article
+                key={service.id}
+                className="flex flex-col rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-md transition hover:shadow-lg"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+                      {service.logoUrl ? (
+                        <img
+                          src={service.logoUrl}
+                          alt={service.businessName || service.title}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-emerald-700">
+                          <Briefcase className="h-5 w-5" strokeWidth={2} />
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="font-display text-base font-bold leading-snug text-slate-900">
+                        {service.title}
+                      </h2>
+                      {metaParts.length > 0 && (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {metaParts.join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {isOwner && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(service)}
+                        aria-label={`Edit ${service.title}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === service.id}
+                        onClick={() => void handleDelete(service)}
+                        aria-label={`Delete ${service.title}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                      >
+                        {deletingId === service.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {service.rate && (
+                  <p className="mt-3 text-xs font-semibold tabular-nums text-emerald-700">
+                    {service.rate}
+                  </p>
+                )}
+
+                <p className="mt-2.5 flex-1 whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                  {service.description}
+                </p>
+
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3.5 text-xs">
+                  <p className="font-semibold text-slate-900">Contact</p>
+                  {service.phone && (
+                    <a
+                      href={`tel:${service.phone.replace(/[^\d+]/g, '')}`}
+                      className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
+                    >
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">{service.phone}</span>
+                    </a>
+                  )}
+                  {service.email && (
+                    <a
+                      href={`mailto:${service.email}`}
+                      className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
+                    >
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">{service.email}</span>
+                    </a>
+                  )}
+                  {service.address && (
+                    <p className="flex items-center gap-2 text-slate-600">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">{service.address}</span>
+                    </p>
+                  )}
+                  {service.hours && (
+                    <p className="flex items-center gap-2 tabular-nums text-slate-600">
+                      <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">{service.hours}</span>
+                    </p>
+                  )}
+                  {service.website && (
+                    <div className="flex items-center gap-2">
+                      <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      {safeWebsite ? (
+                        <a
+                          href={safeWebsite}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="truncate text-emerald-700 hover:underline"
+                        >
+                          {service.website.replace(/^https?:\/\//i, '')}
+                        </a>
+                      ) : (
+                        <span className="truncate text-slate-600">{service.website}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create / Edit Service Listing Modal */}
+      {modalVisible && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="service-modal-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
+              <h2 id="service-modal-title" className="font-display text-base font-bold text-slate-900">
+                {editingService ? 'Edit service' : 'Add service'}
+              </h2>
+              <button
+                type="button"
+                onClick={closeModal}
+                aria-label="Close"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
+              {formError && (
+                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {formError}
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Service title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form.title}
+                  onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                  placeholder="e.g. Home Plumbing Repairs"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Business or provider name
+                  </label>
+                  <input
+                    type="text"
+                    value={form.businessName}
+                    onChange={(e) => setForm((prev) => ({ ...prev, businessName: e.target.value }))}
+                    placeholder="e.g. Oakridge Electrical"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Trade / category
+                  </label>
+                  <input
+                    type="text"
+                    value={form.category}
+                    onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
+                    placeholder="e.g. Plumbing"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Location / area
+                  </label>
+                  <input
+                    type="text"
+                    value={form.location}
+                    onChange={(e) => setForm((prev) => ({ ...prev, location: e.target.value }))}
+                    placeholder="e.g. Cape Town"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Rate / pricing
+                  </label>
+                  <input
+                    type="text"
+                    value={form.rate}
+                    onChange={(e) => setForm((prev) => ({ ...prev, rate: e.target.value }))}
+                    placeholder="e.g. R350 / hr or Free quote"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Description of service *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={form.description}
+                  onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
+                  placeholder="Describe what you do, availability, and what is included."
+                  className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+
+              <div className="border-t border-slate-100 pt-4">
+                <p className="mb-3 text-xs font-bold text-slate-900">Contact information</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Phone number
+                    </label>
+                    <input
+                      type="tel"
+                      value={form.phone}
+                      onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+                      placeholder="+27 21 555 0142"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Contact email
+                    </label>
+                    <input
+                      type="email"
+                      value={form.email}
+                      onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
+                      placeholder="hello@business.com"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Address
+                    </label>
+                    <input
+                      type="text"
+                      value={form.address}
+                      onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
+                      placeholder="Street address"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Hours
+                    </label>
+                    <input
+                      type="text"
+                      value={form.hours}
+                      onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
+                      placeholder="Mon–Fri, 08:00–17:00"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Website
+                  </label>
+                  <input
+                    type="text"
+                    value={form.website}
+                    onChange={(e) => setForm((prev) => ({ ...prev, website: e.target.value }))}
+                    placeholder="yourbusiness.com"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={closeModal}
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>{editingService ? 'Save changes' : 'Publish service'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
