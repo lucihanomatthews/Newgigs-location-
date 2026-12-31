@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Briefcase,
   ClipboardList,
   Eye,
@@ -10,6 +12,8 @@ import {
   Search,
   Settings,
   Users,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
 } from 'lucide-react';
@@ -29,10 +33,24 @@ import { SeekersView } from './components/SeekersView';
 import { GigRequestPopup } from './components/GigRequestPopup';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
+  NotificationBellButton,
+  NotificationPopover,
+} from './components/NotificationBell';
+import {
   markUserOffline,
   useOnlineUsersMap,
   usePresenceHeartbeat,
 } from './hooks/usePresence';
+import { useNotifications } from './hooks/useNotifications';
+import {
+  isBellSoundEnabled,
+  isClickSoundEnabled,
+  playBellSound,
+  playClickSound,
+  setBellSoundEnabled,
+  setClickSoundEnabled,
+  unlockAudioContext,
+} from './lib/sounds';
 
 type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'settings';
 type FilterableTab = Exclude<NavTab, 'settings'>;
@@ -71,10 +89,47 @@ export default function App() {
     gigs: 'All',
     services: 'All',
   });
+  const [clickSoundOn, setClickSoundOn] = useState<boolean>(() => isClickSoundEnabled());
+  const [bellSoundOn, setBellSoundOn] = useState<boolean>(() => isBellSoundEnabled());
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const anyModalOpen = serviceModalOpen || gigModalOpen || vacancyModalOpen || seekerModalOpen;
 
   usePresenceHeartbeat(user);
   const onlineUsers = useOnlineUsersMap(Boolean(user));
+  const { notifications, unreadCount, markAllRead, clearAll } = useNotifications(user);
+
+  useEffect(() => {
+    const handleUnlock = () => {
+      unlockAudioContext();
+    };
+    const handleGlobalClick = (e: MouseEvent) => {
+      unlockAudioContext();
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const interactive = target.closest(
+        'button, a, [role="button"], input[type="checkbox"], input[type="radio"], select, summary'
+      ) as HTMLElement | null;
+      if (!interactive) return;
+      if (interactive.dataset.noGlobalClickSound === 'true') return;
+      if ((interactive as HTMLButtonElement | HTMLInputElement).disabled) return;
+      playClickSound();
+    };
+
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    window.addEventListener('click', handleGlobalClick);
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+      window.removeEventListener('click', handleGlobalClick);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (anyModalOpen || activeTab === 'settings' || activeTab === null) {
+      setNotificationsOpen(false);
+    }
+  }, [anyModalOpen, activeTab]);
 
   useEffect(() => {
     let active = true;
@@ -147,6 +202,7 @@ export default function App() {
       setVacancyModalOpen(false);
       setShowAddSeekerModal(false);
       setSeekerModalOpen(false);
+      setNotificationsOpen(false);
       setSelectedTrades({
         seekers: 'All',
         vacancies: 'All',
@@ -183,7 +239,7 @@ export default function App() {
       <ToolsWallpaper />
 
       {user && activeTab !== null && activeTab !== 'settings' && !anyModalOpen && (
-        <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex flex-col items-center px-3 sm:px-5">
+        <div className="pointer-events-none fixed inset-x-0 top-4 z-40 flex flex-col items-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
@@ -192,21 +248,35 @@ export default function App() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-20 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              className={`h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 ${
+                searchQuery ? 'pr-[112px]' : 'pr-[84px]'
+              }`}
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-11 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className="absolute top-1/2 right-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
+            <NotificationBellButton
+              unreadCount={unreadCount}
+              open={notificationsOpen}
+              onToggle={() => {
+                setNotificationsOpen((prev) => {
+                  const next = !prev;
+                  if (next) markAllRead();
+                  return next;
+                });
+              }}
+            />
             <button
               type="button"
               onClick={() => {
+                setNotificationsOpen(false);
                 if (activeTab === 'services') setShowAddServiceModal(true);
                 else if (activeTab === 'gigs') setShowAddGigModal(true);
                 else if (activeTab === 'vacancies') setShowAddVacancyModal(true);
@@ -235,15 +305,28 @@ export default function App() {
               <Plus className="h-4 w-4" strokeWidth={2.5} />
             </button>
           </div>
-          <div className="pointer-events-auto w-full max-w-xl">
-            <TradeFilterDropdown
-              value={selectedTrades[activeTab]}
-              onChange={(trade) =>
-                setSelectedTrades((prev) => ({ ...prev, [activeTab]: trade }))
-              }
-              resetKey={activeTab}
-            />
-          </div>
+          <NotificationPopover
+            notifications={notifications}
+            open={notificationsOpen}
+            onClose={() => setNotificationsOpen(false)}
+            onClearAll={clearAll}
+            onSelectNotification={(item) => {
+              markAllRead();
+              setNotificationsOpen(false);
+              setActiveTab(item.targetTab);
+            }}
+          />
+          {!notificationsOpen && (
+            <div className="pointer-events-auto w-full max-w-xl">
+              <TradeFilterDropdown
+                value={selectedTrades[activeTab]}
+                onChange={(trade) =>
+                  setSelectedTrades((prev) => ({ ...prev, [activeTab]: trade }))
+                }
+                resetKey={activeTab}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -328,6 +411,102 @@ export default function App() {
                 <h1 className="font-display text-sm font-bold text-slate-900">Settings</h1>
                 <p className="break-all text-[11px] text-slate-500">{user.email}</p>
               </div>
+            </div>
+
+            <div className="mt-4 space-y-2.5 border-b border-slate-100 pb-4">
+              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                Sound
+              </p>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={clickSoundOn}
+                data-no-global-click-sound="true"
+                onClick={() => {
+                  const next = !clickSoundOn;
+                  setClickSoundOn(next);
+                  setClickSoundEnabled(next);
+                  if (next) {
+                    unlockAudioContext();
+                    playClickSound(true);
+                  }
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-700 shadow-xs">
+                    {clickSoundOn ? (
+                      <Volume2 className="h-4 w-4 text-emerald-700" />
+                    ) : (
+                      <VolumeX className="h-4 w-4 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">Click sound</p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Sound when tapping icons &amp; features
+                    </p>
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors ${
+                    clickSoundOn ? 'bg-emerald-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                      clickSoundOn ? 'translate-x-5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={bellSoundOn}
+                data-no-global-click-sound="true"
+                onClick={() => {
+                  const next = !bellSoundOn;
+                  setBellSoundOn(next);
+                  setBellSoundEnabled(next);
+                  if (next) {
+                    unlockAudioContext();
+                    playBellSound(true);
+                  }
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-700 shadow-xs">
+                    {bellSoundOn ? (
+                      <Bell className="h-4 w-4 text-emerald-700" />
+                    ) : (
+                      <BellOff className="h-4 w-4 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">Bell sound</p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Ring for new requests, GiGs, vacancies &amp; seekers
+                    </p>
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors ${
+                    bellSoundOn ? 'bg-emerald-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                      bellSoundOn ? 'translate-x-5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
 
             {notice && (
@@ -521,6 +700,7 @@ export default function App() {
                     setVacancyModalOpen(false);
                     setShowAddSeekerModal(false);
                     setSeekerModalOpen(false);
+                    setNotificationsOpen(false);
                     setActiveTab((prev) => (prev === item.id ? null : item.id));
                   }}
                   aria-current={active ? 'page' : undefined}
