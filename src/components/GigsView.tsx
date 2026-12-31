@@ -1,0 +1,1187 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Mail,
+  Pencil,
+  Phone,
+  Plus,
+  Save,
+  Send,
+  Trash2,
+  Wrench,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  addDoc,
+  collection,
+  db,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  setDoc,
+  type AppAuthUser,
+} from '../lib/supabaseData';
+import { uploadProfilePictureToStorage } from '../lib/supabase';
+import {
+  mapDocToGigRequest,
+  type GigApplicationRequest,
+} from './GigRequestPopup';
+
+export interface GigListing {
+  id: string;
+  userId: string;
+  title: string;
+  posterName: string;
+  category: string;
+  location: string;
+  pay: string;
+  description: string;
+  phone: string;
+  email: string;
+  logoUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+interface GigFormState {
+  title: string;
+  posterName: string;
+  category: string;
+  location: string;
+  pay: string;
+  description: string;
+  phone: string;
+  email: string;
+  logoUrl: string;
+}
+
+interface GigsViewProps {
+  user: AppAuthUser;
+  searchQuery: string;
+  createModalOpen: boolean;
+  onCloseCreateModal: () => void;
+  onOpenCreateModal: () => void;
+  onModalOpenChange?: (open: boolean) => void;
+}
+
+const EMPTY_GIG_FORM = (defaults?: Partial<GigFormState>): GigFormState => ({
+  title: defaults?.title || '',
+  posterName: defaults?.posterName || '',
+  category: defaults?.category || '',
+  location: defaults?.location || '',
+  pay: defaults?.pay || '',
+  description: defaults?.description || '',
+  phone: defaults?.phone || '',
+  email: defaults?.email || '',
+  logoUrl: defaults?.logoUrl || '',
+});
+
+function compressGigLogo(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const img = new Image();
+      img.onerror = () => resolve(result);
+      img.onload = () => {
+        const maxSize = 640;
+        let { width, height } = img;
+        if (width > maxSize || height > maxSize) {
+          if (width >= height) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          } else {
+            width = Math.round((width * maxSize) / height);
+            height = maxSize;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(result);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function mapDocToGig(id: string, raw: any): GigListing | null {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.type !== 'gig') return null;
+  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+  if (!title && !description) return null;
+  return {
+    id,
+    userId: typeof raw.userId === 'string' ? raw.userId : (typeof raw.user_id === 'string' ? raw.user_id : ''),
+    title: title || 'GiG',
+    posterName: typeof raw.posterName === 'string' ? raw.posterName : '',
+    category: typeof raw.category === 'string' ? raw.category : '',
+    location: typeof raw.location === 'string' ? raw.location : '',
+    pay: typeof raw.pay === 'string' ? raw.pay : '',
+    description,
+    phone: typeof raw.phone === 'string' ? raw.phone : '',
+    email: typeof raw.email === 'string' ? raw.email : '',
+    logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+  };
+}
+
+export function GigsView({
+  user,
+  searchQuery,
+  createModalOpen,
+  onCloseCreateModal,
+  onOpenCreateModal,
+  onModalOpenChange,
+}: GigsViewProps) {
+  const [gigs, setGigs] = useState<GigListing[]>([]);
+  const [requests, setRequests] = useState<GigApplicationRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [decisionBusyId, setDecisionBusyId] = useState<string | null>(null);
+  const [editingGig, setEditingGig] = useState<GigListing | null>(null);
+  const [applyingGig, setApplyingGig] = useState<GigListing | null>(null);
+  const [applyName, setApplyName] = useState(user.displayName || '');
+  const [applyPhone, setApplyPhone] = useState('');
+  const [applyEmail, setApplyEmail] = useState(user.email || '');
+  const [applyMessage, setApplyMessage] = useState('');
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [form, setForm] = useState<GigFormState>(() => EMPTY_GIG_FORM({ email: user.email }));
+  const [defaults, setDefaults] = useState<Partial<GigFormState>>({
+    posterName: user.displayName || '',
+    email: user.email,
+  });
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
+  const [fullScreenLogo, setFullScreenLogo] = useState<{ url: string; title: string } | null>(null);
+  const [formLogoBroken, setFormLogoBroken] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
+
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const modalVisible = createModalOpen || editingGig !== null || applyingGig !== null;
+
+  useEffect(() => {
+    onModalOpenChange?.(modalVisible);
+    return () => {
+      if (modalVisible) onModalOpenChange?.(false);
+    };
+  }, [modalVisible, onModalOpenChange]);
+
+  useEffect(() => {
+    if (!popupMessage) return;
+    const timer = window.setTimeout(() => setPopupMessage(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [popupMessage]);
+
+  useEffect(() => {
+    if (!fullScreenLogo) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullScreenLogo(null);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [fullScreenLogo]);
+
+  useEffect(() => {
+    const colRef = collection(db, 'marketListings');
+    const unsub = onSnapshot(colRef, (snap) => {
+      const next: GigListing[] = [];
+      snap.docs.forEach((d) => {
+        const mapped = mapDocToGig(d.id, d.data());
+        if (mapped) next.push(mapped);
+      });
+      next.sort((a, b) => {
+        const ta = a.updatedAt || a.createdAt ? new Date(a.updatedAt || a.createdAt || '').getTime() : 0;
+        const tb = b.updatedAt || b.createdAt ? new Date(b.updatedAt || b.createdAt || '').getTime() : 0;
+        return tb - ta;
+      });
+      setGigs(next);
+      setLoading(false);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const reqCol = collection(db, 'marketRequests');
+    const unsub = onSnapshot(reqCol, (snap) => {
+      const next: GigApplicationRequest[] = [];
+      snap.docs.forEach((d) => {
+        const mapped = mapDocToGigRequest(d.id, d.data());
+        if (mapped) next.push(mapped);
+      });
+      next.sort((a, b) => {
+        const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        return tb - ta;
+      });
+      setRequests(next);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getDoc(doc(db, 'users', user.uid))
+      .then((snap) => {
+        if (!active) return;
+        const data = snap.exists() ? snap.data() : null;
+        const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
+        setDefaults({
+          posterName:
+            typeof bp.businessName === 'string' && bp.businessName.trim()
+              ? bp.businessName
+              : user.displayName || '',
+          category: typeof bp.category === 'string' ? bp.category : '',
+          location: typeof bp.location === 'string' ? bp.location : '',
+          phone: typeof bp.phone === 'string' ? bp.phone : '',
+          email:
+            typeof bp.contactEmail === 'string' && bp.contactEmail.trim()
+              ? bp.contactEmail
+              : user.email,
+          logoUrl: typeof bp.logoUrl === 'string' ? bp.logoUrl : '',
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user.uid, user.displayName, user.email]);
+
+  useEffect(() => {
+    if (createModalOpen && !editingGig) {
+      setForm(EMPTY_GIG_FORM(defaults));
+      setFormLogoBroken(false);
+      setFormError(null);
+    }
+  }, [createModalOpen, editingGig, defaults]);
+
+  const filteredGigs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return gigs;
+    return gigs.filter((g) =>
+      [g.title, g.posterName, g.category, g.location, g.description, g.pay]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [gigs, searchQuery]);
+
+  const closeFormModal = () => {
+    setEditingGig(null);
+    setFormError(null);
+    onCloseCreateModal();
+  };
+
+  const handleOpenEdit = (gig: GigListing) => {
+    setEditingGig(gig);
+    setFormLogoBroken(false);
+    setFormError(null);
+    setForm({
+      title: gig.title,
+      posterName: gig.posterName,
+      category: gig.category,
+      location: gig.location,
+      pay: gig.pay,
+      description: gig.description,
+      phone: gig.phone,
+      email: gig.email,
+      logoUrl: gig.logoUrl || '',
+    });
+  };
+
+  const handleLogoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFormError('Please select an image file.');
+      return;
+    }
+    setUploadingLogo(true);
+    setFormError(null);
+    try {
+      const dataUrl = await compressGigLogo(file);
+      const uploadedUrl = await uploadProfilePictureToStorage(user.uid, dataUrl, 'gig_logo.jpg');
+      setFormLogoBroken(false);
+      setForm((prev) => ({ ...prev, logoUrl: uploadedUrl }));
+    } catch (err: any) {
+      setFormError(err?.message || 'Could not upload logo.');
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleSubmitGig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = form.title.trim();
+    const cleanDescription = form.description.trim();
+    if (!cleanTitle) {
+      setFormError('Please enter a GiG title.');
+      return;
+    }
+    if (!cleanDescription) {
+      setFormError('Please enter a GiG description.');
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
+    try {
+      const now = new Date().toISOString();
+      const payload = {
+        type: 'gig',
+        userId: user.uid,
+        title: cleanTitle,
+        posterName: form.posterName.trim() || user.displayName || user.email,
+        category: form.category.trim(),
+        location: form.location.trim(),
+        pay: form.pay.trim(),
+        description: cleanDescription,
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+        logoUrl: form.logoUrl.trim(),
+        updatedAt: now,
+      };
+      if (editingGig) {
+        await setDoc(doc(db, 'marketListings', editingGig.id), payload, { merge: true });
+        setBrokenLogoIds((prev) => {
+          const next = { ...prev };
+          delete next[editingGig.id];
+          return next;
+        });
+        setPopupMessage({
+          title: 'Updated',
+          text: 'Your GiG listing has been updated.',
+        });
+      } else {
+        await addDoc(collection(db, 'marketListings'), {
+          ...payload,
+          createdAt: now,
+        });
+        setPopupMessage({
+          title: 'Posted',
+          text: 'Your GiG is now available for users to apply.',
+        });
+      }
+      closeFormModal();
+    } catch (err: any) {
+      setFormError(err?.message || 'Could not save GiG.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteGig = async (gig: GigListing) => {
+    setDeletingId(gig.id);
+    try {
+      await deleteDoc(doc(db, 'marketListings', gig.id));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleOpenApply = (gig: GigListing) => {
+    setApplyingGig(gig);
+    setApplyName(defaults.posterName || user.displayName || '');
+    setApplyPhone(defaults.phone || '');
+    setApplyEmail(defaults.email || user.email || '');
+    setApplyMessage('');
+    setApplyError(null);
+  };
+
+  const handleSubmitApply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!applyingGig) return;
+    if (!applyName.trim()) {
+      setApplyError('Please enter your name.');
+      return;
+    }
+    if (!applyPhone.trim() && !applyEmail.trim()) {
+      setApplyError('Please enter a phone number or email.');
+      return;
+    }
+    setApplyBusy(true);
+    setApplyError(null);
+    try {
+      const now = new Date().toISOString();
+      await addDoc(collection(db, 'marketRequests'), {
+        type: 'gig_application',
+        gigId: applyingGig.id,
+        gigTitle: applyingGig.title,
+        posterName: applyingGig.posterName,
+        ownerId: applyingGig.userId,
+        buyerId: user.uid,
+        applicantName: applyName.trim(),
+        applicantEmail: applyEmail.trim(),
+        applicantPhone: applyPhone.trim(),
+        message: applyMessage.trim(),
+        status: 'pending',
+        ownerDismissed: false,
+        applicantNotifiedStatus: '',
+        createdAt: now,
+        updatedAt: now,
+      });
+      const title = applyingGig.title;
+      setApplyingGig(null);
+      setPopupMessage({
+        title: 'Applied',
+        text: `Your request for "${title}" was sent for review.`,
+      });
+    } catch (err: any) {
+      setApplyError(err?.message || 'Could not send apply request.');
+    } finally {
+      setApplyBusy(false);
+    }
+  };
+
+  const handleUnapply = async (req: GigApplicationRequest) => {
+    setDecisionBusyId(req.id);
+    try {
+      await deleteDoc(doc(db, 'marketRequests', req.id));
+    } finally {
+      setDecisionBusyId(null);
+    }
+  };
+
+  const handleOwnerDecision = async (req: GigApplicationRequest, status: 'approved' | 'rejected') => {
+    setDecisionBusyId(req.id);
+    try {
+      await setDoc(
+        doc(db, 'marketRequests', req.id),
+        {
+          status,
+          ownerDismissed: true,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      setPopupMessage({
+        title: status === 'approved' ? 'Approved' : 'Rejected',
+        text:
+          status === 'approved'
+            ? `${req.applicantName}'s request was approved.`
+            : `${req.applicantName}'s request was rejected.`,
+      });
+    } finally {
+      setDecisionBusyId(null);
+    }
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-3 pt-20 pb-8 sm:px-5">
+      {loading ? (
+        <div className="flex justify-center pt-10">
+          <div className="flex items-center gap-2 rounded-2xl bg-white/95 px-5 py-3.5 text-sm font-medium text-slate-600 shadow-sm backdrop-blur-md">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+            <span>Loading GiGs…</span>
+          </div>
+        </div>
+      ) : filteredGigs.length === 0 ? (
+        <div className="mx-auto mt-6 max-w-md rounded-2xl border border-slate-200 bg-white/95 p-7 text-center shadow-md backdrop-blur-md">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+            <Wrench className="h-6 w-6" strokeWidth={2} />
+          </div>
+          <h2 className="font-display mt-3 text-base font-bold text-slate-900">
+            {searchQuery.trim() ? 'No matching GiGs' : 'No GiGs available yet'}
+          </h2>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+            {searchQuery.trim()
+              ? 'Try a different search term or clear the search bar.'
+              : 'Use the + icon inside the search bar to post a GiG that users can apply to.'}
+          </p>
+          {!searchQuery.trim() && (
+            <button
+              type="button"
+              onClick={onOpenCreateModal}
+              className="mt-4 inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add GiG</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredGigs.map((gig) => {
+            const isOwner = gig.userId === user.uid;
+            const isExpanded = Boolean(expandedIds[gig.id]);
+            const metaParts = [gig.posterName, gig.category, gig.location].filter(Boolean);
+            const gigRequests = requests.filter((r) => r.gigId === gig.id);
+            const pendingCount = gigRequests.filter((r) => r.status === 'pending').length;
+            const myRequest = gigRequests.find((r) => r.buyerId === user.uid) || null;
+
+            return (
+              <article
+                key={gig.id}
+                className="flex flex-col rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-sm backdrop-blur-md transition hover:shadow-md"
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {gig.logoUrl && !brokenLogoIds[gig.id] ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullScreenLogo({
+                            url: gig.logoUrl!,
+                            title: gig.posterName || gig.title,
+                          })
+                        }
+                        aria-label={`View ${gig.posterName || gig.title} logo full screen`}
+                        className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
+                      >
+                        <img
+                          src={gig.logoUrl}
+                          alt={gig.posterName || gig.title}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenLogoIds((prev) => ({ ...prev, [gig.id]: true }))
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-emerald-700">
+                        <Wrench className="h-4 w-4" strokeWidth={2} />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <h2 className="font-display truncate text-sm font-bold leading-snug text-slate-900">
+                        {gig.title}
+                      </h2>
+                      {metaParts.length > 0 && (
+                        <p className="truncate text-[11px] text-slate-500">
+                          {metaParts.join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {isOwner && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(gig)}
+                        aria-label={`Edit ${gig.title}`}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === gig.id}
+                        onClick={() => void handleDeleteGig(gig)}
+                        aria-label={`Delete ${gig.title}`}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                      >
+                        {deletingId === gig.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold tabular-nums text-emerald-700">
+                      {gig.pay || (isOwner && pendingCount > 0 ? `${pendingCount} pending` : '\u00A0')}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {!isOwner && !myRequest && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenApply(gig)}
+                        className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
+                      >
+                        <span>Apply</span>
+                      </button>
+                    )}
+                    {!isOwner && myRequest && (
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          myRequest.status === 'approved'
+                            ? 'text-emerald-700'
+                            : myRequest.status === 'rejected'
+                              ? 'text-red-600'
+                              : 'text-slate-600'
+                        }`}
+                      >
+                        {myRequest.status === 'approved'
+                          ? 'Approved'
+                          : myRequest.status === 'rejected'
+                            ? 'Rejected'
+                            : 'Pending'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() =>
+                        setExpandedIds((prev) => ({
+                          ...prev,
+                          [gig.id]: !prev[gig.id],
+                        }))
+                      }
+                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
+                    >
+                      <span>{isExpanded ? 'Hide' : 'Expand'}</span>
+                      {isExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <p className="whitespace-pre-line text-xs leading-relaxed text-slate-700">
+                      {gig.description}
+                    </p>
+
+                    {(gig.phone || gig.email) && (
+                      <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs">
+                        <p className="font-semibold text-slate-900">Contact</p>
+                        {gig.phone && (
+                          <a
+                            href={`tel:${gig.phone.replace(/[^\d+]/g, '')}`}
+                            className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
+                          >
+                            <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <span className="truncate">{gig.phone}</span>
+                          </a>
+                        )}
+                        {gig.email && (
+                          <a
+                            href={`mailto:${gig.email}`}
+                            className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
+                          >
+                            <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <span className="truncate">{gig.email}</span>
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    {!isOwner && myRequest && myRequest.status === 'pending' && (
+                      <div className="mt-3 border-t border-slate-100 pt-3">
+                        <button
+                          type="button"
+                          disabled={decisionBusyId === myRequest.id}
+                          onClick={() => void handleUnapply(myRequest)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+                        >
+                          {decisionBusyId === myRequest.id && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          <span>Unapply</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {isOwner && (
+                      <div className="mt-3 border-t border-slate-100 pt-3">
+                        <p className="text-xs font-semibold text-slate-900">
+                          Applications ({gigRequests.length})
+                        </p>
+                        {gigRequests.length === 0 ? (
+                          <p className="mt-1 text-[11px] text-slate-400">
+                            No applications yet.
+                          </p>
+                        ) : (
+                          <ul className="mt-2 space-y-2.5">
+                            {gigRequests.map((req) => (
+                              <li
+                                key={req.id}
+                                className="rounded-lg bg-slate-50 p-2.5 text-xs"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate font-semibold text-slate-900">
+                                    {req.applicantName}
+                                  </span>
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      req.status === 'approved'
+                                        ? 'text-emerald-700'
+                                        : req.status === 'rejected'
+                                          ? 'text-red-600'
+                                          : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {req.status === 'approved'
+                                      ? 'Approved'
+                                      : req.status === 'rejected'
+                                        ? 'Rejected'
+                                        : 'Pending'}
+                                  </span>
+                                </div>
+                                {req.applicantPhone && (
+                                  <a
+                                    href={`tel:${req.applicantPhone.replace(/[^\d+]/g, '')}`}
+                                    className="mt-1 block truncate tabular-nums text-[11px] text-slate-600 hover:underline"
+                                  >
+                                    {req.applicantPhone}
+                                  </a>
+                                )}
+                                {req.applicantEmail && (
+                                  <a
+                                    href={`mailto:${req.applicantEmail}`}
+                                    className="mt-0.5 block truncate text-[11px] text-slate-600 hover:underline"
+                                  >
+                                    {req.applicantEmail}
+                                  </a>
+                                )}
+                                {req.message && (
+                                  <p className="mt-1 text-[11px] leading-relaxed text-slate-700">
+                                    {req.message}
+                                  </p>
+                                )}
+                                {req.status === 'pending' && (
+                                  <div className="mt-2 flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={decisionBusyId === req.id}
+                                      onClick={() => void handleOwnerDecision(req, 'approved')}
+                                      className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                      <span>Approve</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={decisionBusyId === req.id}
+                                      onClick={() => void handleOwnerDecision(req, 'rejected')}
+                                      className="inline-flex h-7 items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
+                                    >
+                                      <XCircle className="h-3 w-3" />
+                                      <span>Reject</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create / Edit GiG Modal */}
+      {(createModalOpen || editingGig !== null) && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gig-modal-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
+              <h2 id="gig-modal-title" className="font-display truncate text-sm font-bold text-slate-900">
+                {editingGig ? 'Edit GiG' : 'Add GiG'}
+              </h2>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="submit"
+                  form="gig-listing-form"
+                  disabled={saving || uploadingLogo}
+                  aria-label={editingGig ? 'Save GiG' : 'Post GiG'}
+                  title={editingGig ? 'Save' : 'Post'}
+                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-600 px-3 text-[11px] font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-95 disabled:opacity-60"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : editingGig ? (
+                    <Save className="h-3.5 w-3.5" strokeWidth={2.3} />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" strokeWidth={2.3} />
+                  )}
+                  <span>{editingGig ? 'Save' : 'Post'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || uploadingLogo}
+                  onClick={closeFormModal}
+                  aria-label="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 hover:text-slate-900 disabled:opacity-60"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <form id="gig-listing-form" onSubmit={(e) => void handleSubmitGig(e)} className="space-y-4 p-5 pb-6">
+              {formError && (
+                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {formError}
+                </div>
+              )}
+
+              <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
+                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                  {form.logoUrl && !formLogoBroken ? (
+                    <img
+                      src={form.logoUrl}
+                      alt="GiG logo preview"
+                      referrerPolicy="no-referrer"
+                      onError={() => setFormLogoBroken(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-emerald-700">
+                      <Wrench className="h-5 w-5" strokeWidth={2} />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-slate-900">Logo picture</p>
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleLogoSelected(e)}
+                    className="sr-only"
+                  />
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={uploadingLogo || saving}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      {uploadingLogo ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="h-3.5 w-3.5" />
+                      )}
+                      <span>{form.logoUrl ? 'Change logo' : 'Upload logo'}</span>
+                    </button>
+                    {form.logoUrl && (
+                      <button
+                        type="button"
+                        disabled={uploadingLogo || saving}
+                        onClick={() => {
+                          setFormLogoBroken(false);
+                          setForm((prev) => ({ ...prev, logoUrl: '' }));
+                        }}
+                        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-red-600 transition hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  GiG title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form.title}
+                  onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                  placeholder="e.g. Weekend Painting Helper"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Posted by
+                  </label>
+                  <input
+                    type="text"
+                    value={form.posterName}
+                    onChange={(e) => setForm((prev) => ({ ...prev, posterName: e.target.value }))}
+                    placeholder="Service or your name"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Trade / category
+                  </label>
+                  <input
+                    type="text"
+                    value={form.category}
+                    onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
+                    placeholder="e.g. Painting"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Location
+                  </label>
+                  <input
+                    type="text"
+                    value={form.location}
+                    onChange={(e) => setForm((prev) => ({ ...prev, location: e.target.value }))}
+                    placeholder="e.g. Johannesburg"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Pay / budget
+                  </label>
+                  <input
+                    type="text"
+                    value={form.pay}
+                    onChange={(e) => setForm((prev) => ({ ...prev, pay: e.target.value }))}
+                    placeholder="e.g. R600 / day"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Description *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={form.description}
+                  onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
+                  placeholder="Describe the work, dates, and what you need."
+                  className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+
+              <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Phone number
+                  </label>
+                  <input
+                    type="tel"
+                    value={form.phone}
+                    onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    placeholder="+27 21 555 0142"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Contact email
+                  </label>
+                  <input
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
+                    placeholder="hello@business.com"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Apply to GiG Modal */}
+      {applyingGig && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="apply-gig-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+        >
+          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
+              <div className="min-w-0">
+                <h2 id="apply-gig-title" className="font-display truncate text-sm font-bold text-slate-900">
+                  Apply to GiG
+                </h2>
+                <p className="truncate text-[11px] text-slate-500">{applyingGig.title}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="submit"
+                  form="apply-gig-form"
+                  disabled={applyBusy}
+                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-600 px-3 text-[11px] font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {applyBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" strokeWidth={2.3} />
+                  )}
+                  <span>Send</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={applyBusy}
+                  onClick={() => setApplyingGig(null)}
+                  aria-label="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 hover:text-slate-900"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <form id="apply-gig-form" onSubmit={(e) => void handleSubmitApply(e)} className="space-y-3.5 p-5 pb-6">
+              {applyError && (
+                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {applyError}
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Your name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={applyName}
+                  onChange={(e) => setApplyName(e.target.value)}
+                  placeholder="Full name"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Phone number
+                  </label>
+                  <input
+                    type="tel"
+                    value={applyPhone}
+                    onChange={(e) => setApplyPhone(e.target.value)}
+                    placeholder="+27 82 555 0199"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={applyEmail}
+                    onChange={(e) => setApplyEmail(e.target.value)}
+                    placeholder="you@email.com"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Short note (optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={applyMessage}
+                  onChange={(e) => setApplyMessage(e.target.value)}
+                  placeholder="Share your experience or availability."
+                  className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                />
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Posted / Updated / Applied Pop-up Message */}
+      {popupMessage && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          onClick={() => setPopupMessage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+              <Check className="h-6 w-6" strokeWidth={2.5} />
+            </div>
+            <h3 className="font-display mt-3.5 text-lg font-bold text-slate-900">
+              {popupMessage.title}
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+              {popupMessage.text}
+            </p>
+            <button
+              type="button"
+              onClick={() => setPopupMessage(null)}
+              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen GiG Logo Viewer */}
+      {fullScreenLogo && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${fullScreenLogo.title} logo`}
+          onClick={() => setFullScreenLogo(null)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={() => setFullScreenLogo(null)}
+            aria-label="Close full screen logo"
+            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={fullScreenLogo.url}
+            alt={fullScreenLogo.title}
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+          />
+          <p className="mt-3 max-w-md truncate text-center text-sm font-medium text-white/90">
+            {fullScreenLogo.title}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

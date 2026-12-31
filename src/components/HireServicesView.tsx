@@ -189,6 +189,7 @@ export function HireServicesView({
   });
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [fullScreenLogo, setFullScreenLogo] = useState<{ url: string; title: string } | null>(null);
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
@@ -196,6 +197,15 @@ export function HireServicesView({
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingService !== null;
+
+  useEffect(() => {
+    if (!fullScreenLogo) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullScreenLogo(null);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [fullScreenLogo]);
 
   useEffect(() => {
     onModalOpenChange?.(modalVisible);
@@ -479,8 +489,19 @@ export function HireServicesView({
               >
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100">
-                      {service.logoUrl && !brokenLogoIds[service.id] ? (
+                    {service.logoUrl && !brokenLogoIds[service.id] ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullScreenLogo({
+                            url: service.logoUrl!,
+                            title: service.businessName || service.title,
+                          })
+                        }
+                        aria-label={`View ${service.businessName || service.title} logo full screen`}
+                        title="View logo"
+                        className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
+                      >
                         <img
                           src={service.logoUrl}
                           alt={service.businessName || service.title}
@@ -490,12 +511,12 @@ export function HireServicesView({
                           }
                           className="h-full w-full object-cover"
                         />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-emerald-700">
-                          <Briefcase className="h-4 w-4" strokeWidth={2} />
-                        </div>
-                      )}
-                    </div>
+                      </button>
+                    ) : (
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-emerald-700">
+                        <Briefcase className="h-4 w-4" strokeWidth={2} />
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <h2 className="font-display truncate text-sm font-bold leading-snug text-slate-900">
                         {service.title}
@@ -928,6 +949,36 @@ export function HireServicesView({
               OK
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Full-Screen Service Logo Viewer */}
+      {fullScreenLogo && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${fullScreenLogo.title} logo`}
+          onClick={() => setFullScreenLogo(null)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={() => setFullScreenLogo(null)}
+            aria-label="Close full screen logo"
+            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={fullScreenLogo.url}
+            alt={fullScreenLogo.title}
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+          />
+          <p className="mt-3 max-w-md truncate text-center text-sm font-medium text-white/90">
+            {fullScreenLogo.title}
+          </p>
         </div>
       )}
     </div>

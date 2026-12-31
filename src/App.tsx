@@ -22,6 +22,8 @@ import {
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 import { HireServicesView } from './components/HireServicesView';
+import { GigsView } from './components/GigsView';
+import { GigRequestPopup } from './components/GigRequestPopup';
 
 type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services';
 
@@ -46,6 +48,9 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [showAddGigModal, setShowAddGigModal] = useState(false);
+  const [gigModalOpen, setGigModalOpen] = useState(false);
+  const anyModalOpen = serviceModalOpen || gigModalOpen;
 
   useEffect(() => {
     let active = true;
@@ -111,6 +116,8 @@ export default function App() {
       setSearchQuery('');
       setShowAddServiceModal(false);
       setServiceModalOpen(false);
+      setShowAddGigModal(false);
+      setGigModalOpen(false);
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -140,7 +147,7 @@ export default function App() {
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {user && activeTab !== null && !serviceModalOpen && (
+      {user && activeTab !== null && !anyModalOpen && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -151,7 +158,7 @@ export default function App() {
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
               className={`h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 ${
-                activeTab === 'services' ? 'pr-20' : 'pr-11'
+                activeTab === 'services' || activeTab === 'gigs' ? 'pr-20' : 'pr-11'
               }`}
             />
             {searchQuery && (
@@ -160,18 +167,21 @@ export default function App() {
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
                 className={`absolute top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 ${
-                  activeTab === 'services' ? 'right-11' : 'right-3'
+                  activeTab === 'services' || activeTab === 'gigs' ? 'right-11' : 'right-3'
                 }`}
               >
                 <X className="h-4 w-4" />
               </button>
             )}
-            {activeTab === 'services' && (
+            {(activeTab === 'services' || activeTab === 'gigs') && (
               <button
                 type="button"
-                onClick={() => setShowAddServiceModal(true)}
-                aria-label="Add service"
-                title="Add service"
+                onClick={() => {
+                  if (activeTab === 'services') setShowAddServiceModal(true);
+                  else setShowAddGigModal(true);
+                }}
+                aria-label={activeTab === 'services' ? 'Add service' : 'Add GiG'}
+                title={activeTab === 'services' ? 'Add service' : 'Add GiG'}
                 className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
               >
                 <Plus className="h-4 w-4" strokeWidth={2.5} />
@@ -183,7 +193,7 @@ export default function App() {
 
       <main
         className={`relative z-10 flex min-h-0 flex-1 ${
-          user && activeTab === 'services'
+          user && (activeTab === 'services' || activeTab === 'gigs')
             ? 'items-start overflow-y-auto'
             : 'items-center justify-center p-4'
         }`}
@@ -196,6 +206,16 @@ export default function App() {
             onCloseCreateModal={() => setShowAddServiceModal(false)}
             onOpenCreateModal={() => setShowAddServiceModal(true)}
             onModalOpenChange={setServiceModalOpen}
+          />
+        )}
+        {user && activeTab === 'gigs' && (
+          <GigsView
+            user={user}
+            searchQuery={searchQuery}
+            createModalOpen={showAddGigModal}
+            onCloseCreateModal={() => setShowAddGigModal(false)}
+            onOpenCreateModal={() => setShowAddGigModal(true)}
+            onModalOpenChange={setGigModalOpen}
           />
         )}
         {(!user || activeTab === null) &&
@@ -344,8 +364,8 @@ export default function App() {
           ))}
       </main>
 
-      {/* Bottom Menu Bar: shown only after successful signup or sign-in, hidden when adding/editing a service */}
-      {user && !serviceModalOpen && (
+      {/* Bottom Menu Bar: shown only after successful signup or sign-in, hidden when adding/editing */}
+      {user && !anyModalOpen && (
         <nav
           aria-label="Bottom navigation"
           className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
@@ -362,6 +382,8 @@ export default function App() {
                   onClick={() => {
                     setShowAddServiceModal(false);
                     setServiceModalOpen(false);
+                    setShowAddGigModal(false);
+                    setGigModalOpen(false);
                     setActiveTab((prev) => (prev === item.id ? null : item.id));
                   }}
                   aria-current={active ? 'page' : undefined}
@@ -385,6 +407,8 @@ export default function App() {
           </div>
         </nav>
       )}
+
+      {user && <GigRequestPopup user={user} />}
     </div>
   );
 }
