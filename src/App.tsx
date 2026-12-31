@@ -8,6 +8,7 @@ import {
   LogOut,
   Plus,
   Search,
+  Settings,
   Users,
   Wrench,
   X,
@@ -26,13 +27,15 @@ import { GigsView } from './components/GigsView';
 import { GigRequestPopup } from './components/GigRequestPopup';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 
-type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services';
+type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'settings';
+type FilterableTab = Exclude<NavTab, 'settings'>;
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }> = [
   { id: 'seekers', label: 'Seekers', icon: Users },
   { id: 'vacancies', label: 'Vacancies', icon: ClipboardList },
   { id: 'gigs', label: 'GiGs', icon: Wrench },
   { id: 'services', label: 'Hire Services', icon: Briefcase },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export default function App() {
@@ -51,7 +54,7 @@ export default function App() {
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [showAddGigModal, setShowAddGigModal] = useState(false);
   const [gigModalOpen, setGigModalOpen] = useState(false);
-  const [selectedTrades, setSelectedTrades] = useState<Record<NavTab, string>>({
+  const [selectedTrades, setSelectedTrades] = useState<Record<FilterableTab, string>>({
     seekers: 'All',
     vacancies: 'All',
     gigs: 'All',
@@ -160,7 +163,7 @@ export default function App() {
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {user && activeTab !== null && !anyModalOpen && (
+      {user && activeTab !== null && activeTab !== 'settings' && !anyModalOpen && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex flex-col items-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -247,6 +250,39 @@ export default function App() {
             onOpenCreateModal={() => setShowAddGigModal(true)}
             onModalOpenChange={setGigModalOpen}
           />
+        )}
+        {user && activeTab === 'settings' && (
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
+            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-black">
+                <Settings className="h-5 w-5" strokeWidth={2.2} />
+              </div>
+              <div className="min-w-0">
+                <h1 className="font-display text-sm font-bold text-slate-900">Settings</h1>
+                <p className="break-all text-[11px] text-slate-500">{user.email}</p>
+              </div>
+            </div>
+
+            {notice && (
+              <div className="mt-3 break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {notice.text}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSignOut()}
+              className="mt-4 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
+            >
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
+              <span>Log out</span>
+            </button>
+          </div>
         )}
         {(!user || activeTab === null) &&
           (!user ? (
@@ -400,7 +436,7 @@ export default function App() {
           aria-label="Bottom navigation"
           className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
         >
-          <div className="mx-auto grid h-16 max-w-xl grid-cols-4 items-center px-1">
+          <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-0.5 sm:px-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -418,14 +454,14 @@ export default function App() {
                   }}
                   aria-current={active ? 'page' : undefined}
                   aria-label={item.label}
-                  className="flex flex-col items-center justify-center gap-0.5 py-1 text-black transition active:scale-95"
+                  className="flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-black transition active:scale-95"
                 >
                   <Icon
-                    className={isGigs ? 'h-7 w-7 text-black' : 'h-5 w-5 text-black'}
+                    className={isGigs ? 'h-7 w-7 shrink-0 text-black' : 'h-5 w-5 shrink-0 text-black'}
                     strokeWidth={active ? 2.6 : 2}
                   />
                   <span
-                    className={`whitespace-nowrap text-[10px] leading-tight text-black ${
+                    className={`max-w-full text-center text-[10px] leading-tight text-black ${
                       active ? 'font-bold' : 'font-medium'
                     }`}
                   >
