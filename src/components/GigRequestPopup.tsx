@@ -23,6 +23,10 @@ import {
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 import { GigNavigationMap } from './GigNavigationMap';
 import { isRecordSafe, maskSensitivePrivateText } from '../lib/privacyAndSafety';
+import {
+  buildLocationCandidates,
+  geocodeLocationCandidate,
+} from '../lib/roadNavigation';
 
 export interface GigApplicationRequest {
   id: string;
@@ -308,30 +312,77 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     setBusyAction(decision);
     setErrorText(null);
     try {
+      const now = new Date().toISOString();
       const updates: Record<string, any> = {
         status: decision,
         ownerDismissed: true,
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       };
 
       if (decision === 'approved' && incomingRequest.type === 'gig_application') {
         let gigAddress = incomingRequest.gigAddress || '';
         let gigLocation = incomingRequest.gigLocation || '';
-        if ((!gigAddress && !gigLocation) && incomingRequest.gigId) {
+        let destLat =
+          typeof incomingRequest.ownerLat === 'number' && Number.isFinite(incomingRequest.ownerLat)
+            ? incomingRequest.ownerLat
+            : undefined;
+        let destLng =
+          typeof incomingRequest.ownerLng === 'number' && Number.isFinite(incomingRequest.ownerLng)
+            ? incomingRequest.ownerLng
+            : undefined;
+
+        if (
+          incomingRequest.gigId &&
+          ((!gigAddress && !gigLocation) || destLat === undefined || destLng === undefined)
+        ) {
           try {
             const gigSnap = await getDoc(doc(db, 'marketListings', incomingRequest.gigId));
             if (gigSnap.exists()) {
               const raw = gigSnap.data();
-              if (typeof raw?.address === 'string') gigAddress = raw.address;
-              if (typeof raw?.location === 'string') gigLocation = raw.location;
+              if (!gigAddress && typeof raw?.address === 'string') gigAddress = raw.address;
+              if (!gigLocation && typeof raw?.location === 'string') gigLocation = raw.location;
+              if (destLat === undefined && typeof raw?.lat === 'number' && Number.isFinite(raw.lat)) {
+                destLat = raw.lat;
+              }
+              if (destLng === undefined && typeof raw?.lng === 'number' && Number.isFinite(raw.lng)) {
+                destLng = raw.lng;
+              }
             }
           } catch {
             // Continue even if listing lookup fails
           }
         }
+
+        if (destLat === undefined || destLng === undefined) {
+          const candidates = buildLocationCandidates(gigAddress, gigLocation);
+          if (candidates.length > 0) {
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+            try {
+              for (const candidate of candidates) {
+                if (controller.signal.aborted) break;
+                const found = await geocodeLocationCandidate(candidate, controller.signal);
+                if (found) {
+                  destLat = found.lat;
+                  destLng = found.lng;
+                  break;
+                }
+              }
+            } finally {
+              window.clearTimeout(timeoutId);
+            }
+          }
+        }
+
         updates.gigAddress = gigAddress;
         updates.gigLocation = gigLocation;
         updates.navigationActive = true;
+        if (destLat !== undefined && destLng !== undefined) {
+          updates.ownerLat = destLat;
+          updates.ownerLng = destLng;
+          updates.ownerDestLocked = true;
+          updates.ownerDestLockedAt = now;
+        }
       }
 
       await setDoc(

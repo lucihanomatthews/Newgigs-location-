@@ -32,6 +32,7 @@ import {
 import { db, doc, setDoc } from '../lib/supabaseData';
 import type { GigApplicationRequest } from './GigRequestPopup';
 import { checkContentSafety } from '../lib/privacyAndSafety';
+import { buildLocationCandidates } from '../lib/roadNavigation';
 
 function escapeHtml(text: string): string {
   return text
@@ -578,8 +579,8 @@ export function GigNavigationMap({
   const [geoStatus, setGeoStatus] = useState<string>('Locating exact GPS & road route…');
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsLocating, setGpsLocating] = useState(false);
-  const [navStarted, setNavStarted] = useState(false);
-  const [followUser, setFollowUser] = useState(false);
+  const [navStarted, setNavStarted] = useState(role === 'seeker');
+  const [followUser, setFollowUser] = useState(role === 'seeker');
   const [arrived, setArrived] = useState(false);
   const [routeInfo, setRouteInfo] = useState<{
     distanceKm: number;
@@ -706,17 +707,7 @@ export function GigNavigationMap({
 
     const run = async () => {
       setGeocoding(true);
-      const combined = [request.gigAddress || '', request.gigLocation || '']
-        .map((c) => c.trim())
-        .filter(Boolean)
-        .join(', ');
-      const candidates = Array.from(
-        new Set(
-          [combined, request.gigAddress || '', request.gigLocation || '']
-            .map((c) => c.trim())
-            .filter(Boolean)
-        )
-      );
+      const candidates = buildLocationCandidates(request.gigAddress, request.gigLocation);
 
       let found: LatLng | null = null;
       for (const candidate of candidates) {

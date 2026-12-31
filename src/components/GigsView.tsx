@@ -8,6 +8,7 @@ import {
   Flag,
   Globe,
   Loader2,
+  LocateFixed,
   Mail,
   MapPin,
   Navigation,
@@ -61,6 +62,11 @@ import {
 import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
 import { GigPostMapModal } from './GigPostMapModal';
+import { GigPinPickerModal } from './GigPinPickerModal';
+import {
+  buildLocationCandidates,
+  geocodeLocationCandidate,
+} from '../lib/roadNavigation';
 
 export interface GigListing {
   id: string;
@@ -97,6 +103,8 @@ interface GigFormState {
   hours: string;
   website: string;
   logoUrl: string;
+  lat?: number;
+  lng?: number;
 }
 
 interface GigsViewProps {
@@ -125,6 +133,8 @@ const EMPTY_GIG_FORM = (defaults?: Partial<GigFormState>): GigFormState => ({
   hours: defaults?.hours || '',
   website: defaults?.website || '',
   logoUrl: defaults?.logoUrl || '',
+  lat: defaults?.lat,
+  lng: defaults?.lng,
 });
 
 function compressGigLogo(file: File): Promise<string> {
@@ -250,10 +260,16 @@ export function GigsView({
   const [mapViewerOpen, setMapViewerOpen] = useState(false);
   const [mapInitialGigId, setMapInitialGigId] = useState<string | null>(null);
   const [mapAutoNavigate, setMapAutoNavigate] = useState(false);
+  const [pinPickerOpen, setPinPickerOpen] = useState(false);
+  const [locatingFormGps, setLocatingFormGps] = useState(false);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible =
-    createModalOpen || editingGig !== null || applyingGig !== null || mapViewerOpen;
+    createModalOpen ||
+    editingGig !== null ||
+    applyingGig !== null ||
+    mapViewerOpen ||
+    pinPickerOpen;
 
   useEffect(() => {
     setReportedIds(getReportedListingIds(user.uid));
@@ -446,7 +462,33 @@ export function GigsView({
       hours: gig.hours,
       website: gig.website,
       logoUrl: gig.logoUrl || '',
+      lat: gig.lat,
+      lng: gig.lng,
     });
+  };
+
+  const handleCaptureGigGps = () => {
+    if (!navigator.geolocation) {
+      setFormError('Location services are unavailable on this device.');
+      return;
+    }
+    setLocatingFormGps(true);
+    setFormError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingFormGps(false);
+        setForm((prev) => ({
+          ...prev,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        }));
+      },
+      () => {
+        setLocatingFormGps(false);
+        setFormError('Allow location access or tap "Pin on map" to choose the GiG spot.');
+      },
+      { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 }
+    );
   };
 
   const handleLogoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -489,6 +531,7 @@ export function GigsView({
       form.posterName,
       form.category,
       form.location,
+      form.address,
       form.pay,
       form.hours,
       form.phone,
@@ -506,8 +549,32 @@ export function GigsView({
     setSaving(true);
     setFormError(null);
     try {
+      let resolvedLat = typeof form.lat === 'number' && Number.isFinite(form.lat) ? form.lat : undefined;
+      let resolvedLng = typeof form.lng === 'number' && Number.isFinite(form.lng) ? form.lng : undefined;
+
+      if (resolvedLat === undefined || resolvedLng === undefined) {
+        const candidates = buildLocationCandidates(form.address, form.location);
+        if (candidates.length > 0) {
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), 4000);
+          try {
+            for (const candidate of candidates) {
+              if (controller.signal.aborted) break;
+              const found = await geocodeLocationCandidate(candidate, controller.signal);
+              if (found) {
+                resolvedLat = found.lat;
+                resolvedLng = found.lng;
+                break;
+              }
+            }
+          } finally {
+            window.clearTimeout(timeoutId);
+          }
+        }
+      }
+
       const now = new Date().toISOString();
-      const payload = {
+      const payload: Record<string, any> = {
         type: 'gig',
         userId: user.uid,
         title: cleanTitle,
@@ -523,6 +590,9 @@ export function GigsView({
         hours: form.hours.trim(),
         website: form.website.trim(),
         logoUrl: form.logoUrl.trim(),
+        ...(resolvedLat !== undefined && resolvedLng !== undefined
+          ? { lat: resolvedLat, lng: resolvedLng }
+          : { lat: null, lng: null }),
         updatedAt: now,
       };
       if (editingGig) {
@@ -591,6 +661,11 @@ export function GigsView({
     setApplyBusy(true);
     setApplyError(null);
     try {
+      const hasGigCoords =
+        typeof applyingGig.lat === 'number' &&
+        Number.isFinite(applyingGig.lat) &&
+        typeof applyingGig.lng === 'number' &&
+        Number.isFinite(applyingGig.lng);
       const now = new Date().toISOString();
       const docRef = await addDoc(collection(db, 'marketRequests'), {
         type: 'gig_application',
@@ -598,6 +673,14 @@ export function GigsView({
         gigTitle: applyingGig.title,
         gigAddress: applyingGig.address || '',
         gigLocation: applyingGig.location || '',
+        ...(hasGigCoords
+          ? {
+              ownerLat: applyingGig.lat,
+              ownerLng: applyingGig.lng,
+              ownerDestLocked: true,
+              ownerDestLockedAt: now,
+            }
+          : {}),
         posterName: applyingGig.posterName,
         ownerId: applyingGig.userId,
         buyerId: user.uid,
@@ -638,16 +721,60 @@ export function GigsView({
   const handleOwnerDecision = async (req: GigApplicationRequest, status: 'approved' | 'rejected') => {
     setDecisionBusyId(req.id);
     try {
+      const now = new Date().toISOString();
       const targetGig = gigs.find((g) => g.id === req.gigId);
       const updates: Record<string, any> = {
         status,
         ownerDismissed: true,
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       };
       if (status === 'approved') {
+        const resolvedAddress = req.gigAddress || targetGig?.address || '';
+        const resolvedLocation = req.gigLocation || targetGig?.location || '';
         updates.navigationActive = true;
-        updates.gigAddress = req.gigAddress || targetGig?.address || '';
-        updates.gigLocation = req.gigLocation || targetGig?.location || '';
+        updates.gigAddress = resolvedAddress;
+        updates.gigLocation = resolvedLocation;
+
+        let destLat =
+          typeof req.ownerLat === 'number' && Number.isFinite(req.ownerLat)
+            ? req.ownerLat
+            : typeof targetGig?.lat === 'number' && Number.isFinite(targetGig.lat)
+              ? targetGig.lat
+              : undefined;
+        let destLng =
+          typeof req.ownerLng === 'number' && Number.isFinite(req.ownerLng)
+            ? req.ownerLng
+            : typeof targetGig?.lng === 'number' && Number.isFinite(targetGig.lng)
+              ? targetGig.lng
+              : undefined;
+
+        if (destLat === undefined || destLng === undefined) {
+          const candidates = buildLocationCandidates(resolvedAddress, resolvedLocation);
+          if (candidates.length > 0) {
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+            try {
+              for (const candidate of candidates) {
+                if (controller.signal.aborted) break;
+                const found = await geocodeLocationCandidate(candidate, controller.signal);
+                if (found) {
+                  destLat = found.lat;
+                  destLng = found.lng;
+                  break;
+                }
+              }
+            } finally {
+              window.clearTimeout(timeoutId);
+            }
+          }
+        }
+
+        if (destLat !== undefined && destLng !== undefined) {
+          updates.ownerLat = destLat;
+          updates.ownerLng = destLng;
+          updates.ownerDestLocked = true;
+          updates.ownerDestLockedAt = now;
+        }
       }
       await setDoc(
         doc(db, 'marketRequests', req.id),
@@ -1438,6 +1565,73 @@ export function GigsView({
                 </div>
               </div>
 
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Destination address for navigation (optional)
+                  </label>
+                  <LocationAutocompleteInput
+                    mode="address"
+                    value={form.address}
+                    onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
+                    placeholder="Street, landmark, or business location"
+                    ariaLabel="Destination address for navigation"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="min-w-0 text-[11px]">
+                    {typeof form.lat === 'number' && typeof form.lng === 'number' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                        <Check className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Exact map pin set ({form.lat.toFixed(4)}, {form.lng.toFixed(4)})
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-500">
+                        Pin the exact GiG spot for approved navigation
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPinPickerOpen(true)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50"
+                    >
+                      <MapPin className="h-3 w-3" />
+                      <span>
+                        {typeof form.lat === 'number' && typeof form.lng === 'number'
+                          ? 'Adjust pin'
+                          : 'Pin on map'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={locatingFormGps}
+                      onClick={handleCaptureGigGps}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      <LocateFixed
+                        className={`h-3 w-3 text-blue-600 ${locatingFormGps ? 'animate-pulse' : ''}`}
+                      />
+                      <span>{locatingFormGps ? 'Locating…' : 'Use GPS'}</span>
+                    </button>
+                    {typeof form.lat === 'number' && typeof form.lng === 'number' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({ ...prev, lat: undefined, lng: undefined }))
+                        }
+                        className="inline-flex h-8 items-center rounded-lg px-2 text-[11px] font-semibold text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
                   Description *
@@ -1769,6 +1963,22 @@ export function GigsView({
             gigId: g.id,
             gigTitle: g.title,
           });
+        }}
+      />
+
+      <GigPinPickerModal
+        open={pinPickerOpen}
+        initialCoords={
+          typeof form.lat === 'number' && typeof form.lng === 'number'
+            ? { lat: form.lat, lng: form.lng }
+            : null
+        }
+        addressHint={form.address}
+        locationHint={form.location}
+        onClose={() => setPinPickerOpen(false)}
+        onConfirm={(coords) => {
+          setForm((prev) => ({ ...prev, lat: coords.lat, lng: coords.lng }));
+          setPinPickerOpen(false);
         }}
       />
 

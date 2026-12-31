@@ -107,7 +107,8 @@ const HELP_TOPICS: HelpTopic[] = [
     summary: 'Real-time map navigation after approval with mutual cancellation reasons.',
     icon: MapPin,
     details: [
-      'When a GiG application is approved, both the GiG owner and the accepted worker can open the live GiG navigation map.',
+      'When posting a GiG, businesses and services can set an address, capture GPS, or drop a map pin for the exact GiG destination.',
+      'When a user or other service applies and gets approved, Casually automatically starts exact turn-by-turn road navigation from their exact GPS location to the GiG destination.',
       'Either side can cancel GiG navigation, but must enter a clear reason that is sent directly to the other person.',
       'After work is completed, both parties can leave star ratings and feedback that appear on profiles.',
     ],
