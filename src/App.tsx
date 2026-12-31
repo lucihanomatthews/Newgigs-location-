@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Loader2, LogOut, X } from 'lucide-react';
+import {
+  Briefcase,
+  ClipboardList,
+  Eye,
+  EyeOff,
+  Loader2,
+  LogOut,
+  User,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
 import {
   onAuthStateChanged,
   signInWithEmailPassword,
@@ -9,6 +20,16 @@ import {
   type AppAuthUser,
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
+
+type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'profile';
+
+const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }> = [
+  { id: 'seekers', label: 'Seekers', icon: Users },
+  { id: 'vacancies', label: 'Vacancies', icon: ClipboardList },
+  { id: 'gigs', label: 'GiGs', icon: Wrench },
+  { id: 'services', label: 'Services', icon: Briefcase },
+  { id: 'profile', label: 'Profile', icon: User },
+];
 
 export default function App() {
   const [user, setUser] = useState<AppAuthUser | null>(null);
@@ -20,6 +41,7 @@ export default function App() {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<NavTab | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -81,6 +103,7 @@ export default function App() {
       setPassword('');
       setAgreedToTerms(false);
       setMode('signup');
+      setActiveTab(null);
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -97,159 +120,192 @@ export default function App() {
     );
   }
 
-  if (!user) {
-    return (
-      <div className="relative flex h-dvh flex-col bg-slate-100 text-slate-900">
-        <ToolsWallpaper />
-        <main className="relative z-10 flex flex-1 items-center justify-center p-4">
-          <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
-            <form onSubmit={handleSubmit} className="space-y-2.5">
-              <div className="mb-1 text-center">
-                <span className="font-display text-lg font-extrabold tracking-tight text-black">
-                  Casually
-                </span>
-              </div>
-              <h1 className="font-display text-center text-sm font-bold tracking-tight text-slate-700">
-                {mode === 'signup' ? 'Create account' : 'Sign in'}
-              </h1>
+  return (
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
+      <ToolsWallpaper />
 
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email"
-                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-              />
+      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4">
+        {activeTab === null &&
+          (!user ? (
+            <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
+              <form onSubmit={handleSubmit} className="space-y-2.5">
+                <div className="mb-1 text-center">
+                  <span className="font-display text-lg font-extrabold tracking-tight text-black">
+                    Casually
+                  </span>
+                </div>
+                <h1 className="font-display text-center text-sm font-bold tracking-tight text-slate-700">
+                  {mode === 'signup' ? 'Create account' : 'Sign in'}
+                </h1>
 
-              <div className="relative">
                 <input
-                  type={showPassword ? 'text' : 'password'}
+                  type="email"
                   required
-                  minLength={6}
-                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                >
-                  {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
-              </div>
 
-              {notice && (
-                <div
-                  className={`flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
-                    notice.type === 'ok'
-                      ? 'bg-emerald-50 text-emerald-800'
-                      : 'bg-red-50 text-red-700'
-                  }`}
-                >
-                  <span>{notice.text}</span>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Password"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                  />
                   <button
                     type="button"
-                    onClick={() => setNotice(null)}
-                    aria-label="Clear message"
-                    className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                   >
-                    <X className="h-3 w-3" />
+                    {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
                 </div>
-              )}
 
-              {mode === 'signup' && (
-                <label className="flex cursor-pointer items-start gap-2 pt-1 text-[11px] text-slate-600 select-none">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={agreedToTerms}
-                    onChange={(e) => setAgreedToTerms(e.target.checked)}
-                    className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                  />
-                  <span>
-                    I agree to the{' '}
-                    <span className="font-semibold text-emerald-700 underline">
-                      Terms and Conditions
-                    </span>{' '}
-                    and Privacy Policy
-                  </span>
-                </label>
-              )}
+                {notice && (
+                  <div
+                    className={`flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                      notice.type === 'ok'
+                        ? 'bg-emerald-50 text-emerald-800'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    <span>{notice.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotice(null)}
+                      aria-label="Clear message"
+                      className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-              >
-                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {mode === 'signup' ? 'Sign up' : 'Sign in'}
-              </button>
+                {mode === 'signup' && (
+                  <label className="flex cursor-pointer items-start gap-2 pt-1 text-[11px] text-slate-600 select-none">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={agreedToTerms}
+                      onChange={(e) => setAgreedToTerms(e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>
+                      I agree to the{' '}
+                      <span className="font-semibold text-emerald-700 underline">
+                        Terms and Conditions
+                      </span>{' '}
+                      and Privacy Policy
+                    </span>
+                  </label>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {mode === 'signup' ? 'Sign up' : 'Sign in'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleGoogle()}
+                  className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Continue with Google
+                </button>
+
+                <p className="pt-0.5 text-center text-[11px] text-slate-500">
+                  {mode === 'signup' ? 'Already have an account?' : "Don't have an account?"}{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode(mode === 'signup' ? 'signin' : 'signup');
+                      setNotice(null);
+                    }}
+                    className="font-semibold text-emerald-700 hover:underline"
+                  >
+                    {mode === 'signup' ? 'Sign in' : 'Sign up'}
+                  </button>
+                </p>
+              </form>
+            </div>
+          ) : (
+            <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 text-center shadow-md backdrop-blur-[2px]">
+              <span className="font-display text-lg font-extrabold tracking-tight text-black">
+                Casually
+              </span>
+              <p className="mt-2 truncate text-xs text-slate-600">{user.email}</p>
+
+              {notice && (
+                <div className="mt-3 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700">
+                  {notice.text}
+                </div>
+              )}
 
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleGoogle()}
-                className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+                onClick={() => void handleSignOut()}
+                className="mt-4 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 transition hover:bg-slate-50 disabled:opacity-60"
               >
-                Continue with Google
+                {busy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <LogOut className="h-3.5 w-3.5" />
+                )}
+                <span>Sign out</span>
               </button>
+            </div>
+          ))}
+      </main>
 
-              <p className="pt-0.5 text-center text-[11px] text-slate-500">
-                {mode === 'signup' ? 'Already have an account?' : "Don't have an account?"}{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode(mode === 'signup' ? 'signin' : 'signup');
-                    setNotice(null);
-                  }}
-                  className="font-semibold text-emerald-700 hover:underline"
+      {/* Bottom Menu Bar: Seekers, Vacancies, GiGs, Services, Profile — all black */}
+      <nav
+        aria-label="Bottom navigation"
+        className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
+      >
+        <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            const isGigs = item.id === 'gigs';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab((prev) => (prev === item.id ? null : item.id))}
+                aria-current={active ? 'page' : undefined}
+                aria-label={item.label}
+                className="flex flex-col items-center justify-center gap-0.5 py-1 text-black transition active:scale-95"
+              >
+                <Icon
+                  className={isGigs ? 'h-7 w-7 text-black' : 'h-5 w-5 text-black'}
+                  strokeWidth={active ? 2.6 : 2}
+                />
+                <span
+                  className={`text-[10px] leading-tight text-black ${
+                    active ? 'font-bold' : 'font-medium'
+                  }`}
                 >
-                  {mode === 'signup' ? 'Sign in' : 'Sign up'}
-                </button>
-              </p>
-            </form>
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  return (
-    <div className="relative flex min-h-dvh items-center justify-center bg-slate-100 p-4 text-slate-900">
-      <ToolsWallpaper />
-      <div className="relative z-10 w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 text-center shadow-md backdrop-blur-[2px]">
-        <span className="font-display text-lg font-extrabold tracking-tight text-black">
-          Casually
-        </span>
-        <p className="mt-2 truncate text-xs text-slate-600">{user.email}</p>
-
-        {notice && (
-          <div className="mt-3 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700">
-            {notice.text}
-          </div>
-        )}
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleSignOut()}
-          className="mt-4 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 transition hover:bg-slate-50 disabled:opacity-60"
-        >
-          {busy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <LogOut className="h-3.5 w-3.5" />
-          )}
-          <span>Sign out</span>
-        </button>
-      </div>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }
