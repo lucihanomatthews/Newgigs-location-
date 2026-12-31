@@ -3,6 +3,8 @@ import {
   Briefcase,
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Globe,
   Loader2,
@@ -186,6 +188,7 @@ export function HireServicesView({
     email: user.email,
   });
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
@@ -462,20 +465,21 @@ export function HireServicesView({
           )}
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filteredServices.map((service) => {
             const isOwner = service.userId === user.uid;
+            const isExpanded = Boolean(expandedIds[service.id]);
             const metaParts = [service.businessName, service.category, service.location].filter(Boolean);
             const safeWebsite = normalizeWebsiteHref(service.website);
 
             return (
               <article
                 key={service.id}
-                className="flex flex-col rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-md transition hover:shadow-lg"
+                className="flex flex-col rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-sm backdrop-blur-md transition hover:shadow-md"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100">
                       {service.logoUrl && !brokenLogoIds[service.id] ? (
                         <img
                           src={service.logoUrl}
@@ -488,28 +492,28 @@ export function HireServicesView({
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-emerald-700">
-                          <Briefcase className="h-5 w-5" strokeWidth={2} />
+                          <Briefcase className="h-4 w-4" strokeWidth={2} />
                         </div>
                       )}
                     </div>
                     <div className="min-w-0">
-                      <h2 className="font-display text-base font-bold leading-snug text-slate-900">
+                      <h2 className="font-display truncate text-sm font-bold leading-snug text-slate-900">
                         {service.title}
                       </h2>
                       {metaParts.length > 0 && (
-                        <p className="mt-0.5 text-xs text-slate-500">
+                        <p className="truncate text-[11px] text-slate-500">
                           {metaParts.join(' · ')}
                         </p>
                       )}
                     </div>
                   </div>
                   {isOwner && (
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
                         onClick={() => handleOpenEdit(service)}
                         aria-label={`Edit ${service.title}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -518,7 +522,7 @@ export function HireServicesView({
                         disabled={deletingId === service.id}
                         onClick={() => void handleDelete(service)}
                         aria-label={`Delete ${service.title}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
                       >
                         {deletingId === service.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -530,66 +534,88 @@ export function HireServicesView({
                   )}
                 </div>
 
-                {service.rate && (
-                  <p className="mt-3 text-xs font-semibold tabular-nums text-emerald-700">
-                    {service.rate}
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <p className="min-w-0 truncate text-xs font-semibold tabular-nums text-emerald-700">
+                    {service.rate || '\u00A0'}
                   </p>
-                )}
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedIds((prev) => ({
+                        ...prev,
+                        [service.id]: !prev[service.id],
+                      }))
+                    }
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
+                  >
+                    <span>{isExpanded ? 'Hide' : 'Expand'}</span>
+                    {isExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
 
-                <p className="mt-2.5 flex-1 whitespace-pre-line text-sm leading-relaxed text-slate-700">
-                  {service.description}
-                </p>
+                {isExpanded && (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <p className="whitespace-pre-line text-xs leading-relaxed text-slate-700">
+                      {service.description}
+                    </p>
 
-                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3.5 text-xs">
-                  <p className="font-semibold text-slate-900">Contact</p>
-                  {service.phone && (
-                    <a
-                      href={`tel:${service.phone.replace(/[^\d+]/g, '')}`}
-                      className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
-                    >
-                      <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      <span className="truncate">{service.phone}</span>
-                    </a>
-                  )}
-                  {service.email && (
-                    <a
-                      href={`mailto:${service.email}`}
-                      className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
-                    >
-                      <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      <span className="truncate">{service.email}</span>
-                    </a>
-                  )}
-                  {service.address && (
-                    <p className="flex items-center gap-2 text-slate-600">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      <span className="truncate">{service.address}</span>
-                    </p>
-                  )}
-                  {service.hours && (
-                    <p className="flex items-center gap-2 tabular-nums text-slate-600">
-                      <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      <span className="truncate">{service.hours}</span>
-                    </p>
-                  )}
-                  {service.website && (
-                    <div className="flex items-center gap-2">
-                      <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      {safeWebsite ? (
+                    <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs">
+                      <p className="font-semibold text-slate-900">Contact</p>
+                      {service.phone && (
                         <a
-                          href={safeWebsite}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="truncate text-emerald-700 hover:underline"
+                          href={`tel:${service.phone.replace(/[^\d+]/g, '')}`}
+                          className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
                         >
-                          {service.website.replace(/^https?:\/\//i, '')}
+                          <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{service.phone}</span>
                         </a>
-                      ) : (
-                        <span className="truncate text-slate-600">{service.website}</span>
+                      )}
+                      {service.email && (
+                        <a
+                          href={`mailto:${service.email}`}
+                          className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
+                        >
+                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{service.email}</span>
+                        </a>
+                      )}
+                      {service.address && (
+                        <p className="flex items-center gap-2 text-slate-600">
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{service.address}</span>
+                        </p>
+                      )}
+                      {service.hours && (
+                        <p className="flex items-center gap-2 tabular-nums text-slate-600">
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{service.hours}</span>
+                        </p>
+                      )}
+                      {service.website && (
+                        <div className="flex items-center gap-2">
+                          <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          {safeWebsite ? (
+                            <a
+                              href={safeWebsite}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="truncate text-emerald-700 hover:underline"
+                            >
+                              {service.website.replace(/^https?:\/\//i, '')}
+                            </a>
+                          ) : (
+                            <span className="truncate text-slate-600">{service.website}</span>
+                          )}
+                        </div>
                       )}
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </article>
             );
           })}
