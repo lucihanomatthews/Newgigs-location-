@@ -729,24 +729,72 @@ export function GigsView({
                   <p className="min-w-0 flex-1 break-words text-xs font-semibold tabular-nums text-emerald-700">
                     {gig.pay || '\u00A0'}
                   </p>
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    onClick={() =>
-                      setExpandedIds((prev) => ({
-                        ...prev,
-                        [gig.id]: !prev[gig.id],
-                      }))
-                    }
-                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
-                  >
-                    <span>{isExpanded ? 'Hide' : 'Expand'}</span>
-                    {isExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {!isOwner && (
+                      !myRequest ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenApply(gig)}
+                          aria-label={`Apply to ${gig.title}`}
+                          title="Apply"
+                          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
+                        >
+                          <Send className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                          <span>Apply</span>
+                        </button>
+                      ) : myRequest.status === 'pending' ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setWaitingRequest({
+                              gigId: gig.id,
+                              gigTitle: gig.title,
+                            })
+                          }
+                          aria-label={`Waiting for approval on ${gig.title}`}
+                          title="Waiting for approval"
+                          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                        >
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                          <span>Pending</span>
+                        </button>
+                      ) : myRequest.status === 'approved' ? (
+                        <span
+                          aria-label="Application approved"
+                          title="Application approved"
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700"
+                        >
+                          <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                        </span>
+                      ) : (
+                        <span
+                          aria-label="Application rejected"
+                          title="Application rejected"
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600"
+                        >
+                          <XCircle className="h-3.5 w-3.5" strokeWidth={2.2} />
+                        </span>
+                      )
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() =>
+                        setExpandedIds((prev) => ({
+                          ...prev,
+                          [gig.id]: !prev[gig.id],
+                        }))
+                      }
+                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
+                    >
+                      <span>{isExpanded ? 'Hide' : 'Expand'}</span>
+                      {isExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {isExpanded && (
