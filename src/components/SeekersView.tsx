@@ -9,6 +9,7 @@ import {
   Loader2,
   Mail,
   MapPin,
+  MessageSquare,
   Pencil,
   Phone,
   Plus,
@@ -38,6 +39,10 @@ import {
 } from './LocationFilterDropdown';
 import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 import type { UserRatingsMap } from '../hooks/useUserRatings';
+import {
+  SeekerInboxModal,
+  mapDocToDirectMessage,
+} from './SeekerInboxModal';
 
 export type SeekerGoal = 'gigs' | 'employment' | 'both';
 
@@ -224,9 +229,11 @@ export function SeekersView({
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
+  const [inboxSeeker, setInboxSeeker] = useState<SeekerListing | null>(null);
+  const [messageCounts, setMessageCounts] = useState<Record<string, number>>({});
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const modalVisible = createModalOpen || editingSeeker !== null;
+  const modalVisible = createModalOpen || editingSeeker !== null || inboxSeeker !== null;
 
   useEffect(() => {
     onModalOpenChange?.(modalVisible);
@@ -249,6 +256,22 @@ export function SeekersView({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [fullScreenLogo]);
+
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, 'marketRequests'), (snap) => {
+      const counts: Record<string, number> = {};
+      snap.docs.forEach((d) => {
+        const msg = mapDocToDirectMessage(d.id, d.data());
+        if (!msg) return;
+        if (msg.senderId !== user.uid && msg.recipientId !== user.uid) return;
+        if (msg.seekerListingId) {
+          counts[msg.seekerListingId] = (counts[msg.seekerListingId] || 0) + 1;
+        }
+      });
+      setMessageCounts(counts);
+    });
+    return () => unsub();
+  }, [user.uid]);
 
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'marketListings'), (snap) => {
@@ -636,24 +659,43 @@ export function SeekersView({
                   <p className="min-w-0 flex-1 break-words text-xs font-semibold tabular-nums text-emerald-700">
                     {seeker.expectedRate || '\u00A0'}
                   </p>
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    onClick={() =>
-                      setExpandedIds((prev) => ({
-                        ...prev,
-                        [seeker.id]: !prev[seeker.id],
-                      }))
-                    }
-                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
-                  >
-                    <span>{isExpanded ? 'Hide' : 'Expand'}</span>
-                    {isExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setInboxSeeker(seeker)}
+                      aria-label={isOwner ? `Open inbox for ${seeker.title}` : `Inbox ${seeker.fullName || seeker.title}`}
+                      title={isOwner ? 'Open inbox' : 'Inbox seeker for a job opportunity'}
+                      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition active:scale-95 ${
+                        isOwner
+                          ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      }`}
+                    >
+                      <MessageSquare className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                      <span>
+                        Inbox
+                        {messageCounts[seeker.id] > 0 ? ` (${messageCounts[seeker.id]})` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() =>
+                        setExpandedIds((prev) => ({
+                          ...prev,
+                          [seeker.id]: !prev[seeker.id],
+                        }))
+                      }
+                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
+                    >
+                      <span>{isExpanded ? 'Hide' : 'Expand'}</span>
+                      {isExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {isExpanded && (
@@ -1088,6 +1130,18 @@ export function SeekersView({
             {fullScreenLogo.title}
           </p>
         </div>
+      )}
+      {/* Direct Service-to-Seeker Inbox Modal */}
+      {inboxSeeker && (
+        <SeekerInboxModal
+          user={user}
+          senderDisplayName={defaults.fullName || user.displayName || ''}
+          seekerListingId={inboxSeeker.id}
+          seekerTitle={inboxSeeker.title}
+          seekerOwnerId={inboxSeeker.userId}
+          seekerOwnerName={inboxSeeker.fullName || inboxSeeker.title}
+          onClose={() => setInboxSeeker(null)}
+        />
       )}
     </div>
   );

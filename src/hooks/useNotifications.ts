@@ -7,7 +7,7 @@ import {
 } from '../lib/supabaseData';
 import { playBellSound } from '../lib/sounds';
 
-export type NotificationKind = 'request' | 'gig' | 'vacancy' | 'seeker';
+export type NotificationKind = 'request' | 'gig' | 'vacancy' | 'seeker' | 'message';
 
 export interface AppNotificationItem {
   id: string;
@@ -149,10 +149,43 @@ export function useNotifications(user: AppAuthUser | null) {
         const raw = d.data();
         if (!raw || typeof raw !== 'object') return;
         const type = typeof raw.type === 'string' ? raw.type : '';
+
+        // Direct inbox messages from Services to Seekers
+        if (type === 'direct_message') {
+          const prevSeen = seenRequestStatesRef.current.get(d.id);
+          seenRequestStatesRef.current.set(d.id, 'dm');
+          if (isInitial || prevSeen !== undefined) return;
+
+          const recipientId = typeof raw.recipientId === 'string' ? raw.recipientId : '';
+          if (recipientId !== user.uid) return;
+
+          const senderName =
+            typeof raw.senderName === 'string' && raw.senderName.trim()
+              ? raw.senderName.trim()
+              : 'New message';
+          const subject = typeof raw.subject === 'string' ? raw.subject.trim() : '';
+          const body = typeof raw.body === 'string' ? raw.body.trim() : '';
+          fresh.push({
+            id: `dm-${d.id}`,
+            kind: 'message',
+            title: `Message from ${senderName}`,
+            subtitle: subject || body || 'Job opportunity inquiry',
+            targetTab: 'seekers',
+            createdAt:
+              typeof raw.createdAt === 'string'
+                ? raw.createdAt
+                : new Date().toISOString(),
+            unread: true,
+          });
+          return;
+        }
+
         if (type !== 'gig_application' && type !== 'vacancy_application') return;
 
         const status =
-          raw.status === 'approved' || raw.status === 'rejected'
+          raw.status === 'approved' ||
+          raw.status === 'rejected' ||
+          raw.status === 'cancelled'
             ? raw.status
             : 'pending';
         const prevStatus = seenRequestStatesRef.current.get(d.id);
@@ -216,6 +249,27 @@ export function useNotifications(user: AppAuthUser | null) {
             title: `Application ${status}`,
             subtitle: gigTitle,
             targetTab,
+            createdAt,
+            unread: true,
+          });
+        }
+
+        // Navigation cancelled with reason update for the other person
+        if (
+          prevStatus !== undefined &&
+          prevStatus !== 'cancelled' &&
+          status === 'cancelled' &&
+          raw.cancelledBy !== user.uid &&
+          (ownerId === user.uid || buyerId === user.uid)
+        ) {
+          const reasonText =
+            typeof raw.cancelReason === 'string' ? raw.cancelReason.trim() : '';
+          fresh.push({
+            id: `req-cancel-${d.id}`,
+            kind: 'request',
+            title: `Navigation cancelled`,
+            subtitle: reasonText ? `${gigTitle}: ${reasonText}` : gigTitle,
+            targetTab: 'gigs',
             createdAt,
             unread: true,
           });

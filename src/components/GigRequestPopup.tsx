@@ -35,7 +35,7 @@ export interface GigApplicationRequest {
   applicantEmail: string;
   applicantPhone: string;
   message: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   ownerDismissed?: boolean;
   applicantNotifiedStatus?: 'approved' | 'rejected' | '';
   navigationActive?: boolean;
@@ -44,6 +44,12 @@ export interface GigApplicationRequest {
   ownerLat?: number;
   ownerLng?: number;
   gigCompleted?: boolean;
+  cancelledBy?: string;
+  cancelledByRole?: 'seeker' | 'owner' | '';
+  cancelReason?: string;
+  cancelledAt?: string;
+  cancelSeenByOwner?: boolean;
+  cancelSeenBySeeker?: boolean;
   rating?: number;
   ratingComment?: string;
   ratedAt?: string;
@@ -57,7 +63,11 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
   const reqType: 'gig_application' | 'vacancy_application' =
     raw.type === 'vacancy_application' ? 'vacancy_application' : 'gig_application';
   const status =
-    raw.status === 'approved' || raw.status === 'rejected' ? raw.status : 'pending';
+    raw.status === 'approved' ||
+    raw.status === 'rejected' ||
+    raw.status === 'cancelled'
+      ? raw.status
+      : 'pending';
   return {
     id,
     type: reqType,
@@ -89,6 +99,15 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
     ownerLat: typeof raw.ownerLat === 'number' && Number.isFinite(raw.ownerLat) ? raw.ownerLat : undefined,
     ownerLng: typeof raw.ownerLng === 'number' && Number.isFinite(raw.ownerLng) ? raw.ownerLng : undefined,
     gigCompleted: Boolean(raw.gigCompleted),
+    cancelledBy: typeof raw.cancelledBy === 'string' ? raw.cancelledBy : '',
+    cancelledByRole:
+      raw.cancelledByRole === 'seeker' || raw.cancelledByRole === 'owner'
+        ? raw.cancelledByRole
+        : '',
+    cancelReason: typeof raw.cancelReason === 'string' ? raw.cancelReason : '',
+    cancelledAt: typeof raw.cancelledAt === 'string' ? raw.cancelledAt : undefined,
+    cancelSeenByOwner: Boolean(raw.cancelSeenByOwner),
+    cancelSeenBySeeker: Boolean(raw.cancelSeenBySeeker),
     rating: typeof raw.rating === 'number' && Number.isFinite(raw.rating) ? raw.rating : undefined,
     ratingComment: typeof raw.ratingComment === 'string' ? raw.ratingComment : '',
     ratedAt: typeof raw.ratedAt === 'string' ? raw.ratedAt : undefined,
@@ -115,6 +134,7 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     gigTitle: string;
   } | null>(null);
   const [seekerRatedNotice, setSeekerRatedNotice] = useState<GigApplicationRequest | null>(null);
+  const [cancelledNotice, setCancelledNotice] = useState<GigApplicationRequest | null>(null);
   const [busyAction, setBusyAction] = useState<'approved' | 'rejected' | 'dismiss' | null>(null);
   const [resultNotice, setResultNotice] = useState<{ title: string; text: string } | null>(null);
   const [localDismissedIds, setLocalDismissedIds] = useState<Record<string, boolean>>({});
@@ -133,6 +153,7 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
       const outcomesForApplicant: GigApplicationRequest[] = [];
       const activeNavCandidates: Array<{ req: GigApplicationRequest; role: 'seeker' | 'owner' }> = [];
       const ratedForSeeker: GigApplicationRequest[] = [];
+      const cancelledForOther: GigApplicationRequest[] = [];
 
       snap.docs.forEach((d) => {
         const mapped = mapDocToGigRequest(d.id, d.data());
@@ -173,6 +194,21 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
           }
         }
 
+        // Notify the other person when navigation is cancelled with a reason
+        if (
+          mapped.type === 'gig_application' &&
+          mapped.status === 'cancelled' &&
+          mapped.cancelReason &&
+          mapped.cancelledBy !== user.uid &&
+          !localDismissedIds[`cancel_${mapped.id}`]
+        ) {
+          if (mapped.ownerId === user.uid && !mapped.cancelSeenByOwner) {
+            cancelledForOther.push(mapped);
+          } else if (mapped.buyerId === user.uid && !mapped.cancelSeenBySeeker) {
+            cancelledForOther.push(mapped);
+          }
+        }
+
         // Notify seeker when they receive a star rating
         if (
           mapped.type === 'gig_application' &&
@@ -206,11 +242,17 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         const tb = b.ratedAt ? new Date(b.ratedAt).getTime() : 0;
         return tb - ta;
       });
+      cancelledForOther.sort((a, b) => {
+        const ta = a.cancelledAt ? new Date(a.cancelledAt).getTime() : 0;
+        const tb = b.cancelledAt ? new Date(b.cancelledAt).getTime() : 0;
+        return tb - ta;
+      });
 
       setIncomingRequest(pendingForOwner[0] || null);
       setApplicantOutcome(outcomesForApplicant[0] || null);
       setActiveNavRequest(activeNavCandidates[0] || null);
       setSeekerRatedNotice(ratedForSeeker[0] || null);
+      setCancelledNotice(cancelledForOther[0] || null);
     });
 
     return () => unsub();
@@ -312,6 +354,24 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
     if (!seekerRatedNotice) return;
     setLocalDismissedIds((prev) => ({ ...prev, [`rated_${seekerRatedNotice.id}`]: true }));
     setSeekerRatedNotice(null);
+  };
+
+  const handleAckCancelled = async () => {
+    if (!cancelledNotice) return;
+    const req = cancelledNotice;
+    setLocalDismissedIds((prev) => ({ ...prev, [`cancel_${req.id}`]: true }));
+    const isOwner = req.ownerId === user.uid;
+    try {
+      await setDoc(
+        doc(db, 'marketRequests', req.id),
+        isOwner ? { cancelSeenByOwner: true } : { cancelSeenBySeeker: true },
+        { merge: true }
+      );
+    } catch {
+      // Keep locally dismissed
+    } finally {
+      setCancelledNotice(null);
+    }
   };
 
   // Thank-you modal for GiG owner after leaving a star rating
@@ -486,6 +546,7 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
       return (
         <GigNavigationMap
           request={activeNavRequest.req}
+          userId={user.uid}
           role={activeNavRequest.role}
           onClose={() =>
             setMinimizedNavIds((prev) => ({
@@ -495,6 +556,12 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
           }
           onRated={(stars, applicantName, gigTitle) => {
             setThankYouModal({ stars, applicantName, gigTitle });
+          }}
+          onCancelled={(reason) => {
+            setResultNotice({
+              title: 'Navigation cancelled',
+              text: `Your reason was sent: "${reason}"`,
+            });
           }}
         />
       );
@@ -518,6 +585,51 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
             : 'Open GiG Map'}
         </span>
       </button>
+    );
+  }
+
+  // Navigation cancelled with reason pop-up for the other party
+  if (cancelledNotice) {
+    const who =
+      cancelledNotice.cancelledByRole === 'owner'
+        ? 'GiG owner'
+        : cancelledNotice.applicantName || 'Seeker';
+    return (
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        onClick={() => void handleAckCancelled()}
+        className="fixed inset-0 z-[65] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+        >
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600">
+            <XCircle className="h-6 w-6" strokeWidth={2.2} />
+          </div>
+          <h3 className="font-display mt-3.5 text-lg font-bold text-slate-900">
+            Navigation cancelled
+          </h3>
+          <p className="mt-1.5 break-words text-xs leading-relaxed text-slate-600">
+            <span className="font-semibold text-slate-900">{who}</span> cancelled navigation for{' '}
+            <span className="font-semibold text-slate-900">{cancelledNotice.gigTitle}</span>.
+          </p>
+          <div className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-left text-xs leading-relaxed text-red-800">
+            <span className="block text-[10px] font-bold tracking-wide text-red-600 uppercase">
+              Reason
+            </span>
+            <span className="break-words">{cancelledNotice.cancelReason}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleAckCancelled()}
+            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+          >
+            OK
+          </button>
+        </div>
+      </div>
     );
   }
 

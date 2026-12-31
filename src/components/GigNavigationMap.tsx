@@ -10,6 +10,7 @@ import {
   Plus,
   Star,
   X,
+  XCircle,
 } from 'lucide-react';
 import { db, doc, setDoc } from '../lib/supabaseData';
 import type { GigApplicationRequest } from './GigRequestPopup';
@@ -28,6 +29,13 @@ interface RouteSummary {
 }
 
 const ARRIVAL_RADIUS_KM = 0.06; // 60 meters
+const QUICK_CANCEL_REASONS = [
+  'Running late',
+  'Location too far',
+  'Personal emergency',
+  'Wrong address',
+  'GiG no longer needed',
+];
 const FEMALE_VOICE_HINTS = [
   'female',
   'samantha',
@@ -211,16 +219,20 @@ function makeDivIcon(color: string, label: string, pulse = false): L.DivIcon {
 
 interface GigNavigationMapProps {
   request: GigApplicationRequest;
+  userId: string;
   role: 'seeker' | 'owner';
   onClose: () => void;
   onRated?: (stars: number, applicantName: string, gigTitle: string) => void;
+  onCancelled?: (reason: string) => void;
 }
 
 export function GigNavigationMap({
   request,
+  userId,
   role,
   onClose,
   onRated,
+  onCancelled,
 }: GigNavigationMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -272,6 +284,10 @@ export function GigNavigationMap({
   const [submittingRating, setSubmittingRating] = useState(false);
   const [ratingError, setRatingError] = useState<string | null>(null);
   const [seekerDoneBanner, setSeekerDoneBanner] = useState(Boolean(request.gigCompleted));
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   // Preload browser speech synthesis voices so a female voice is ready immediately
   useEffect(() => {
@@ -309,16 +325,16 @@ export function GigNavigationMap({
     }
   }, [role, request.gigCompleted, request.ratedAt, announceArrived]);
 
-  // Allow Escape to close map (when rating modal isn't open)
+  // Allow Escape to close map (when no modal dialog is open)
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !showRatingModal) {
+      if (e.key === 'Escape' && !showRatingModal && !showCancelModal) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose, showRatingModal]);
+  }, [onClose, showRatingModal, showCancelModal]);
 
   // Sync live remote coordinates pushed by the other party via Supabase realtime
   useEffect(() => {
@@ -651,6 +667,41 @@ export function GigNavigationMap({
     }
   };
 
+  const handleConfirmCancel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanReason = cancelReason.trim();
+    if (!cleanReason) {
+      setCancelError('Please enter a reason before cancelling navigation.');
+      return;
+    }
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const now = new Date().toISOString();
+      await setDoc(
+        doc(db, 'marketRequests', request.id),
+        {
+          status: 'cancelled',
+          navigationActive: false,
+          cancelledBy: userId,
+          cancelledByRole: role,
+          cancelReason: cleanReason,
+          cancelledAt: now,
+          cancelSeenByOwner: role === 'owner',
+          cancelSeenBySeeker: role === 'seeker',
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      setShowCancelModal(false);
+      onCancelled?.(cleanReason);
+    } catch (err: any) {
+      setCancelError(err?.message || 'Could not cancel navigation.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   const displayStars = hoverStars || stars;
 
   return (
@@ -819,8 +870,126 @@ export function GigNavigationMap({
               </span>
             </button>
           )}
+
+          {!request.ratedAt && (
+            <button
+              type="button"
+              onClick={() => {
+                setCancelError(null);
+                setShowCancelModal(true);
+              }}
+              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-4 text-xs font-semibold text-red-700 transition hover:bg-red-50 active:scale-[0.98]"
+            >
+              <XCircle className="h-4 w-4" />
+              <span>Cancel navigation</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Required-Reason Cancel Navigation Modal */}
+      {showCancelModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-nav-title"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+        >
+          <form
+            onSubmit={handleConfirmCancel}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600">
+                  <XCircle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3
+                    id="cancel-nav-title"
+                    className="font-display text-sm font-bold text-slate-900"
+                  >
+                    Cancel navigation
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Share a reason with{' '}
+                    {role === 'seeker' ? 'the GiG owner' : request.applicantName}.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => setShowCancelModal(false)}
+                aria-label="Close cancel form"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {QUICK_CANCEL_REASONS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setCancelReason(preset);
+                    setCancelError(null);
+                  }}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    cancelReason === preset
+                      ? 'bg-red-600 text-white'
+                      : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <label className="mt-3 block text-xs font-medium text-slate-700">
+              Reason (required)
+            </label>
+            <textarea
+              rows={3}
+              required
+              value={cancelReason}
+              onChange={(e) => {
+                setCancelReason(e.target.value);
+                if (cancelError) setCancelError(null);
+              }}
+              placeholder="Explain why you need to cancel navigation…"
+              className="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-900 outline-none transition focus:border-red-500 focus:bg-white focus:ring-2 focus:ring-red-500/15"
+            />
+
+            {cancelError && (
+              <p className="mt-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700">
+                {cancelError}
+              </p>
+            )}
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => setShowCancelModal(false)}
+                className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                Keep going
+              </button>
+              <button
+                type="submit"
+                disabled={cancelling || !cancelReason.trim()}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+              >
+                {cancelling && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Send &amp; cancel</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Star Rating Modal for GiG Owner */}
       {showRatingModal && role === 'owner' && (

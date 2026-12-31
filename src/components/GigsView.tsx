@@ -899,7 +899,9 @@ export function GigsView({
                               >
                                 {myRequest.status === 'approved'
                                   ? 'Application approved'
-                                  : 'Application rejected'}
+                                  : myRequest.status === 'cancelled'
+                                    ? `Cancelled${myRequest.cancelReason ? `: ${myRequest.cancelReason}` : ''}`
+                                    : 'Application rejected'}
                               </span>
                             )}
                             {myRequest.status === 'pending' && (

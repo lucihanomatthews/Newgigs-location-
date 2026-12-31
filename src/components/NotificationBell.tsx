@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import {
   Bell,
   ClipboardList,
+  MessageSquare,
   UserCheck,
   Users,
   Wrench,
@@ -41,6 +42,8 @@ function renderKindIcon(kind: AppNotificationItem['kind']) {
       return <ClipboardList className="h-4 w-4 text-emerald-700" strokeWidth={2.2} />;
     case 'seeker':
       return <Users className="h-4 w-4 text-emerald-700" strokeWidth={2.2} />;
+    case 'message':
+      return <MessageSquare className="h-4 w-4 text-emerald-700" strokeWidth={2.2} />;
   }
 }
 
@@ -54,6 +57,8 @@ function kindLabel(kind: AppNotificationItem['kind']): string {
       return 'Vacancy';
     case 'seeker':
       return 'New Seeker';
+    case 'message':
+      return 'Inbox Message';
   }
 }
 
