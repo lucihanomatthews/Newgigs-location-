@@ -9,6 +9,7 @@ import {
   Globe,
   Loader2,
   Mail,
+  MapPin,
   Pencil,
   Phone,
   Plus,
@@ -58,6 +59,7 @@ import {
 } from '../lib/privacyAndSafety';
 import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
+import { GigPostMapModal } from './GigPostMapModal';
 
 export interface GigListing {
   id: string;
@@ -75,6 +77,8 @@ export interface GigListing {
   hours: string;
   website: string;
   logoUrl?: string;
+  lat?: number;
+  lng?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -183,6 +187,8 @@ function mapDocToGig(id: string, raw: any): GigListing | null {
     hours: typeof raw.hours === 'string' ? raw.hours : '',
     website: typeof raw.website === 'string' ? raw.website : '',
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
+    lat: typeof raw.lat === 'number' && Number.isFinite(raw.lat) ? raw.lat : undefined,
+    lng: typeof raw.lng === 'number' && Number.isFinite(raw.lng) ? raw.lng : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };
@@ -240,9 +246,12 @@ export function GigsView({
     gigId: string;
     gigTitle: string;
   } | null>(null);
+  const [mapViewerOpen, setMapViewerOpen] = useState(false);
+  const [mapInitialGigId, setMapInitialGigId] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const modalVisible = createModalOpen || editingGig !== null || applyingGig !== null;
+  const modalVisible =
+    createModalOpen || editingGig !== null || applyingGig !== null || mapViewerOpen;
 
   useEffect(() => {
     setReportedIds(getReportedListingIds(user.uid));
@@ -751,8 +760,25 @@ export function GigsView({
           )}
         </div>
       ) : (
-        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredGigs.map((gig) => {
+        <>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white/90 px-3 py-2 shadow-xs backdrop-blur-md">
+            <p className="text-[11px] font-medium text-slate-600">
+              {filteredGigs.length} {filteredGigs.length === 1 ? 'GiG' : 'GiGs'} available
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setMapInitialGigId(filteredGigs[0]?.id ?? null);
+                setMapViewerOpen(true);
+              }}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 active:scale-95"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+              <span>View GiGs on map</span>
+            </button>
+          </div>
+          <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredGigs.map((gig) => {
             const isOwner = gig.userId === user.uid;
             const isExpanded = Boolean(expandedIds[gig.id]);
             const metaParts = [gig.posterName, gig.category, gig.location].filter(Boolean);
@@ -908,6 +934,19 @@ export function GigsView({
                         </span>
                       );
                     })()}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMapInitialGigId(gig.id);
+                        setMapViewerOpen(true);
+                      }}
+                      aria-label={`View ${gig.title} on map`}
+                      title="View GiG post on map"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 active:scale-95"
+                    >
+                      <MapPin className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                      <span>Map</span>
+                    </button>
                     <button
                       type="button"
                       aria-expanded={isExpanded}
@@ -1190,7 +1229,8 @@ export function GigsView({
               </article>
             );
           })}
-        </div>
+          </div>
+        </>
       )}
 
       {/* Create / Edit GiG Modal */}
@@ -1687,6 +1727,28 @@ export function GigsView({
           </span>
         </div>
       )}
+
+      <GigPostMapModal
+        open={mapViewerOpen}
+        gigs={filteredGigs}
+        initialGigId={mapInitialGigId}
+        userId={user.uid}
+        requests={requests}
+        onlineUsers={onlineUsers}
+        onClose={() => setMapViewerOpen(false)}
+        onApplyGig={(g) => {
+          setMapViewerOpen(false);
+          handleOpenApply(g);
+        }}
+        onInspectWaiting={(req, g) => {
+          setMapViewerOpen(false);
+          setWaitingRequest({
+            requestId: req.id,
+            gigId: g.id,
+            gigTitle: g.title,
+          });
+        }}
+      />
 
       <SafetyReportModal
         target={reportTarget}

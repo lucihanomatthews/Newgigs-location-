@@ -48,6 +48,7 @@ const HELP_TOPICS: HelpTopic[] = [
     details: [
       'After the welcome slideshow finishes, Casually opens on GiGs so you can browse available local work right away.',
       'Tap Expand on any GiG card to view full job details, pay, duration, requirements, and contact info.',
+      'Tap Map on any GiG card or View GiGs on map to inspect GiG posts directly on the map with live road distance and travel time from your location.',
       'Tap + in the top search bar to publish a new GiG, or tap Apply on any open GiG listing. You can also re-apply to a GiG listing if needed.',
       'Once a GiG is finished, the GiG owner decides when to complete it, which removes the listing from the app and navigation map.',
     ],
