@@ -1,14 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
+  ArrowUp,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
+  CornerUpLeft,
+  CornerUpRight,
+  Flag,
+  ListOrdered,
   Loader2,
   MapPin,
   Minus,
   Navigation,
   Plus,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
   Star,
+  Volume2,
+  VolumeX,
   X,
   XCircle,
 } from 'lucide-react';
@@ -30,11 +43,24 @@ interface LatLng {
   lng: number;
 }
 
+export interface RoadDirectionStep {
+  index: number;
+  instruction: string;
+  roadName: string;
+  maneuverType: string;
+  modifier: string;
+  exit?: number;
+  distanceM: number;
+  durationSec: number;
+  location: LatLng;
+}
+
 interface RouteSummary {
   coords: LatLng[];
   distanceKm: number;
   durationMin: number;
   isRoadRoute: boolean;
+  steps: RoadDirectionStep[];
   nextStep?: string;
 }
 
@@ -115,41 +141,170 @@ function haversineKm(a: LatLng, b: LatLng): number {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-function formatStepInstruction(step: any): string {
+function formatDistanceLabel(meters: number): string {
+  const m = Math.max(0, Number(meters) || 0);
+  if (m >= 1000) {
+    return `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km`;
+  }
+  if (m >= 100) {
+    return `${Math.round(m / 10) * 10} m`;
+  }
+  return `${Math.max(10, Math.round(m / 5) * 5)} m`;
+}
+
+function formatBearingCompass(bearing?: number): string {
+  if (typeof bearing !== 'number' || !Number.isFinite(bearing)) return '';
+  const dirs = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+  const idx = Math.round((((bearing % 360) + 360) % 360) / 45) % 8;
+  return dirs[idx];
+}
+
+function formatRoadLabel(step: any): string {
+  const name = typeof step?.name === 'string' ? step.name.trim() : '';
+  const ref = typeof step?.ref === 'string' ? step.ref.trim() : '';
+  const dest = typeof step?.destinations === 'string' ? step.destinations.trim() : '';
+  if (ref && name && !name.includes(ref)) {
+    return `${name} (${ref})`;
+  }
+  if (name) return name;
+  if (ref) return ref;
+  if (dest) return dest;
+  return '';
+}
+
+function formatExactTurnInstruction(step: any): string {
   if (!step || typeof step !== 'object') return '';
   const type = typeof step?.maneuver?.type === 'string' ? step.maneuver.type : '';
   const modifier =
     typeof step?.maneuver?.modifier === 'string' ? step.maneuver.modifier : '';
-  const roadName = typeof step?.name === 'string' ? step.name.trim() : '';
-  const distM = Number(step?.distance || 0);
-  const distText =
-    distM >= 1000
-      ? `in ${(distM / 1000).toFixed(1)} km`
-      : distM >= 20
-        ? `in ${Math.round(distM / 10) * 10} m`
-        : '';
+  const exit =
+    typeof step?.maneuver?.exit === 'number' && Number.isFinite(step.maneuver.exit)
+      ? step.maneuver.exit
+      : undefined;
+  const bearingAfter =
+    typeof step?.maneuver?.bearing_after === 'number'
+      ? step.maneuver.bearing_after
+      : undefined;
+  const roadLabel = formatRoadLabel(step);
 
-  if (type === 'arrive') return 'Arriving at destination';
+  if (type === 'arrive') {
+    const side = modifier ? ` on the ${modifier}` : '';
+    return roadLabel
+      ? `Arrive at ${roadLabel}${side}`
+      : `Arrive at GiG owner destination${side}`;
+  }
 
-  const action =
-    type === 'depart'
-      ? 'Head'
-      : type === 'turn'
-        ? 'Turn'
-        : type === 'roundabout' || type === 'rotary'
-          ? 'Enter roundabout'
-          : type === 'merge'
-            ? 'Merge'
-            : 'Continue';
+  if (type === 'depart') {
+    const compass = formatBearingCompass(bearingAfter);
+    const dirPart = compass ? `Head ${compass}` : 'Start';
+    return roadLabel ? `${dirPart} on ${roadLabel}` : dirPart;
+  }
 
-  const parts = [
-    action,
-    modifier && type !== 'roundabout' ? modifier : '',
-    roadName ? `onto ${roadName}` : '',
-    distText,
-  ].filter(Boolean);
+  if (type === 'roundabout' || type === 'rotary') {
+    const exitText = exit ? `take exit ${exit}` : 'continue through roundabout';
+    return roadLabel
+      ? `At the roundabout, ${exitText} onto ${roadLabel}`
+      : `At the roundabout, ${exitText}`;
+  }
 
-  return parts.join(' ');
+  if (type === 'exit roundabout' || type === 'exit rotary') {
+    return roadLabel ? `Exit roundabout onto ${roadLabel}` : 'Exit roundabout';
+  }
+
+  if (type === 'roundabout turn') {
+    const turnDir = modifier ? `turn ${modifier}` : 'turn';
+    return roadLabel
+      ? `At the roundabout, ${turnDir} onto ${roadLabel}`
+      : `At the roundabout, ${turnDir}`;
+  }
+
+  if (type === 'fork') {
+    const keepSide = modifier ? `Keep ${modifier.replace('slight ', '')} at the fork` : 'Take the fork';
+    return roadLabel ? `${keepSide} onto ${roadLabel}` : keepSide;
+  }
+
+  if (type === 'on ramp') {
+    const dir = modifier ? ` (${modifier})` : '';
+    return roadLabel ? `Take the ramp${dir} onto ${roadLabel}` : `Take the ramp${dir}`;
+  }
+
+  if (type === 'off ramp') {
+    const dir = modifier ? ` on the ${modifier}` : '';
+    return roadLabel ? `Take the exit${dir} toward ${roadLabel}` : `Take the exit${dir}`;
+  }
+
+  if (type === 'merge') {
+    const dir = modifier ? ` ${modifier}` : '';
+    return roadLabel ? `Merge${dir} onto ${roadLabel}` : `Merge${dir}`;
+  }
+
+  if (type === 'end of road') {
+    const dir = modifier ? `Turn ${modifier}` : 'Turn';
+    return roadLabel ? `At end of road, ${dir.toLowerCase()} onto ${roadLabel}` : `At end of road, ${dir.toLowerCase()}`;
+  }
+
+  if (type === 'new name') {
+    return roadLabel ? `Continue onto ${roadLabel}` : 'Continue straight';
+  }
+
+  if (type === 'turn') {
+    if (modifier === 'uturn') {
+      return roadLabel ? `Make a U-turn onto ${roadLabel}` : 'Make a U-turn';
+    }
+    const turnDir = modifier ? `Turn ${modifier}` : 'Turn';
+    return roadLabel ? `${turnDir} onto ${roadLabel}` : turnDir;
+  }
+
+  if (type === 'continue') {
+    if (modifier === 'uturn') {
+      return roadLabel ? `Make a U-turn onto ${roadLabel}` : 'Make a U-turn';
+    }
+    if (modifier && modifier !== 'straight') {
+      return roadLabel ? `Keep ${modifier.replace('slight ', '')} onto ${roadLabel}` : `Keep ${modifier.replace('slight ', '')}`;
+    }
+    return roadLabel ? `Continue straight on ${roadLabel}` : 'Continue straight';
+  }
+
+  const fallbackAction = modifier ? `Continue ${modifier}` : 'Continue';
+  return roadLabel ? `${fallbackAction} onto ${roadLabel}` : fallbackAction;
+}
+
+function parseOsrmSteps(rawSteps: any[]): RoadDirectionStep[] {
+  if (!Array.isArray(rawSteps)) return [];
+  const parsed: RoadDirectionStep[] = [];
+  for (let i = 0; i < rawSteps.length; i++) {
+    const step = rawSteps[i];
+    if (!step || typeof step !== 'object') continue;
+    const locArr = step?.maneuver?.location;
+    const lng = Array.isArray(locArr) ? Number(locArr[0]) : NaN;
+    const lat = Array.isArray(locArr) ? Number(locArr[1]) : NaN;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+    const maneuverType =
+      typeof step?.maneuver?.type === 'string' ? step.maneuver.type : 'continue';
+    const modifier =
+      typeof step?.maneuver?.modifier === 'string' ? step.maneuver.modifier : '';
+    const exit =
+      typeof step?.maneuver?.exit === 'number' && Number.isFinite(step.maneuver.exit)
+        ? step.maneuver.exit
+        : undefined;
+    const roadName = formatRoadLabel(step);
+    const instruction = formatExactTurnInstruction(step);
+    if (!instruction) continue;
+
+    parsed.push({
+      index: parsed.length,
+      instruction,
+      roadName,
+      maneuverType,
+      modifier,
+      exit,
+      distanceM: Math.max(0, Number(step?.distance || 0)),
+      durationSec: Math.max(0, Number(step?.duration || 0)),
+      location: { lat, lng },
+    });
+  }
+  return parsed;
 }
 
 async function geocodeAddress(query: string, signal: AbortSignal): Promise<LatLng | null> {
@@ -175,39 +330,122 @@ async function geocodeAddress(query: string, signal: AbortSignal): Promise<LatLn
   return null;
 }
 
+async function requestOsrmEndpoint(
+  baseUrl: string,
+  from: LatLng,
+  to: LatLng,
+  signal: AbortSignal
+): Promise<RouteSummary | null> {
+  const url = `${baseUrl}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`;
+  const res = await fetch(url, { signal });
+  if (!res.ok) return null;
+  const data = await res.json();
+  const route = data?.routes?.[0];
+  const rawCoords = route?.geometry?.coordinates;
+  if (!Array.isArray(rawCoords) || rawCoords.length < 2) return null;
+
+  const coords: LatLng[] = rawCoords
+    .map((pt: any) => ({ lat: Number(pt[1]), lng: Number(pt[0]) }))
+    .filter((p: LatLng) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  if (coords.length < 2) return null;
+
+  const distanceKm = Number(route.distance || 0) / 1000;
+  const durationMin = Math.max(1, Math.round(Number(route.duration || 0) / 60));
+  const rawSteps = route?.legs?.[0]?.steps;
+  const steps = parseOsrmSteps(rawSteps);
+  const nextStepObj = steps.length > 1 ? steps[1] : steps[0];
+  const nextStep = nextStepObj?.instruction || '';
+
+  return {
+    coords,
+    distanceKm,
+    durationMin,
+    isRoadRoute: true,
+    steps,
+    nextStep,
+  };
+}
+
 async function fetchOsrmRoute(
   from: LatLng,
   to: LatLng,
   signal: AbortSignal
 ): Promise<RouteSummary> {
-  try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`;
-    const res = await fetch(url, { signal });
-    if (res.ok) {
-      const data = await res.json();
-      const route = data?.routes?.[0];
-      const rawCoords = route?.geometry?.coordinates;
-      if (Array.isArray(rawCoords) && rawCoords.length >= 2) {
-        const coords: LatLng[] = rawCoords
-          .map((pt: any) => ({ lat: Number(pt[1]), lng: Number(pt[0]) }))
-          .filter((p: LatLng) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
-        if (coords.length >= 2) {
-          const distanceKm = Number(route.distance || 0) / 1000;
-          const durationMin = Math.max(1, Math.round(Number(route.duration || 0) / 60));
-          const steps = route?.legs?.[0]?.steps;
-          const nextRawStep =
-            Array.isArray(steps) && steps.length > 1 ? steps[1] : steps?.[0];
-          const nextStep = formatStepInstruction(nextRawStep);
-          return { coords, distanceKm, durationMin, isRoadRoute: true, nextStep };
-        }
-      }
+  const endpoints = [
+    'https://router.project-osrm.org/route/v1/driving',
+    'https://routing.openstreetmap.de/routed-car/route/v1/driving',
+  ];
+
+  for (const endpoint of endpoints) {
+    if (signal.aborted) break;
+    try {
+      const summary = await requestOsrmEndpoint(endpoint, from, to, signal);
+      if (summary) return summary;
+    } catch {
+      // Try next road-routing endpoint
     }
-  } catch {
-    // Fallback to straight-line estimate below
   }
+
   const distanceKm = haversineKm(from, to);
   const durationMin = Math.max(1, Math.round((distanceKm / 35) * 60));
-  return { coords: [from, to], distanceKm, durationMin, isRoadRoute: false };
+  return {
+    coords: [from, to],
+    distanceKm,
+    durationMin,
+    isRoadRoute: false,
+    steps: [],
+  };
+}
+
+function findActiveStepIndex(steps: RoadDirectionStep[], current: LatLng | null): number {
+  if (!steps.length) return 0;
+  if (!current || steps.length === 1) return 0;
+
+  let closestIdx = 0;
+  let closestDist = Infinity;
+  for (let i = 0; i < steps.length; i++) {
+    const d = haversineKm(current, steps[i].location);
+    if (d < closestDist) {
+      closestDist = d;
+      closestIdx = i;
+    }
+  }
+
+  if (closestDist <= 0.045 && closestIdx < steps.length - 1) {
+    return closestIdx + 1;
+  }
+  if (closestIdx === 0 && steps.length > 1) {
+    return 1;
+  }
+  return closestIdx;
+}
+
+function renderTurnIcon(maneuverType: string, modifier: string, className = 'h-4 w-4') {
+  if (maneuverType === 'arrive') {
+    return <Flag className={className} strokeWidth={2.3} />;
+  }
+  if (
+    maneuverType === 'roundabout' ||
+    maneuverType === 'rotary' ||
+    maneuverType === 'roundabout turn' ||
+    maneuverType === 'exit roundabout' ||
+    maneuverType === 'exit rotary'
+  ) {
+    return <RotateCw className={className} strokeWidth={2.3} />;
+  }
+  if (modifier === 'uturn') {
+    return <RotateCcw className={className} strokeWidth={2.3} />;
+  }
+  if (modifier.includes('left')) {
+    return <CornerUpLeft className={className} strokeWidth={2.3} />;
+  }
+  if (modifier.includes('right')) {
+    return <CornerUpRight className={className} strokeWidth={2.3} />;
+  }
+  if (maneuverType === 'depart') {
+    return <Navigation className={className} strokeWidth={2.3} />;
+  }
+  return <ArrowUp className={className} strokeWidth={2.3} />;
 }
 
 function makeDivIcon(color: string, label: string, pulse = false): L.DivIcon {
@@ -254,11 +492,14 @@ export function GigNavigationMap({
   const mapRef = useRef<L.Map | null>(null);
   const seekerMarkerRef = useRef<L.Marker | null>(null);
   const destMarkerRef = useRef<L.Marker | null>(null);
+  const routeCasingRef = useRef<L.Polyline | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
+  const stepFocusMarkerRef = useRef<L.CircleMarker | null>(null);
   const fittedRef = useRef(false);
   const lastRoutedFromRef = useRef<LatLng | null>(null);
   const spokenStartRef = useRef(false);
   const spokenArrivedRef = useRef(false);
+  const lastSpokenStepInstructionRef = useRef<string>('');
   const lastSavedGpsRef = useRef<{ time: number; coords: LatLng | null }>({
     time: 0,
     coords: null,
@@ -288,8 +529,14 @@ export function GigNavigationMap({
     distanceKm: number;
     durationMin: number;
     isRoadRoute: boolean;
+    steps: RoadDirectionStep[];
     nextStep?: string;
   } | null>(null);
+  const [directionsOpen, setDirectionsOpen] = useState(false);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [selectedStepIdx, setSelectedStepIdx] = useState<number | null>(null);
+  const [routeAttemptKey, setRouteAttemptKey] = useState(0);
+  const [routingNow, setRoutingNow] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [showRatingModal, setShowRatingModal] = useState(
     role === 'owner' && Boolean(request.gigCompleted) && !request.ratedAt
@@ -386,9 +633,17 @@ export function GigNavigationMap({
 
     const run = async () => {
       setGeocoding(true);
-      const candidates = [request.gigAddress || '', request.gigLocation || '']
+      const combined = [request.gigAddress || '', request.gigLocation || '']
         .map((c) => c.trim())
-        .filter(Boolean);
+        .filter(Boolean)
+        .join(', ');
+      const candidates = Array.from(
+        new Set(
+          [combined, request.gigAddress || '', request.gigLocation || '']
+            .map((c) => c.trim())
+            .filter(Boolean)
+        )
+      );
 
       let found: LatLng | null = null;
       for (const candidate of candidates) {
@@ -492,7 +747,9 @@ export function GigNavigationMap({
       mapRef.current = null;
       seekerMarkerRef.current = null;
       destMarkerRef.current = null;
+      routeCasingRef.current = null;
       routeLineRef.current = null;
+      stepFocusMarkerRef.current = null;
       fittedRef.current = false;
       lastRoutedFromRef.current = null;
     };
@@ -539,42 +796,88 @@ export function GigNavigationMap({
         announceArrived();
       }
 
-      // Refresh road route when first available or after moving >= 25m
+      // Refresh road route when first available, retried manually, or after moving >= 25m
       const prevFrom = lastRoutedFromRef.current;
       const shouldReroute = !prevFrom || haversineKm(prevFrom, seekerCoords) >= 0.025;
 
       if (shouldReroute) {
         lastRoutedFromRef.current = seekerCoords;
         const controller = new AbortController();
+        setRoutingNow(true);
         void fetchOsrmRoute(seekerCoords, destCoords, controller.signal).then((res) => {
-          if (!mapRef.current) return;
+          setRoutingNow(false);
+          if (!mapRef.current || controller.signal.aborted) return;
+
+          const activeIdx = findActiveStepIndex(res.steps, seekerCoords);
+          const activeStepObj = res.steps[activeIdx] || res.steps[0];
+          const computedNextStep = activeStepObj?.instruction || res.nextStep;
+
           setRouteInfo({
             distanceKm: res.distanceKm,
             durationMin: res.durationMin,
             isRoadRoute: res.isRoadRoute,
-            nextStep: res.nextStep,
+            steps: res.steps,
+            nextStep: computedNextStep,
           });
           setGeoStatus(
             res.distanceKm <= ARRIVAL_RADIUS_KM
               ? 'Arrived at destination'
               : res.isRoadRoute
-                ? 'Following road directions'
-                : 'Showing direct route'
+                ? 'Following exact road directions'
+                : 'Showing direct route (road routing unavailable)'
           );
 
           if (!spokenStartRef.current && res.distanceKm > ARRIVAL_RADIUS_KM && role === 'seeker') {
-            announceStart();
+            spokenStartRef.current = true;
             setNavStarted(true);
+            if (!voiceMuted) {
+              speakOnce(
+                computedNextStep
+                  ? `Start navigation. ${computedNextStep}.`
+                  : 'Start navigation.'
+              );
+              if (computedNextStep) {
+                lastSpokenStepInstructionRef.current = computedNextStep;
+              }
+            }
+          } else if (
+            navStarted &&
+            role === 'seeker' &&
+            !voiceMuted &&
+            computedNextStep &&
+            computedNextStep !== lastSpokenStepInstructionRef.current &&
+            res.distanceKm > ARRIVAL_RADIUS_KM
+          ) {
+            lastSpokenStepInstructionRef.current = computedNextStep;
+            speakOnce(computedNextStep);
           }
 
           const latLngs = res.coords.map((c) => [c.lat, c.lng] as [number, number]);
+          if (routeCasingRef.current) {
+            routeCasingRef.current.setLatLngs(latLngs);
+            routeCasingRef.current.setStyle({
+              opacity: res.isRoadRoute ? 0.35 : 0.15,
+            });
+          } else {
+            routeCasingRef.current = L.polyline(latLngs, {
+              color: '#064e3b',
+              weight: 9,
+              opacity: res.isRoadRoute ? 0.35 : 0.15,
+              lineJoin: 'round',
+              lineCap: 'round',
+            }).addTo(mapRef.current);
+          }
+
           if (routeLineRef.current) {
             routeLineRef.current.setLatLngs(latLngs);
+            routeLineRef.current.setStyle({
+              dashArray: res.isRoadRoute ? undefined : '8, 8',
+            });
           } else {
             routeLineRef.current = L.polyline(latLngs, {
               color: '#059669',
-              weight: 6,
-              opacity: 0.92,
+              weight: 5.5,
+              opacity: 0.95,
               lineJoin: 'round',
               lineCap: 'round',
               dashArray: res.isRoadRoute ? undefined : '8, 8',
@@ -605,6 +908,9 @@ export function GigNavigationMap({
     request.gigTitle,
     request.applicantName,
     role,
+    routeAttemptKey,
+    navStarted,
+    voiceMuted,
     announceStart,
     announceArrived,
   ]);
@@ -635,9 +941,44 @@ export function GigNavigationMap({
 
   const handleStartNavigation = () => {
     setNavStarted(true);
-    spokenStartRef.current = false;
-    announceStart();
+    spokenStartRef.current = true;
+    const firstTurn = routeInfo?.nextStep;
+    if (!voiceMuted) {
+      speakOnce(firstTurn ? `Start navigation. ${firstTurn}.` : 'Start navigation.');
+      if (firstTurn) {
+        lastSpokenStepInstructionRef.current = firstTurn;
+      }
+    }
     handleRecenter();
+  };
+
+  const handleRetryRoadRoute = () => {
+    lastRoutedFromRef.current = null;
+    setRouteAttemptKey((prev) => prev + 1);
+  };
+
+  const handleFocusStep = (step: RoadDirectionStep) => {
+    const map = mapRef.current;
+    setSelectedStepIdx(step.index);
+    if (!map) return;
+
+    map.flyTo([step.location.lat, step.location.lng], 17, { duration: 0.6 });
+    if (stepFocusMarkerRef.current) {
+      stepFocusMarkerRef.current.setLatLng([step.location.lat, step.location.lng]);
+    } else {
+      stepFocusMarkerRef.current = L.circleMarker([step.location.lat, step.location.lng], {
+        radius: 9,
+        color: '#ffffff',
+        weight: 3,
+        fillColor: '#2563eb',
+        fillOpacity: 1,
+      }).addTo(map);
+    }
+    stepFocusMarkerRef.current
+      .bindPopup(
+        `<strong>Step ${step.index + 1}</strong><br/>${escapeHtml(step.instruction)}`
+      )
+      .openPopup();
   };
 
   const handleCompleteGig = async () => {
@@ -736,6 +1077,15 @@ export function GigNavigationMap({
   };
 
   const displayStars = hoverStars || stars;
+  const routeSteps = routeInfo?.steps || [];
+  const activeStepIndex = findActiveStepIndex(routeSteps, seekerCoords);
+  const activeStep = routeSteps[activeStepIndex] || null;
+  const followingStep =
+    activeStepIndex + 1 < routeSteps.length ? routeSteps[activeStepIndex + 1] : null;
+  const distToActiveStepM =
+    activeStep && seekerCoords
+      ? Math.round(haversineKm(seekerCoords, activeStep.location) * 1000)
+      : activeStep?.distanceM || 0;
 
   return (
     <div
@@ -747,61 +1097,219 @@ export function GigNavigationMap({
       {/* Full-screen Leaflet OpenStreetMap */}
       <div ref={mapContainerRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Top floating navigation card */}
+      {/* Top floating navigation card + exact turn-by-turn road directions */}
       <div className="pointer-events-none relative z-20 flex items-start justify-between gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] sm:p-4">
-        <div className="pointer-events-auto min-w-0 max-w-md rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-              <Navigation className="h-3.5 w-3.5" strokeWidth={2.4} />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[10px] font-semibold tracking-wide text-emerald-700 uppercase">
-                {arrived
-                  ? 'Arrived'
-                  : role === 'seeker'
-                    ? 'Road directions to GiG'
-                    : 'Live seeker movement'}
+        <div className="pointer-events-auto flex min-w-0 max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md">
+          <div className="px-3.5 py-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                  {activeStep && !arrived ? (
+                    renderTurnIcon(activeStep.maneuverType, activeStep.modifier, 'h-3.5 w-3.5')
+                  ) : (
+                    <Navigation className="h-3.5 w-3.5" strokeWidth={2.4} />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold tracking-wide text-emerald-700 uppercase">
+                    {arrived
+                      ? 'Arrived'
+                      : role === 'seeker'
+                        ? 'Road directions to GiG'
+                        : 'Live road route & seeker'}
+                  </p>
+                  <h2 className="font-display break-words text-sm font-bold leading-snug text-slate-900">
+                    {request.gigTitle}
+                  </h2>
+                </div>
+              </div>
+
+              {role === 'seeker' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !voiceMuted;
+                    setVoiceMuted(next);
+                    if (next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                      window.speechSynthesis.cancel();
+                    }
+                  }}
+                  aria-label={voiceMuted ? 'Unmute voice directions' : 'Mute voice directions'}
+                  title={voiceMuted ? 'Unmute voice directions' : 'Mute voice directions'}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+                >
+                  {voiceMuted ? (
+                    <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5 text-emerald-700" />
+                  )}
+                </button>
+              )}
+            </div>
+
+            {!arrived && activeStep && (
+              <div className="mt-2 rounded-xl border border-emerald-200/80 bg-emerald-50/90 px-3 py-2 text-emerald-950">
+                <div className="flex items-start gap-2">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-2xs">
+                    {renderTurnIcon(activeStep.maneuverType, activeStep.modifier, 'h-4 w-4')}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      {distToActiveStepM > 0 && (
+                        <span className="text-[11px] font-extrabold text-emerald-800">
+                          In {formatDistanceLabel(distToActiveStepM)}
+                        </span>
+                      )}
+                      {activeStep.roadName && (
+                        <span className="text-[10px] font-semibold text-emerald-700">
+                          · {activeStep.roadName}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-bold leading-snug text-slate-900">
+                      {activeStep.instruction}
+                    </p>
+                    {followingStep && (
+                      <p className="mt-1 text-[10px] font-medium text-slate-600">
+                        Then: {followingStep.instruction}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {destinationText && (
+              <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-slate-600">
+                <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+                <span className="min-w-0 break-words">{destinationText}</span>
               </p>
-              <h2 className="font-display break-words text-sm font-bold leading-snug text-slate-900">
-                {request.gigTitle}
-              </h2>
+            )}
+
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              {routeInfo ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-800">
+                  {routeInfo.distanceKm < 1
+                    ? `${Math.round(routeInfo.distanceKm * 1000)} m`
+                    : `${routeInfo.distanceKm.toFixed(1)} km`}{' '}
+                  · {routeInfo.durationMin} min
+                </span>
+              ) : geocoding || routingNow ? (
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Finding road route…
+                </span>
+              ) : (
+                <span className="text-slate-500">{geoStatus}</span>
+              )}
+
+              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                {arrived ? 'Arrived' : seekerCoords ? 'Live GPS' : 'Waiting for GPS'}
+              </span>
+
+              {routeSteps.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDirectionsOpen((prev) => !prev)}
+                  aria-expanded={directionsOpen}
+                  className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                    directionsOpen
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  }`}
+                >
+                  <ListOrdered className="h-3 w-3" />
+                  <span>Directions ({routeSteps.length})</span>
+                  {directionsOpen ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+
+              {routeInfo && !routeInfo.isRoadRoute && (
+                <button
+                  type="button"
+                  onClick={handleRetryRoadRoute}
+                  disabled={routingNow}
+                  className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100"
+                >
+                  <RefreshCw className={`h-3 w-3 ${routingNow ? 'animate-spin' : ''}`} />
+                  <span>Retry road route</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {routeInfo?.nextStep && !arrived && (
-            <p className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold leading-snug text-emerald-900">
-              {routeInfo.nextStep}
-            </p>
+          {directionsOpen && routeSteps.length > 0 && (
+            <div className="max-h-56 overflow-y-auto border-t border-slate-200 bg-slate-50/90 px-3 py-2 sm:max-h-64">
+              <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+                <span>Exact Road Directions ({routeSteps.length} steps)</span>
+                <span className="text-emerald-700">Tap any step to view turn</span>
+              </div>
+              <ol className="space-y-1.5">
+                {routeSteps.map((step) => {
+                  const isActive = step.index === activeStepIndex && !arrived;
+                  const isPassed = step.index < activeStepIndex || arrived;
+                  const isFocused = selectedStepIdx === step.index;
+                  return (
+                    <li key={`${step.index}-${step.instruction}`}>
+                      <button
+                        type="button"
+                        onClick={() => handleFocusStep(step)}
+                        className={`flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left transition ${
+                          isFocused
+                            ? 'border-blue-400 bg-blue-50/90'
+                            : isActive
+                              ? 'border-emerald-300 bg-white shadow-2xs'
+                              : isPassed
+                                ? 'border-slate-200/70 bg-white/60 opacity-70 hover:opacity-100'
+                                : 'border-slate-200 bg-white hover:border-emerald-200'
+                        }`}
+                      >
+                        <div
+                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                            isPassed
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : isActive
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {isPassed ? (
+                            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                          ) : (
+                            renderTurnIcon(step.maneuverType, step.modifier, 'h-3.5 w-3.5')
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-semibold text-slate-400">
+                              Step {step.index + 1}
+                              {isActive ? ' · Next' : ''}
+                            </span>
+                            {step.distanceM > 0 && (
+                              <span className="shrink-0 text-[10px] font-semibold text-slate-600">
+                                {formatDistanceLabel(step.distanceM)}
+                                {step.durationSec >= 60
+                                  ? ` · ${Math.round(step.durationSec / 60)} min`
+                                  : ''}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-semibold leading-snug text-slate-900">
+                            {step.instruction}
+                          </p>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
           )}
-
-          {destinationText && (
-            <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-slate-600">
-              <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
-              <span className="min-w-0 break-words">{destinationText}</span>
-            </p>
-          )}
-
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
-            {routeInfo ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-800">
-                {routeInfo.distanceKm < 1
-                  ? `${Math.round(routeInfo.distanceKm * 1000)} m`
-                  : `${routeInfo.distanceKm.toFixed(1)} km`}{' '}
-                · {routeInfo.durationMin} min
-              </span>
-            ) : geocoding ? (
-              <span className="inline-flex items-center gap-1 text-slate-500">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Finding road route…
-              </span>
-            ) : (
-              <span className="text-slate-500">{geoStatus}</span>
-            )}
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              {arrived ? 'Arrived' : seekerCoords ? 'Live movement' : 'Waiting for GPS'}
-            </span>
-          </div>
         </div>
 
         <button
