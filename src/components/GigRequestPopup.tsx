@@ -19,7 +19,7 @@ import {
 
 export interface GigApplicationRequest {
   id: string;
-  type: 'gig_application';
+  type: 'gig_application' | 'vacancy_application';
   gigId: string;
   gigTitle: string;
   posterName: string;
@@ -38,14 +38,21 @@ export interface GigApplicationRequest {
 
 export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest | null {
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.type !== 'gig_application') return null;
+  if (raw.type !== 'gig_application' && raw.type !== 'vacancy_application') return null;
+  const reqType: 'gig_application' | 'vacancy_application' =
+    raw.type === 'vacancy_application' ? 'vacancy_application' : 'gig_application';
   const status =
     raw.status === 'approved' || raw.status === 'rejected' ? raw.status : 'pending';
   return {
     id,
-    type: 'gig_application',
+    type: reqType,
     gigId: typeof raw.gigId === 'string' ? raw.gigId : '',
-    gigTitle: typeof raw.gigTitle === 'string' ? raw.gigTitle : 'GiG',
+    gigTitle:
+      typeof raw.gigTitle === 'string'
+        ? raw.gigTitle
+        : reqType === 'vacancy_application'
+          ? 'Permanent Vacancy'
+          : 'GiG',
     posterName: typeof raw.posterName === 'string' ? raw.posterName : '',
     ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : (typeof raw.owner_id === 'string' ? raw.owner_id : ''),
     buyerId: typeof raw.buyerId === 'string' ? raw.buyerId : (typeof raw.buyer_id === 'string' ? raw.buyer_id : ''),
@@ -231,8 +238,10 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
             )}
 
             <div>
-              <p className="text-[11px] font-medium text-slate-500">GiG</p>
-              <p className="font-display text-sm font-bold text-slate-900">
+              <p className="text-[11px] font-medium text-slate-500">
+                {incomingRequest.type === 'vacancy_application' ? 'Permanent Vacancy' : 'GiG'}
+              </p>
+              <p className="font-display break-words text-sm font-bold text-slate-900">
                 {incomingRequest.gigTitle}
               </p>
             </div>

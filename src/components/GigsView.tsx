@@ -81,6 +81,7 @@ interface GigsViewProps {
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  onlineUsers?: Record<string, boolean>;
 }
 
 const EMPTY_GIG_FORM = (defaults?: Partial<GigFormState>): GigFormState => ({
@@ -185,6 +186,7 @@ export function GigsView({
   onCloseCreateModal,
   onOpenCreateModal,
   onModalOpenChange,
+  onlineUsers = {},
 }: GigsViewProps) {
   const [gigs, setGigs] = useState<GigListing[]>([]);
   const [requests, setRequests] = useState<GigApplicationRequest[]>([]);
@@ -263,7 +265,7 @@ export function GigsView({
       const next: GigApplicationRequest[] = [];
       snap.docs.forEach((d) => {
         const mapped = mapDocToGigRequest(d.id, d.data());
-        if (mapped) next.push(mapped);
+        if (mapped && mapped.type === 'gig_application') next.push(mapped);
       });
       next.sort((a, b) => {
         const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
@@ -618,34 +620,43 @@ export function GigsView({
               >
                 <div className="flex min-w-0 items-start justify-between gap-2.5">
                   <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                    {gig.logoUrl && !brokenLogoIds[gig.id] ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFullScreenLogo({
-                            url: gig.logoUrl!,
-                            title: gig.posterName || gig.title,
-                          })
-                        }
-                        aria-label={`View ${gig.posterName || gig.title} logo full screen`}
-                        title="View logo"
-                        className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
-                      >
-                        <img
-                          src={gig.logoUrl}
-                          alt={gig.posterName || gig.title}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setBrokenLogoIds((prev) => ({ ...prev, [gig.id]: true }))
+                    <div className="relative h-10 w-10 shrink-0">
+                      {gig.logoUrl && !brokenLogoIds[gig.id] ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFullScreenLogo({
+                              url: gig.logoUrl!,
+                              title: gig.posterName || gig.title,
+                            })
                           }
-                          className="h-full w-full object-cover"
+                          aria-label={`View ${gig.posterName || gig.title} logo full screen`}
+                          title="View logo"
+                          className="h-10 w-10 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
+                        >
+                          <img
+                            src={gig.logoUrl}
+                            alt={gig.posterName || gig.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenLogoIds((prev) => ({ ...prev, [gig.id]: true }))
+                            }
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ) : (
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-emerald-700">
+                          <Wrench className="h-4 w-4" strokeWidth={2} />
+                        </div>
+                      )}
+                      {Boolean(gig.userId && onlineUsers[gig.userId]) && (
+                        <span
+                          aria-label="Online"
+                          title="Online"
+                          className="pointer-events-none absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
                         />
-                      </button>
-                    ) : (
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-emerald-700">
-                        <Wrench className="h-4 w-4" strokeWidth={2} />
-                      </div>
-                    )}
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1">
                       <h2 className="font-display break-words text-sm font-bold leading-snug text-slate-900">
                         {gig.title}

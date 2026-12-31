@@ -76,6 +76,7 @@ interface HireServicesViewProps {
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  onlineUsers?: Record<string, boolean>;
 }
 
 const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => ({
@@ -181,6 +182,7 @@ export function HireServicesView({
   onCloseCreateModal,
   onOpenCreateModal,
   onModalOpenChange,
+  onlineUsers = {},
 }: HireServicesViewProps) {
   const [services, setServices] = useState<HireServiceListing[]>([]);
   const [loading, setLoading] = useState(true);
@@ -526,34 +528,43 @@ export function HireServicesView({
               >
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    {service.logoUrl && !brokenLogoIds[service.id] ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFullScreenLogo({
-                            url: service.logoUrl!,
-                            title: service.businessName || service.title,
-                          })
-                        }
-                        aria-label={`View ${service.businessName || service.title} logo full screen`}
-                        title="View logo"
-                        className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
-                      >
-                        <img
-                          src={service.logoUrl}
-                          alt={service.businessName || service.title}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setBrokenLogoIds((prev) => ({ ...prev, [service.id]: true }))
+                    <div className="relative h-10 w-10 shrink-0">
+                      {service.logoUrl && !brokenLogoIds[service.id] ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFullScreenLogo({
+                              url: service.logoUrl!,
+                              title: service.businessName || service.title,
+                            })
                           }
-                          className="h-full w-full object-cover"
+                          aria-label={`View ${service.businessName || service.title} logo full screen`}
+                          title="View logo"
+                          className="h-10 w-10 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
+                        >
+                          <img
+                            src={service.logoUrl}
+                            alt={service.businessName || service.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenLogoIds((prev) => ({ ...prev, [service.id]: true }))
+                            }
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ) : (
+                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-emerald-700">
+                          <Briefcase className="h-4 w-4" strokeWidth={2} />
+                        </div>
+                      )}
+                      {Boolean(service.userId && onlineUsers[service.userId]) && (
+                        <span
+                          aria-label="Online"
+                          title="Online"
+                          className="pointer-events-none absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
                         />
-                      </button>
-                    ) : (
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-emerald-700">
-                        <Briefcase className="h-4 w-4" strokeWidth={2} />
-                      </div>
-                    )}
+                      )}
+                    </div>
                     <div className="min-w-0">
                       <h2 className="font-display truncate text-sm font-bold leading-snug text-slate-900">
                         {service.title}

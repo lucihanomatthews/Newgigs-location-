@@ -24,8 +24,15 @@ import {
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 import { HireServicesView } from './components/HireServicesView';
 import { GigsView } from './components/GigsView';
+import { VacanciesView } from './components/VacanciesView';
+import { SeekersView } from './components/SeekersView';
 import { GigRequestPopup } from './components/GigRequestPopup';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
+import {
+  markUserOffline,
+  useOnlineUsersMap,
+  usePresenceHeartbeat,
+} from './hooks/usePresence';
 
 type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'settings';
 type FilterableTab = Exclude<NavTab, 'settings'>;
@@ -54,13 +61,20 @@ export default function App() {
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [showAddGigModal, setShowAddGigModal] = useState(false);
   const [gigModalOpen, setGigModalOpen] = useState(false);
+  const [showAddVacancyModal, setShowAddVacancyModal] = useState(false);
+  const [vacancyModalOpen, setVacancyModalOpen] = useState(false);
+  const [showAddSeekerModal, setShowAddSeekerModal] = useState(false);
+  const [seekerModalOpen, setSeekerModalOpen] = useState(false);
   const [selectedTrades, setSelectedTrades] = useState<Record<FilterableTab, string>>({
     seekers: 'All',
     vacancies: 'All',
     gigs: 'All',
     services: 'All',
   });
-  const anyModalOpen = serviceModalOpen || gigModalOpen;
+  const anyModalOpen = serviceModalOpen || gigModalOpen || vacancyModalOpen || seekerModalOpen;
+
+  usePresenceHeartbeat(user);
+  const onlineUsers = useOnlineUsersMap(Boolean(user));
 
   useEffect(() => {
     let active = true;
@@ -117,6 +131,7 @@ export default function App() {
     setBusy(true);
     setNotice(null);
     try {
+      await markUserOffline(user?.uid);
       await signOutUser(null);
       setEmail('');
       setPassword('');
@@ -128,6 +143,10 @@ export default function App() {
       setServiceModalOpen(false);
       setShowAddGigModal(false);
       setGigModalOpen(false);
+      setShowAddVacancyModal(false);
+      setVacancyModalOpen(false);
+      setShowAddSeekerModal(false);
+      setSeekerModalOpen(false);
       setSelectedTrades({
         seekers: 'All',
         vacancies: 'All',
@@ -173,36 +192,48 @@ export default function App() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className={`h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 ${
-                activeTab === 'services' || activeTab === 'gigs' ? 'pr-20' : 'pr-11'
-              }`}
+              className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-20 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className={`absolute top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 ${
-                  activeTab === 'services' || activeTab === 'gigs' ? 'right-11' : 'right-3'
-                }`}
+                className="absolute top-1/2 right-11 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
-            {(activeTab === 'services' || activeTab === 'gigs') && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeTab === 'services') setShowAddServiceModal(true);
-                  else setShowAddGigModal(true);
-                }}
-                aria-label={activeTab === 'services' ? 'Add service' : 'Add GiG'}
-                title={activeTab === 'services' ? 'Add service' : 'Add GiG'}
-                className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
-              >
-                <Plus className="h-4 w-4" strokeWidth={2.5} />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === 'services') setShowAddServiceModal(true);
+                else if (activeTab === 'gigs') setShowAddGigModal(true);
+                else if (activeTab === 'vacancies') setShowAddVacancyModal(true);
+                else if (activeTab === 'seekers') setShowAddSeekerModal(true);
+              }}
+              aria-label={
+                activeTab === 'services'
+                  ? 'Add service'
+                  : activeTab === 'gigs'
+                    ? 'Add GiG'
+                    : activeTab === 'vacancies'
+                      ? 'Add permanent vacancy'
+                      : 'Add seeker profile'
+              }
+              title={
+                activeTab === 'services'
+                  ? 'Add service'
+                  : activeTab === 'gigs'
+                    ? 'Add GiG'
+                    : activeTab === 'vacancies'
+                      ? 'Add permanent vacancy'
+                      : 'Add seeker profile'
+              }
+              className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2.5} />
+            </button>
           </div>
           <div className="pointer-events-auto w-full max-w-xl">
             <TradeFilterDropdown
@@ -218,11 +249,45 @@ export default function App() {
 
       <main
         className={`relative z-10 flex min-h-0 w-full min-w-0 flex-1 ${
-          user && (activeTab === 'services' || activeTab === 'gigs')
+          user &&
+          (activeTab === 'seekers' ||
+            activeTab === 'vacancies' ||
+            activeTab === 'services' ||
+            activeTab === 'gigs')
             ? 'items-start overflow-y-auto overflow-x-hidden'
             : 'items-center justify-center p-4'
         }`}
       >
+        {user && activeTab === 'seekers' && (
+          <SeekersView
+            user={user}
+            searchQuery={searchQuery}
+            selectedCategory={selectedTrades.seekers}
+            onClearCategory={() =>
+              setSelectedTrades((prev) => ({ ...prev, seekers: 'All' }))
+            }
+            createModalOpen={showAddSeekerModal}
+            onCloseCreateModal={() => setShowAddSeekerModal(false)}
+            onOpenCreateModal={() => setShowAddSeekerModal(true)}
+            onModalOpenChange={setSeekerModalOpen}
+            onlineUsers={onlineUsers}
+          />
+        )}
+        {user && activeTab === 'vacancies' && (
+          <VacanciesView
+            user={user}
+            searchQuery={searchQuery}
+            selectedCategory={selectedTrades.vacancies}
+            onClearCategory={() =>
+              setSelectedTrades((prev) => ({ ...prev, vacancies: 'All' }))
+            }
+            createModalOpen={showAddVacancyModal}
+            onCloseCreateModal={() => setShowAddVacancyModal(false)}
+            onOpenCreateModal={() => setShowAddVacancyModal(true)}
+            onModalOpenChange={setVacancyModalOpen}
+            onlineUsers={onlineUsers}
+          />
+        )}
         {user && activeTab === 'services' && (
           <HireServicesView
             user={user}
@@ -235,6 +300,7 @@ export default function App() {
             onCloseCreateModal={() => setShowAddServiceModal(false)}
             onOpenCreateModal={() => setShowAddServiceModal(true)}
             onModalOpenChange={setServiceModalOpen}
+            onlineUsers={onlineUsers}
           />
         )}
         {user && activeTab === 'gigs' && (
@@ -249,6 +315,7 @@ export default function App() {
             onCloseCreateModal={() => setShowAddGigModal(false)}
             onOpenCreateModal={() => setShowAddGigModal(true)}
             onModalOpenChange={setGigModalOpen}
+            onlineUsers={onlineUsers}
           />
         )}
         {user && activeTab === 'settings' && (
@@ -450,6 +517,10 @@ export default function App() {
                     setServiceModalOpen(false);
                     setShowAddGigModal(false);
                     setGigModalOpen(false);
+                    setShowAddVacancyModal(false);
+                    setVacancyModalOpen(false);
+                    setShowAddSeekerModal(false);
+                    setSeekerModalOpen(false);
                     setActiveTab((prev) => (prev === item.id ? null : item.id));
                   }}
                   aria-current={active ? 'page' : undefined}
