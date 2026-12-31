@@ -75,6 +75,8 @@ interface GigFormState {
 interface GigsViewProps {
   user: AppAuthUser;
   searchQuery: string;
+  selectedCategory?: string;
+  onClearCategory?: () => void;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
@@ -177,6 +179,8 @@ function mapDocToGig(id: string, raw: any): GigListing | null {
 export function GigsView({
   user,
   searchQuery,
+  selectedCategory = 'All',
+  onClearCategory,
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
@@ -208,7 +212,6 @@ export function GigsView({
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingGig !== null || applyingGig !== null;
@@ -549,47 +552,7 @@ export function GigsView({
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden px-3 pt-20 pb-8 sm:px-5">
-      {/* Casual Simple GiG Types Filter Strip */}
-      <div
-        role="tablist"
-        aria-label="Casual gig types"
-        className="mb-3 flex w-full min-w-0 flex-wrap gap-1.5"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={selectedCategory === 'All'}
-          onClick={() => setSelectedCategory('All')}
-          className={`max-w-full rounded-lg px-2.5 py-1 text-left text-[11px] font-semibold leading-snug break-words transition ${
-            selectedCategory === 'All'
-              ? 'bg-slate-900 text-white shadow-sm'
-              : 'border border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          All GiGs
-        </button>
-        {CASUAL_GIG_TYPES.map((type) => {
-          const active = selectedCategory === type;
-          return (
-            <button
-              key={type}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setSelectedCategory(type)}
-              className={`max-w-full rounded-lg px-2.5 py-1 text-left text-[11px] font-semibold leading-snug break-words transition ${
-                active
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'border border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {type}
-            </button>
-          );
-        })}
-      </div>
-
+    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden px-3 pt-28 pb-8 sm:px-5">
       {loading ? (
         <div className="flex justify-center pt-10">
           <div className="flex items-center gap-2 rounded-2xl bg-white/95 px-5 py-3.5 text-sm font-medium text-slate-600 shadow-sm backdrop-blur-md">
@@ -626,10 +589,10 @@ export function GigsView({
                 <Plus className="h-4 w-4" />
                 <span>{selectedCategory !== 'All' ? `Post ${selectedCategory}` : 'Add GiG'}</span>
               </button>
-              {selectedCategory !== 'All' && (
+              {selectedCategory !== 'All' && onClearCategory && (
                 <button
                   type="button"
-                  onClick={() => setSelectedCategory('All')}
+                  onClick={onClearCategory}
                   className="inline-flex min-h-[42px] items-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
                   Show all

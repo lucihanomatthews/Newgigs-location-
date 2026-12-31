@@ -70,6 +70,8 @@ interface ServiceFormState {
 interface HireServicesViewProps {
   user: AppAuthUser;
   searchQuery: string;
+  selectedCategory?: string;
+  onClearCategory?: () => void;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
@@ -173,6 +175,8 @@ function mapDocToService(id: string, raw: any): HireServiceListing | null {
 export function HireServicesView({
   user,
   searchQuery,
+  selectedCategory = 'All',
+  onClearCategory,
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
@@ -275,14 +279,29 @@ export function HireServicesView({
 
   const filteredServices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return services;
-    return services.filter((s) =>
-      [s.title, s.businessName, s.category, s.location, s.description, s.rate]
+    const cat = selectedCategory === 'All' ? '' : selectedCategory.toLowerCase();
+    const catKeywords = cat
+      ? cat
+          .split(/[&/,]+/)
+          .map((part) => part.trim())
+          .filter((part) => part.length >= 3)
+      : [];
+
+    return services.filter((s) => {
+      if (cat) {
+        const haystack = [s.category, s.title, s.description].join(' ').toLowerCase();
+        const matchesCategory =
+          haystack.includes(cat) ||
+          catKeywords.some((kw) => haystack.includes(kw));
+        if (!matchesCategory) return false;
+      }
+      if (!q) return true;
+      return [s.title, s.businessName, s.category, s.location, s.description, s.rate]
         .join(' ')
         .toLowerCase()
-        .includes(q)
-    );
-  }, [services, searchQuery]);
+        .includes(q);
+    });
+  }, [services, searchQuery, selectedCategory]);
 
   const closeModal = () => {
     setEditingService(null);
@@ -420,7 +439,7 @@ export function HireServicesView({
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-3 pt-20 pb-8 sm:px-5">
+    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden px-3 pt-28 pb-8 sm:px-5">
       {feedback && (
         <div
           className={`mb-4 flex items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-medium shadow-sm backdrop-blur-md ${
@@ -457,22 +476,39 @@ export function HireServicesView({
             <Briefcase className="h-6 w-6" strokeWidth={2} />
           </div>
           <h2 className="font-display mt-3 text-base font-bold text-slate-900">
-            {searchQuery.trim() ? 'No matching services' : 'No services listed yet'}
+            {searchQuery.trim()
+              ? 'No matching services'
+              : selectedCategory !== 'All'
+                ? `No ${selectedCategory} services yet`
+                : 'No services listed yet'}
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
             {searchQuery.trim()
               ? 'Try a different search term or clear the search bar.'
-              : 'Use the + icon inside the search bar to list a service ready to be hired.'}
+              : selectedCategory !== 'All'
+                ? `Be the first to list a ${selectedCategory} service, or view all trades.`
+                : 'Use the + icon inside the search bar to list a service ready to be hired.'}
           </p>
           {!searchQuery.trim() && (
-            <button
-              type="button"
-              onClick={onOpenCreateModal}
-              className="mt-4 inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add service</span>
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenCreateModal}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add service</span>
+              </button>
+              {selectedCategory !== 'All' && onClearCategory && (
+                <button
+                  type="button"
+                  onClick={onClearCategory}
+                  className="inline-flex min-h-[42px] items-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Show all
+                </button>
+              )}
+            </div>
           )}
         </div>
       ) : (

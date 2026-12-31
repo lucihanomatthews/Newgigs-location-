@@ -24,6 +24,7 @@ import { ToolsWallpaper } from './components/ToolsWallpaper';
 import { HireServicesView } from './components/HireServicesView';
 import { GigsView } from './components/GigsView';
 import { GigRequestPopup } from './components/GigRequestPopup';
+import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 
 type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services';
 
@@ -50,6 +51,12 @@ export default function App() {
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [showAddGigModal, setShowAddGigModal] = useState(false);
   const [gigModalOpen, setGigModalOpen] = useState(false);
+  const [selectedTrades, setSelectedTrades] = useState<Record<NavTab, string>>({
+    seekers: 'All',
+    vacancies: 'All',
+    gigs: 'All',
+    services: 'All',
+  });
   const anyModalOpen = serviceModalOpen || gigModalOpen;
 
   useEffect(() => {
@@ -118,6 +125,12 @@ export default function App() {
       setServiceModalOpen(false);
       setShowAddGigModal(false);
       setGigModalOpen(false);
+      setSelectedTrades({
+        seekers: 'All',
+        vacancies: 'All',
+        gigs: 'All',
+        services: 'All',
+      });
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -148,7 +161,7 @@ export default function App() {
       <ToolsWallpaper />
 
       {user && activeTab !== null && !anyModalOpen && (
-        <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
+        <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex flex-col items-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
@@ -188,6 +201,15 @@ export default function App() {
               </button>
             )}
           </div>
+          <div className="pointer-events-auto w-full max-w-xl">
+            <TradeFilterDropdown
+              value={selectedTrades[activeTab]}
+              onChange={(trade) =>
+                setSelectedTrades((prev) => ({ ...prev, [activeTab]: trade }))
+              }
+              resetKey={activeTab}
+            />
+          </div>
         </div>
       )}
 
@@ -202,6 +224,10 @@ export default function App() {
           <HireServicesView
             user={user}
             searchQuery={searchQuery}
+            selectedCategory={selectedTrades.services}
+            onClearCategory={() =>
+              setSelectedTrades((prev) => ({ ...prev, services: 'All' }))
+            }
             createModalOpen={showAddServiceModal}
             onCloseCreateModal={() => setShowAddServiceModal(false)}
             onOpenCreateModal={() => setShowAddServiceModal(true)}
@@ -212,6 +238,10 @@ export default function App() {
           <GigsView
             user={user}
             searchQuery={searchQuery}
+            selectedCategory={selectedTrades.gigs}
+            onClearCategory={() =>
+              setSelectedTrades((prev) => ({ ...prev, gigs: 'All' }))
+            }
             createModalOpen={showAddGigModal}
             onCloseCreateModal={() => setShowAddGigModal(false)}
             onOpenCreateModal={() => setShowAddGigModal(true)}
