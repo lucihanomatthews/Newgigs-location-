@@ -10,6 +10,106 @@ interface LocationAutocompleteInputProps {
   className?: string;
 }
 
+function formatClientNominatim(item: any, mode: 'area' | 'address'): string | null {
+  const addr = item?.address && typeof item.address === 'object' ? item.address : null;
+  if (addr) {
+    if (mode === 'address') {
+      const streetLine = [addr.house_number, addr.road || addr.pedestrian || addr.footway]
+        .filter((v) => typeof v === 'string' && v.trim())
+        .join(' ')
+        .trim();
+      const parts = [
+        item?.name && item.name !== addr.road ? item.name : '',
+        streetLine,
+        addr.suburb || addr.neighbourhood || addr.quarter || '',
+        addr.city || addr.town || addr.village || addr.municipality || '',
+        addr.state || '',
+        addr.country || '',
+      ]
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .filter(Boolean);
+      const unique = Array.from(new Set(parts));
+      if (unique.length > 0) return unique.join(', ');
+    } else {
+      const primary =
+        addr.suburb ||
+        addr.neighbourhood ||
+        addr.quarter ||
+        addr.city ||
+        addr.town ||
+        addr.village ||
+        addr.municipality ||
+        (typeof item?.name === 'string' ? item.name : '') ||
+        addr.county ||
+        '';
+      const cityPart = addr.city || addr.town || addr.village || addr.municipality || '';
+      const parts = [primary, cityPart, addr.state || '', addr.country || '']
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .filter(Boolean);
+      const unique = Array.from(new Set(parts));
+      if (unique.length > 0) return unique.join(', ');
+    }
+  }
+  const fallback = typeof item?.display_name === 'string' ? item.display_name.trim() : '';
+  return fallback || null;
+}
+
+async function fetchDirectSuggestions(
+  query: string,
+  mode: 'area' | 'address',
+  signal: AbortSignal
+): Promise<string[]> {
+  const results: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (label: string | null) => {
+    const clean = label?.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push(clean);
+  };
+
+  if (mode === 'area') {
+    const omUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=6&language=en&format=json`;
+    try {
+      const omRes = await fetch(omUrl, { signal });
+      if (omRes.ok) {
+        const omData = await omRes.json();
+        if (Array.isArray(omData?.results)) {
+          for (const r of omData.results) {
+            const parts = [r?.name, r?.admin1, r?.country]
+              .map((v) => (typeof v === 'string' ? v.trim() : ''))
+              .filter(Boolean);
+            if (parts.length > 0) pushUnique(Array.from(new Set(parts)).join(', '));
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+    }
+  }
+
+  if (results.length < 6) {
+    const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(query)}&limit=6&addressdetails=1&accept-language=en`;
+    try {
+      const nomRes = await fetch(nomUrl, { signal });
+      if (nomRes.ok) {
+        const nomData = await nomRes.json();
+        if (Array.isArray(nomData)) {
+          for (const item of nomData) {
+            pushUnique(formatClientNominatim(item, mode));
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+    }
+  }
+
+  return results.slice(0, 6);
+}
+
 export function LocationAutocompleteInput({
   value,
   onChange,
@@ -20,6 +120,7 @@ export function LocationAutocompleteInput({
 }: LocationAutocompleteInputProps) {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searched, setSearched] = useState(false);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -45,6 +146,7 @@ export function LocationAutocompleteInput({
     if (query.length < 2) {
       setSuggestions([]);
       setLoading(false);
+      setSearched(false);
       setOpen(false);
       setActiveIndex(-1);
       return;
@@ -54,25 +156,41 @@ export function LocationAutocompleteInput({
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await fetch(
-          `/api/places-suggest?q=${encodeURIComponent(query)}&mode=${mode}`,
-          { signal: controller.signal }
-        );
-        if (!res.ok) {
-          setSuggestions([]);
-          setOpen(false);
-          return;
+        let next: string[] = [];
+        try {
+          const res = await fetch(
+            `/api/places-suggest?q=${encodeURIComponent(query)}&mode=${mode}`,
+            { signal: controller.signal }
+          );
+          if (res.ok) {
+            const ct = res.headers.get('content-type') || '';
+            if (ct.includes('application/json')) {
+              const data = await res.json();
+              if (Array.isArray(data?.suggestions)) {
+                next = data.suggestions.filter(
+                  (item: unknown): item is string => typeof item === 'string' && item.trim().length > 0
+                );
+              }
+            }
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError') throw err;
         }
-        const data = await res.json();
-        const next: string[] = Array.isArray(data?.suggestions)
-          ? data.suggestions.filter((item: unknown): item is string => typeof item === 'string' && item.trim().length > 0)
-          : [];
-        setSuggestions(next);
-        setOpen(next.length > 0);
-        setActiveIndex(-1);
+
+        if (next.length === 0 && !controller.signal.aborted) {
+          next = await fetchDirectSuggestions(query, mode, controller.signal);
+        }
+
+        if (!controller.signal.aborted) {
+          setSuggestions(next);
+          setSearched(true);
+          setOpen(true);
+          setActiveIndex(-1);
+        }
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
           setSuggestions([]);
+          setSearched(true);
           setOpen(false);
         }
       } finally {
@@ -80,7 +198,7 @@ export function LocationAutocompleteInput({
           setLoading(false);
         }
       }
-    }, 280);
+    }, 200);
 
     return () => {
       window.clearTimeout(timer);
@@ -92,6 +210,7 @@ export function LocationAutocompleteInput({
     userEditedRef.current = false;
     onChange(item);
     setSuggestions([]);
+    setSearched(false);
     setOpen(false);
     setActiveIndex(-1);
   };
@@ -140,33 +259,37 @@ export function LocationAutocompleteInput({
         )}
       </div>
 
-      {open && suggestions.length > 0 && (
+      {open && (suggestions.length > 0 || (searched && !loading && value.trim().length >= 2)) && (
         <ul
           role="listbox"
-          className="absolute inset-x-0 top-full z-40 mt-1 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+          className="absolute inset-x-0 top-full z-[60] mt-1 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
         >
-          {suggestions.map((item, idx) => {
-            const active = idx === activeIndex;
-            return (
-              <li key={item + idx} role="option" aria-selected={active}>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    handleSelect(item);
-                  }}
-                  className={`flex w-full items-start gap-2 px-3 py-2 text-left text-xs transition ${
-                    active
-                      ? 'bg-emerald-50 text-emerald-900'
-                      : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                  <span className="leading-snug">{item}</span>
-                </button>
-              </li>
-            );
-          })}
+          {suggestions.length > 0 ? (
+            suggestions.map((item, idx) => {
+              const active = idx === activeIndex;
+              return (
+                <li key={item + idx} role="option" aria-selected={active}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleSelect(item)}
+                    className={`flex w-full items-start gap-2 px-3 py-2 text-left text-xs transition ${
+                      active
+                        ? 'bg-emerald-50 text-emerald-900'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span className="leading-snug">{item}</span>
+                  </button>
+                </li>
+              );
+            })
+          ) : (
+            <li className="px-3 py-2 text-xs text-slate-500">
+              No matching places found
+            </li>
+          )}
         </ul>
       )}
     </div>
