@@ -156,7 +156,6 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
   const [draft, setDraft] = useState<BusinessProfileData>(() => DEFAULT_PROFILE(user.email));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [editing, setEditing] = useState(false);
   const [previewAsUser, setPreviewAsUser] = useState(false);
@@ -166,14 +165,13 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
   const [otherBusinesses, setOtherBusinesses] = useState<OtherBusinessRecord[]>([]);
   const [selectedOtherUid, setSelectedOtherUid] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
 
   useEffect(() => {
     setCoverBroken(false);
-  }, [profile.backcoverUrl, draft.backcoverUrl, selectedOtherUid]);
+  }, [profile.logoUrl, draft.logoUrl, profile.backcoverUrl, draft.backcoverUrl, selectedOtherUid]);
 
   useEffect(() => {
     setLogoBroken(false);
@@ -286,40 +284,6 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
     );
   };
 
-  const handleCoverSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setFeedback({ type: 'err', text: 'Please select an image file.' });
-      return;
-    }
-    setUploadingCover(true);
-    setFeedback(null);
-    try {
-      const dataUrl = await compressCoverImage(file);
-      const uploadedUrl = await uploadProfilePictureToStorage(user.uid, dataUrl, 'business_cover.jpg');
-      setCoverBroken(false);
-      if (editing) {
-        setDraft((prev) => ({ ...prev, backcoverUrl: uploadedUrl }));
-      } else {
-        await persistProfile({ ...profile, backcoverUrl: uploadedUrl }, 'Backcover updated.');
-      }
-    } catch (err: any) {
-      setFeedback({ type: 'err', text: err?.message || 'Could not upload backcover.' });
-    } finally {
-      setUploadingCover(false);
-    }
-  };
-
-  const handleRemoveCover = async () => {
-    if (editing) {
-      setDraft((prev) => ({ ...prev, backcoverUrl: '' }));
-      return;
-    }
-    await persistProfile({ ...profile, backcoverUrl: '' }, 'Backcover removed.');
-  };
-
   const handleLogoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -344,27 +308,26 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
       } else {
         await persistProfile(
           { ...profile, logoUrl: uploadedUrl, backcoverUrl: uploadedUrl },
-          'Profile logo uploaded and set as backcover.'
+          'Profile picture logo updated.'
         );
       }
     } catch (err: any) {
-      setFeedback({ type: 'err', text: err?.message || 'Could not upload logo.' });
+      setFeedback({ type: 'err', text: err?.message || 'Could not upload profile picture logo.' });
     } finally {
       setUploadingLogo(false);
     }
   };
 
-  const handleUseLogoAsCover = async () => {
-    const sourceLogo = editing ? draft.logoUrl : profile.logoUrl;
-    if (!sourceLogo) return;
+  const handleRemoveLogo = async () => {
+    setLogoBroken(false);
     setCoverBroken(false);
     if (editing) {
-      setDraft((prev) => ({ ...prev, backcoverUrl: sourceLogo }));
+      setDraft((prev) => ({ ...prev, logoUrl: '', backcoverUrl: '' }));
       return;
     }
     await persistProfile(
-      { ...profile, backcoverUrl: sourceLogo },
-      'Profile logo set as backcover.'
+      { ...profile, logoUrl: '', backcoverUrl: '' },
+      'Profile picture logo removed.'
     );
   };
 
@@ -389,9 +352,9 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
       activeProfile.website ||
       activeProfile.hours
   );
-  const showCoverImage = Boolean(activeProfile.backcoverUrl) && !coverBroken;
+  const coverImageUrl = activeProfile.logoUrl || activeProfile.backcoverUrl;
+  const showCoverImage = Boolean(coverImageUrl) && !coverBroken;
   const showLogoImage = Boolean(activeProfile.logoUrl) && !logoBroken;
-  const logoMatchesCover = Boolean(activeProfile.logoUrl) && activeProfile.logoUrl === activeProfile.backcoverUrl;
 
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pt-4 pb-8 sm:px-5 sm:pt-6">
@@ -440,7 +403,7 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
         <div className="relative h-48 w-full overflow-hidden bg-slate-900 sm:h-60">
           {showCoverImage ? (
             <img
-              src={activeProfile.backcoverUrl}
+              src={coverImageUrl}
               alt={`${displayName} backcover`}
               referrerPolicy="no-referrer"
               onError={() => setCoverBroken(true)}
@@ -485,16 +448,9 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
             className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/10"
           />
 
-          {/* Owner cover & logo upload controls */}
+          {/* Owner profile picture logo upload controls */}
           {!viewingOther && !previewAsUser && (
-            <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center justify-end gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={(e) => void handleCoverSelected(e)}
-                className="sr-only"
-              />
+            <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
               <input
                 ref={logoInputRef}
                 type="file"
@@ -504,39 +460,25 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
               />
               <button
                 type="button"
-                disabled={uploadingLogo || uploadingCover || saving}
+                disabled={uploadingLogo || saving}
                 onClick={() => logoInputRef.current?.click()}
-                aria-label="Upload profile logo as backcover"
-                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600/90 px-3 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-emerald-600 disabled:opacity-60"
+                aria-label={activeProfile.logoUrl ? 'Change profile picture logo' : 'Upload profile picture logo'}
+                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-600/90 px-3.5 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-emerald-600 disabled:opacity-60"
               >
                 {uploadingLogo ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Camera className="h-3.5 w-3.5" />
                 )}
-                <span>Logo as cover</span>
+                <span>{activeProfile.logoUrl ? 'Change logo' : 'Upload logo'}</span>
               </button>
-              <button
-                type="button"
-                disabled={uploadingCover || uploadingLogo || saving}
-                onClick={() => fileInputRef.current?.click()}
-                aria-label={activeProfile.backcoverUrl ? 'Change backcover' : 'Add backcover'}
-                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-black/55 px-3 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-black/75 disabled:opacity-60"
-              >
-                {uploadingCover ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Camera className="h-3.5 w-3.5" />
-                )}
-                <span>{activeProfile.backcoverUrl ? 'Cover' : 'Add cover'}</span>
-              </button>
-              {activeProfile.backcoverUrl && (
+              {activeProfile.logoUrl && (
                 <button
                   type="button"
-                  disabled={uploadingCover || uploadingLogo || saving}
-                  onClick={() => void handleRemoveCover()}
-                  aria-label="Remove backcover"
-                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg bg-black/55 text-white backdrop-blur-md transition hover:bg-red-600/90 disabled:opacity-60"
+                  disabled={uploadingLogo || saving}
+                  onClick={() => void handleRemoveLogo()}
+                  aria-label="Remove profile picture logo"
+                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-black/55 text-white backdrop-blur-md transition hover:bg-red-600/90 disabled:opacity-60"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -582,17 +524,6 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
                 )}
               </div>
             </div>
-
-            {!viewingOther && !previewAsUser && activeProfile.logoUrl && !logoMatchesCover && (
-              <button
-                type="button"
-                disabled={saving || uploadingLogo || uploadingCover}
-                onClick={() => void handleUseLogoAsCover()}
-                className="min-h-[36px] shrink-0 whitespace-nowrap rounded-lg bg-white/95 px-3 text-[11px] font-semibold text-slate-900 shadow-sm transition hover:bg-white disabled:opacity-60"
-              >
-                Use logo as cover
-              </button>
-            )}
           </div>
         </div>
 
