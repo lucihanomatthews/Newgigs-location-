@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BellRing,
   Briefcase,
+  ChevronRight,
   ClipboardList,
   Loader2,
   MapPin,
-  Sparkles,
   Wrench,
   X,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import {
   onSnapshot,
   type AppAuthUser,
 } from '../lib/supabaseData';
+import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 
 interface VacancyHighlight {
   id: string;
@@ -85,7 +87,6 @@ function extractNumericPay(payStr: string): number {
     .map((m) => parseFloat(m))
     .filter((n) => Number.isFinite(n) && n > 0);
   if (numbers.length === 0) return 0;
-  // Use the highest figure if a range is listed (e.g. "$40 - $80/hr")
   return Math.max(...numbers);
 }
 
@@ -127,6 +128,18 @@ export function WelcomeBackPopup({
   const [ownUserDocName, setOwnUserDocName] = useState('');
   const previousVisitMsRef = useRef<number | null>(null);
   const capturedUidRef = useRef<string | null>(null);
+  const chimedForOpenRef = useRef(false);
+
+  // Play 3D bell sound whenever the welcome pop-up opens
+  useEffect(() => {
+    if (open && !chimedForOpenRef.current) {
+      chimedForOpenRef.current = true;
+      unlockAudioContext();
+      play3DBellSound();
+    } else if (!open) {
+      chimedForOpenRef.current = false;
+    }
+  }, [open]);
 
   // Capture the user's previous visit timestamp once per sign-in/open, then stamp now
   useEffect(() => {
@@ -238,134 +251,140 @@ export function WelcomeBackPopup({
     };
   }, [open, user?.uid]);
 
-  const { greetingName, recentVacancies, highPayGigs, totalNewVacancies, totalAvailableGigs } =
-    useMemo(() => {
-      const prevVisitMs = previousVisitMsRef.current;
-      const recentWindowMs = Date.now() - 48 * 60 * 60 * 1000;
-      const vacancies: VacancyHighlight[] = [];
-      const gigs: HighPayGigHighlight[] = [];
-      let ownListingName = '';
+  const {
+    greetingName,
+    recentVacancies,
+    highPayGigs,
+    totalNewVacancies,
+    totalAvailableGigs,
+    topGigPayLabel,
+  } = useMemo(() => {
+    const prevVisitMs = previousVisitMsRef.current;
+    const recentWindowMs = Date.now() - 48 * 60 * 60 * 1000;
+    const vacancies: VacancyHighlight[] = [];
+    const gigs: HighPayGigHighlight[] = [];
+    let ownListingName = '';
 
-      for (const { id, raw } of listingsDocs) {
-        const type = typeof raw.type === 'string' ? raw.type : '';
-        const ownerId =
-          typeof raw.userId === 'string'
-            ? raw.userId
-            : typeof raw.user_id === 'string'
-              ? raw.user_id
-              : '';
+    for (const { id, raw } of listingsDocs) {
+      const type = typeof raw.type === 'string' ? raw.type : '';
+      const ownerId =
+        typeof raw.userId === 'string'
+          ? raw.userId
+          : typeof raw.user_id === 'string'
+            ? raw.user_id
+            : '';
 
-        if (ownerId === user.uid && !ownListingName) {
-          if (type === 'business' && typeof raw.businessName === 'string' && raw.businessName.trim()) {
-            ownListingName = raw.businessName.trim();
-          } else if (type === 'seeker' && typeof raw.name === 'string' && raw.name.trim()) {
-            ownListingName = raw.name.trim();
-          } else if (typeof raw.posterName === 'string' && raw.posterName.trim()) {
-            ownListingName = raw.posterName.trim();
-          }
-        }
-
-        // Skip user's own listings
-        if (ownerId && ownerId === user.uid) continue;
-
-        // Explicitly exclude Businesses from "what you might have missed"
-        if (type === 'business') continue;
-
-        const iso =
-          typeof raw.updatedAt === 'string'
-            ? raw.updatedAt
-            : typeof raw.createdAt === 'string'
-              ? raw.createdAt
-              : '';
-        const parsedMs = iso ? new Date(iso).getTime() : 0;
-        const timestampMs = Number.isFinite(parsedMs) ? parsedMs : 0;
-        const isNewSinceLastVisit =
-          prevVisitMs !== null
-            ? timestampMs > prevVisitMs
-            : timestampMs > recentWindowMs;
-
-        if (
-          type === 'vacancy' &&
-          String(raw.employmentType || '').toLowerCase() === 'permanent'
-        ) {
-          const title = typeof raw.title === 'string' ? raw.title.trim() : '';
-          const description =
-            typeof raw.description === 'string' ? raw.description.trim() : '';
-          if (!title && !description) continue;
-
-          vacancies.push({
-            id,
-            title: title || 'Permanent Vacancy',
-            companyName:
-              typeof raw.companyName === 'string' && raw.companyName.trim()
-                ? raw.companyName.trim()
-                : typeof raw.posterName === 'string'
-                  ? raw.posterName.trim()
-                  : '',
-            category: typeof raw.category === 'string' ? raw.category.trim() : '',
-            location: typeof raw.location === 'string' ? raw.location.trim() : '',
-            salary:
-              typeof raw.salary === 'string' && raw.salary.trim()
-                ? raw.salary.trim()
-                : typeof raw.pay === 'string'
-                  ? raw.pay.trim()
-                  : '',
-            timestampMs,
-            createdAt: iso || undefined,
-            isNewSinceLastVisit,
-          });
-        } else if (type === 'gig') {
-          if (raw.completed === true || raw.hidden === true || raw.status === 'completed') {
-            continue;
-          }
-          const title = typeof raw.title === 'string' ? raw.title.trim() : '';
-          const description =
-            typeof raw.description === 'string' ? raw.description.trim() : '';
-          if (!title && !description) continue;
-
-          const pay = typeof raw.pay === 'string' ? raw.pay.trim() : '';
-          gigs.push({
-            id,
-            title: title || 'GiG',
-            posterName: typeof raw.posterName === 'string' ? raw.posterName.trim() : '',
-            category: typeof raw.category === 'string' ? raw.category.trim() : '',
-            location: typeof raw.location === 'string' ? raw.location.trim() : '',
-            pay,
-            payAmount: extractNumericPay(pay),
-            timestampMs,
-            createdAt: iso || undefined,
-            isNewSinceLastVisit,
-          });
+      if (ownerId === user.uid && !ownListingName) {
+        if (type === 'business' && typeof raw.businessName === 'string' && raw.businessName.trim()) {
+          ownListingName = raw.businessName.trim();
+        } else if (type === 'seeker' && typeof raw.name === 'string' && raw.name.trim()) {
+          ownListingName = raw.name.trim();
+        } else if (typeof raw.posterName === 'string' && raw.posterName.trim()) {
+          ownListingName = raw.posterName.trim();
         }
       }
 
-      // Sort vacancies: newest first
-      vacancies.sort((a, b) => b.timestampMs - a.timestampMs);
+      // Skip user's own listings
+      if (ownerId && ownerId === user.uid) continue;
 
-      // Sort gigs: highest pay first, then newest first
-      gigs.sort((a, b) => {
-        if (b.payAmount !== a.payAmount) return b.payAmount - a.payAmount;
-        if (Boolean(b.pay) !== Boolean(a.pay)) return b.pay ? 1 : -1;
-        return b.timestampMs - a.timestampMs;
-      });
+      // Explicitly exclude Businesses from "what you might have missed"
+      if (type === 'business') continue;
 
-      const resolvedName =
-        (user.displayName && user.displayName.trim()) ||
-        ownUserDocName ||
-        ownServiceName ||
-        ownListingName ||
-        getFallbackEmailName(user.email || '');
+      const iso =
+        typeof raw.updatedAt === 'string'
+          ? raw.updatedAt
+          : typeof raw.createdAt === 'string'
+            ? raw.createdAt
+            : '';
+      const parsedMs = iso ? new Date(iso).getTime() : 0;
+      const timestampMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+      const isNewSinceLastVisit =
+        prevVisitMs !== null
+          ? timestampMs > prevVisitMs
+          : timestampMs > recentWindowMs;
 
-      const newVacancyCount = vacancies.filter((v) => v.isNewSinceLastVisit).length;
+      if (
+        type === 'vacancy' &&
+        String(raw.employmentType || '').toLowerCase() === 'permanent'
+      ) {
+        const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+        const description =
+          typeof raw.description === 'string' ? raw.description.trim() : '';
+        if (!title && !description) continue;
 
-      return {
-        greetingName: resolvedName,
-        recentVacancies: vacancies.slice(0, 3),
-        highPayGigs: gigs.slice(0, 3),
-        totalNewVacancies: newVacancyCount > 0 ? newVacancyCount : vacancies.length,
-        totalAvailableGigs: gigs.length,
-      };
-    }, [listingsDocs, ownServiceName, ownUserDocName, user.displayName, user.email, user.uid]);
+        vacancies.push({
+          id,
+          title: title || 'Permanent Vacancy',
+          companyName:
+            typeof raw.companyName === 'string' && raw.companyName.trim()
+              ? raw.companyName.trim()
+              : typeof raw.posterName === 'string'
+                ? raw.posterName.trim()
+                : '',
+          category: typeof raw.category === 'string' ? raw.category.trim() : '',
+          location: typeof raw.location === 'string' ? raw.location.trim() : '',
+          salary:
+            typeof raw.salary === 'string' && raw.salary.trim()
+              ? raw.salary.trim()
+              : typeof raw.pay === 'string'
+                ? raw.pay.trim()
+                : '',
+          timestampMs,
+          createdAt: iso || undefined,
+          isNewSinceLastVisit,
+        });
+      } else if (type === 'gig') {
+        if (raw.completed === true || raw.hidden === true || raw.status === 'completed') {
+          continue;
+        }
+        const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+        const description =
+          typeof raw.description === 'string' ? raw.description.trim() : '';
+        if (!title && !description) continue;
+
+        const pay = typeof raw.pay === 'string' ? raw.pay.trim() : '';
+        gigs.push({
+          id,
+          title: title || 'GiG',
+          posterName: typeof raw.posterName === 'string' ? raw.posterName.trim() : '',
+          category: typeof raw.category === 'string' ? raw.category.trim() : '',
+          location: typeof raw.location === 'string' ? raw.location.trim() : '',
+          pay,
+          payAmount: extractNumericPay(pay),
+          timestampMs,
+          createdAt: iso || undefined,
+          isNewSinceLastVisit,
+        });
+      }
+    }
+
+    vacancies.sort((a, b) => b.timestampMs - a.timestampMs);
+
+    gigs.sort((a, b) => {
+      if (b.payAmount !== a.payAmount) return b.payAmount - a.payAmount;
+      if (Boolean(b.pay) !== Boolean(a.pay)) return b.pay ? 1 : -1;
+      return b.timestampMs - a.timestampMs;
+    });
+
+    const resolvedName =
+      (user.displayName && user.displayName.trim()) ||
+      ownUserDocName ||
+      ownServiceName ||
+      ownListingName ||
+      getFallbackEmailName(user.email || '');
+
+    const newVacancyCount = vacancies.filter((v) => v.isNewSinceLastVisit).length;
+    const topGig = gigs[0];
+
+    return {
+      greetingName: resolvedName,
+      recentVacancies: vacancies.slice(0, 3),
+      highPayGigs: gigs.slice(0, 3),
+      totalNewVacancies: newVacancyCount > 0 ? newVacancyCount : vacancies.length,
+      totalAvailableGigs: gigs.length,
+      topGigPayLabel: topGig?.pay || '',
+    };
+  }, [listingsDocs, ownServiceName, ownUserDocName, user.displayName, user.email, user.uid]);
 
   if (!open) return null;
 
@@ -378,65 +397,99 @@ export function WelcomeBackPopup({
       aria-modal="true"
       aria-labelledby="welcome-back-title"
       onClick={onClose}
-      className="fixed inset-0 z-[45] flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[45] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        className="flex max-h-[86dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]"
       >
-        {/* Top Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-gradient-to-br from-emerald-50/90 via-white to-white px-5 py-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs">
-              <Sparkles className="h-5 w-5" strokeWidth={2.2} />
+        {/* Executive Header */}
+        <div className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 px-5 pt-5 pb-4 text-white">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300 shadow-inner">
+                <BellRing className="h-5 w-5" strokeWidth={2.1} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold tracking-[0.14em] text-emerald-300/90 uppercase">
+                  Casually · Activity Briefing
+                </p>
+                <h2
+                  id="welcome-back-title"
+                  className="font-display mt-0.5 break-words text-lg font-bold leading-snug tracking-tight text-white"
+                >
+                  {greetingName ? `Welcome back, ${greetingName}` : 'Welcome back'}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                  Catch up on new recent vacancies and available high-pay GiGs while you were away.
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h2
-                id="welcome-back-title"
-                className="font-display truncate text-base font-bold text-slate-900"
-              >
-                {greetingName ? `Welcome back, ${greetingName}!` : 'Welcome back!'}
-              </h2>
-              <p className="mt-0.5 text-xs leading-snug text-slate-600">
-                Here&apos;s what you might have missed while you were away.
-              </p>
-            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close welcome message"
+              title="Close"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-slate-200 transition hover:bg-white/20 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close welcome message"
-            title="Close"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {!loading && (hasGigs || hasVacancies) && (
+            <div className="mt-4 grid grid-cols-2 divide-x divide-white/10 rounded-xl border border-white/10 bg-white/5 px-1 py-2.5">
+              <div className="px-3">
+                <p className="text-[10px] font-medium tracking-wide text-slate-300 uppercase">
+                  Available GiGs
+                </p>
+                <p className="mt-0.5 flex items-baseline gap-1.5 text-sm font-bold tabular-nums text-white">
+                  <span>{totalAvailableGigs}</span>
+                  {topGigPayLabel && (
+                    <span className="text-[11px] font-semibold text-emerald-300">
+                      Top {topGigPayLabel}
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="px-3">
+                <p className="text-[10px] font-medium tracking-wide text-slate-300 uppercase">
+                  Recent Vacancies
+                </p>
+                <p className="mt-0.5 flex items-baseline gap-1.5 text-sm font-bold tabular-nums text-white">
+                  <span>{totalNewVacancies}</span>
+                  <span className="text-[11px] font-medium text-slate-300">
+                    Permanent
+                  </span>
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Scrollable Body */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50/70 p-5">
           {loading ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs text-slate-500">
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs font-medium text-slate-500">
               <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
-              <span>Checking recent vacancies &amp; high-pay GiGs...</span>
+              <span>Preparing your latest opportunities...</span>
             </div>
           ) : !hasVacancies && !hasGigs ? (
-            <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-4 text-center">
-              <p className="text-sm font-semibold text-slate-900">
-                You&apos;re all caught up!
+            <div className="rounded-xl border border-slate-200 bg-white p-5 text-center shadow-xs">
+              <p className="font-display text-sm font-bold text-slate-900">
+                You&apos;re all caught up
               </p>
               <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                Explore available GiGs or browse permanent Vacancies whenever you&apos;re ready.
+                Browse active GiGs or explore permanent Vacancies whenever you&apos;re ready.
               </p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
                     onNavigateTab('gigs');
                   }}
-                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-700"
                 >
                   <Wrench className="h-3.5 w-3.5" />
                   <span>Browse GiGs</span>
@@ -447,7 +500,7 @@ export function WelcomeBackPopup({
                     onClose();
                     onNavigateTab('vacancies');
                   }}
-                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
                 >
                   <ClipboardList className="h-3.5 w-3.5" />
                   <span>Vacancies</span>
@@ -460,13 +513,15 @@ export function WelcomeBackPopup({
               {hasGigs && (
                 <section aria-labelledby="welcome-gigs-heading">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Wrench className="h-3.5 w-3.5 text-emerald-700" strokeWidth={2.3} />
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-md bg-emerald-100 text-emerald-700">
+                        <Wrench className="h-3 w-3" strokeWidth={2.4} />
+                      </span>
                       <h3
                         id="welcome-gigs-heading"
-                        className="font-display text-xs font-bold uppercase tracking-wide text-slate-800"
+                        className="font-display text-xs font-bold tracking-wide text-slate-900 uppercase"
                       >
-                        Available High-Pay GiGs ({totalAvailableGigs})
+                        Available High-Pay GiGs
                       </h3>
                     </div>
                     <button
@@ -475,7 +530,7 @@ export function WelcomeBackPopup({
                         onClose();
                         onNavigateTab('gigs');
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 transition hover:text-emerald-800 hover:underline"
                     >
                       <span>View all</span>
                       <ArrowRight className="h-3 w-3" />
@@ -491,42 +546,39 @@ export function WelcomeBackPopup({
                           onClose();
                           onNavigateTab('gigs');
                         }}
-                        className="flex w-full items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50/40"
+                        className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-3.5 text-left shadow-xs transition hover:border-emerald-400 hover:shadow-sm"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate text-xs font-bold text-slate-900">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="break-words text-xs font-bold text-slate-900">
                               {gig.title}
                             </p>
                             {gig.isNewSinceLastVisit && (
-                              <span className="shrink-0 text-[10px] font-bold text-emerald-700">
-                                New
+                              <span className="shrink-0 text-[10px] font-bold tracking-wide text-emerald-700 uppercase">
+                                · New
                               </span>
                             )}
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
                             {gig.category && <span>{gig.category}</span>}
                             {gig.location && (
-                              <span className="inline-flex items-center gap-0.5 truncate">
+                              <span className="inline-flex items-center gap-1">
                                 <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
-                                <span className="truncate">{gig.location}</span>
+                                <span>{gig.location}</span>
                               </span>
                             )}
                           </div>
                         </div>
-                        <div className="shrink-0 text-right">
-                          {gig.pay ? (
-                            <p className="text-xs font-extrabold text-emerald-700">
-                              {gig.pay}
+                        <div className="flex shrink-0 items-center gap-2">
+                          <div className="text-right">
+                            <p className="text-xs font-extrabold tabular-nums text-emerald-700">
+                              {gig.pay || 'Open'}
                             </p>
-                          ) : (
-                            <p className="text-[11px] font-semibold text-emerald-700">
-                              Open
+                            <p className="mt-0.5 text-[10px] text-slate-400">
+                              {formatRelativeTime(gig.createdAt)}
                             </p>
-                          )}
-                          <p className="mt-0.5 text-[10px] text-slate-400">
-                            {formatRelativeTime(gig.createdAt)}
-                          </p>
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />
                         </div>
                       </button>
                     ))}
@@ -538,16 +590,15 @@ export function WelcomeBackPopup({
               {hasVacancies && (
                 <section aria-labelledby="welcome-vacancies-heading">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <ClipboardList
-                        className="h-3.5 w-3.5 text-emerald-700"
-                        strokeWidth={2.3}
-                      />
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-md bg-slate-200/80 text-slate-800">
+                        <ClipboardList className="h-3 w-3" strokeWidth={2.4} />
+                      </span>
                       <h3
                         id="welcome-vacancies-heading"
-                        className="font-display text-xs font-bold uppercase tracking-wide text-slate-800"
+                        className="font-display text-xs font-bold tracking-wide text-slate-900 uppercase"
                       >
-                        New Recent Vacancies ({totalNewVacancies})
+                        New Recent Vacancies
                       </h3>
                     </div>
                     <button
@@ -556,7 +607,7 @@ export function WelcomeBackPopup({
                         onClose();
                         onNavigateTab('vacancies');
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 transition hover:text-emerald-800 hover:underline"
                     >
                       <span>View all</span>
                       <ArrowRight className="h-3 w-3" />
@@ -572,47 +623,44 @@ export function WelcomeBackPopup({
                           onClose();
                           onNavigateTab('vacancies');
                         }}
-                        className="flex w-full items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50/40"
+                        className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-3.5 text-left shadow-xs transition hover:border-emerald-400 hover:shadow-sm"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate text-xs font-bold text-slate-900">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="break-words text-xs font-bold text-slate-900">
                               {vac.title}
                             </p>
                             {vac.isNewSinceLastVisit && (
-                              <span className="shrink-0 text-[10px] font-bold text-emerald-700">
-                                New
+                              <span className="shrink-0 text-[10px] font-bold tracking-wide text-emerald-700 uppercase">
+                                · New
                               </span>
                             )}
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
                             {vac.companyName && (
-                              <span className="inline-flex items-center gap-1 truncate">
+                              <span className="inline-flex items-center gap-1">
                                 <Briefcase className="h-3 w-3 shrink-0 text-slate-400" />
-                                <span className="truncate">{vac.companyName}</span>
+                                <span>{vac.companyName}</span>
                               </span>
                             )}
                             {vac.location && (
-                              <span className="inline-flex items-center gap-0.5 truncate">
+                              <span className="inline-flex items-center gap-1">
                                 <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
-                                <span className="truncate">{vac.location}</span>
+                                <span>{vac.location}</span>
                               </span>
                             )}
                           </div>
                         </div>
-                        <div className="shrink-0 text-right">
-                          {vac.salary ? (
-                            <p className="text-xs font-bold text-emerald-700">
-                              {vac.salary}
+                        <div className="flex shrink-0 items-center gap-2">
+                          <div className="text-right">
+                            <p className="text-xs font-bold tabular-nums text-emerald-700">
+                              {vac.salary || 'Permanent'}
                             </p>
-                          ) : (
-                            <p className="text-[11px] font-semibold text-slate-600">
-                              Permanent
+                            <p className="mt-0.5 text-[10px] text-slate-400">
+                              {formatRelativeTime(vac.createdAt)}
                             </p>
-                          )}
-                          <p className="mt-0.5 text-[10px] text-slate-400">
-                            {formatRelativeTime(vac.createdAt)}
-                          </p>
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />
                         </div>
                       </button>
                     ))}
@@ -623,12 +671,15 @@ export function WelcomeBackPopup({
           )}
         </div>
 
-        {/* Footer with clear Close action */}
-        <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+        {/* Executive Footer */}
+        <div className="flex items-center justify-between gap-3 border-t border-slate-200/80 bg-white px-5 py-3.5">
+          <span className="text-[11px] font-medium text-slate-400">
+            Press Esc to dismiss
+          </span>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[38px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 active:scale-[0.99]"
+            className="inline-flex min-h-[38px] items-center justify-center rounded-lg bg-slate-900 px-6 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98]"
           >
             Close
           </button>

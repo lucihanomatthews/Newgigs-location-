@@ -3,8 +3,6 @@ import {
   Building2,
   Camera,
   Check,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Globe,
   Loader2,
@@ -37,6 +35,7 @@ import {
 } from './LocationFilterDropdown';
 import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 import type { UserRatingsMap } from '../hooks/useUserRatings';
+import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 
 export interface BusinessListing {
   id: string;
@@ -206,7 +205,6 @@ export function BusinessView({
     email: user.email,
   });
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [fullScreenLogo, setFullScreenLogo] = useState<{ url: string; title: string } | null>(null);
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -234,6 +232,8 @@ export function BusinessView({
 
   useEffect(() => {
     if (!popupMessage) return;
+    unlockAudioContext();
+    play3DBellSound();
     const timer = window.setTimeout(() => setPopupMessage(null), 3500);
     return () => window.clearTimeout(timer);
   }, [popupMessage]);
@@ -535,9 +535,11 @@ export function BusinessView({
         <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filteredBusinesses.map((business) => {
             const isOwner = business.userId === user.uid;
-            const isExpanded = Boolean(expandedIds[business.id]);
             const metaParts = [business.businessName, business.category, business.location].filter(Boolean);
             const safeWebsite = normalizeWebsiteHref(business.website);
+            const hasContactDetails = Boolean(
+              business.phone || business.email || business.hours || business.website
+            );
 
             return (
               <article
@@ -545,7 +547,7 @@ export function BusinessView({
                 className="flex flex-col rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-sm backdrop-blur-md transition hover:shadow-md"
               >
                 <div className="flex items-start justify-between gap-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     <div className="relative h-10 w-10 shrink-0">
                       {business.logoUrl && !brokenLogoIds[business.id] ? (
                         <button
@@ -583,12 +585,12 @@ export function BusinessView({
                         />
                       )}
                     </div>
-                    <div className="min-w-0">
-                      <h2 className="font-display truncate text-sm font-bold leading-snug text-slate-900">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="font-display break-words text-sm font-bold leading-snug text-slate-900">
                         {business.title}
                       </h2>
                       {metaParts.length > 0 && (
-                        <p className="truncate text-[11px] text-slate-500">
+                        <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500">
                           {metaParts.join(' · ')}
                         </p>
                       )}
@@ -635,82 +637,64 @@ export function BusinessView({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <p className="min-w-0 truncate text-xs font-semibold tabular-nums text-emerald-700">
-                    {business.rate || '\u00A0'}
+                {business.rate && (
+                  <p className="mt-2.5 break-words text-xs font-semibold tabular-nums text-emerald-700">
+                    {business.rate}
                   </p>
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    onClick={() =>
-                      setExpandedIds((prev) => ({
-                        ...prev,
-                        [business.id]: !prev[business.id],
-                      }))
-                    }
-                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
-                  >
-                    <span>{isExpanded ? 'Hide' : 'Expand'}</span>
-                    {isExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
+                )}
 
-                {isExpanded && (
-                  <div className="mt-3 border-t border-slate-100 pt-3">
-                    <p className="whitespace-pre-line text-xs leading-relaxed text-slate-700">
-                      {business.description}
-                    </p>
+                <div className="mt-3 border-t border-slate-100 pt-3">
+                  <p className="whitespace-pre-line break-words text-xs leading-relaxed text-slate-700">
+                    {business.description}
+                  </p>
 
+                  {hasContactDetails && (
                     <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs">
                       <p className="font-semibold text-slate-900">Contact</p>
                       {business.phone && (
                         <a
                           href={`tel:${business.phone.replace(/[^\d+]/g, '')}`}
-                          className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
+                          className="flex items-start gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
                         >
-                          <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{business.phone}</span>
+                          <Phone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="break-words">{business.phone}</span>
                         </a>
                       )}
                       {business.email && (
                         <a
                           href={`mailto:${business.email}`}
-                          className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
+                          className="flex items-start gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
                         >
-                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{business.email}</span>
+                          <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="break-all">{business.email}</span>
                         </a>
                       )}
                       {business.hours && (
-                        <p className="flex items-center gap-2 tabular-nums text-slate-600">
-                          <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{business.hours}</span>
+                        <p className="flex items-start gap-2 tabular-nums text-slate-600">
+                          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="break-words">{business.hours}</span>
                         </p>
                       )}
                       {business.website && (
-                        <div className="flex items-center gap-2">
-                          <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <div className="flex items-start gap-2">
+                          <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
                           {safeWebsite ? (
                             <a
                               href={safeWebsite}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="truncate text-emerald-700 hover:underline"
+                              className="break-all text-emerald-700 hover:underline"
                             >
                               {business.website.replace(/^https?:\/\//i, '')}
                             </a>
                           ) : (
-                            <span className="truncate text-slate-600">{business.website}</span>
+                            <span className="break-all text-slate-600">{business.website}</span>
                           )}
                         </div>
                       )}
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </article>
             );
           })}
@@ -985,34 +969,38 @@ export function BusinessView({
           aria-labelledby="business-popup-title"
           aria-describedby="business-popup-desc"
           onClick={() => setPopupMessage(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+            className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]"
           >
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-              <Check className="h-6 w-6" strokeWidth={2.5} />
+            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 px-5 py-4 text-white">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
+                <Check className="h-5 w-5" strokeWidth={2.5} />
+              </div>
+              <h3
+                id="business-popup-title"
+                className="font-display mt-2.5 text-base font-bold text-white"
+              >
+                {popupMessage.title}
+              </h3>
             </div>
-            <h3
-              id="business-popup-title"
-              className="font-display mt-3.5 text-lg font-bold text-slate-900"
-            >
-              {popupMessage.title}
-            </h3>
-            <p
-              id="business-popup-desc"
-              className="mt-1.5 text-xs leading-relaxed text-slate-600"
-            >
-              {popupMessage.text}
-            </p>
-            <button
-              type="button"
-              onClick={() => setPopupMessage(null)}
-              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-            >
-              OK
-            </button>
+            <div className="p-5">
+              <p
+                id="business-popup-desc"
+                className="text-xs leading-relaxed text-slate-600"
+              >
+                {popupMessage.text}
+              </p>
+              <button
+                type="button"
+                onClick={() => setPopupMessage(null)}
+                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+              >
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -42,6 +42,7 @@ import {
   SeekerInboxModal,
   mapDocToDirectMessage,
 } from './SeekerInboxModal';
+import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 
 export type SeekerGoal = 'gigs' | 'employment' | 'both';
 
@@ -256,6 +257,8 @@ export function SeekersView({
 
   useEffect(() => {
     if (!popupMessage) return;
+    unlockAudioContext();
+    play3DBellSound();
     const timer = window.setTimeout(() => setPopupMessage(null), 3500);
     return () => window.clearTimeout(timer);
   }, [popupMessage]);
@@ -1097,28 +1100,32 @@ export function SeekersView({
           role="alertdialog"
           aria-modal="true"
           onClick={() => setPopupMessage(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+            className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]"
           >
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-              <Check className="h-6 w-6" strokeWidth={2.5} />
+            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 px-5 py-4 text-white">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
+                <Check className="h-5 w-5" strokeWidth={2.5} />
+              </div>
+              <h3 className="font-display mt-2.5 text-base font-bold text-white">
+                {popupMessage.title}
+              </h3>
             </div>
-            <h3 className="font-display mt-3.5 text-lg font-bold text-slate-900">
-              {popupMessage.title}
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              {popupMessage.text}
-            </p>
-            <button
-              type="button"
-              onClick={() => setPopupMessage(null)}
-              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-            >
-              OK
-            </button>
+            <div className="p-5">
+              <p className="text-xs leading-relaxed text-slate-600">
+                {popupMessage.text}
+              </p>
+              <button
+                type="button"
+                onClick={() => setPopupMessage(null)}
+                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+              >
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Loader2,
@@ -20,6 +20,7 @@ import {
   setDoc,
   type AppAuthUser,
 } from '../lib/supabaseData';
+import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 import { GigNavigationMap } from './GigNavigationMap';
 
 export interface GigApplicationRequest {
@@ -150,6 +151,32 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
   const [resultNotice, setResultNotice] = useState<{ title: string; text: string } | null>(null);
   const [localDismissedIds, setLocalDismissedIds] = useState<Record<string, boolean>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
+  const lastSoundKeyRef = useRef<string>('');
+
+  const activePopupKey = thankYouModal
+    ? `thankyou-${thankYouModal.requestId}`
+    : incomingRequest
+      ? `incoming-${incomingRequest.id}`
+      : cancelledNotice
+        ? `cancelled-${cancelledNotice.id}`
+        : seekerRatedNotice
+          ? `rated-${seekerRatedNotice.id}`
+          : applicantOutcome
+            ? `outcome-${applicantOutcome.id}-${applicantOutcome.status}`
+            : resultNotice
+              ? `result-${resultNotice.title}-${resultNotice.text}`
+              : '';
+
+  useEffect(() => {
+    if (!activePopupKey) {
+      lastSoundKeyRef.current = '';
+      return;
+    }
+    if (lastSoundKeyRef.current === activePopupKey) return;
+    lastSoundKeyRef.current = activePopupKey;
+    unlockAudioContext();
+    play3DBellSound();
+  }, [activePopupKey]);
 
   useEffect(() => {
     if (!resultNotice) return;
@@ -438,68 +465,72 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="thank-you-rating-title"
-        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+          className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]"
         >
-          <div className="mx-auto flex items-center justify-center gap-1">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <Star
-                key={n}
-                className={`h-6 w-6 ${
-                  n <= thankYouModal.stars
-                    ? 'fill-amber-400 text-amber-400'
-                    : 'text-slate-200'
-                }`}
-              />
-            ))}
-          </div>
-          <h3
-            id="thank-you-rating-title"
-            className="font-display mt-3.5 text-lg font-bold text-slate-900"
-          >
-            Thank you!
-          </h3>
-          <p className="mt-1.5 break-words text-xs leading-relaxed text-slate-600">
-            Thank you for giving{' '}
-            <span className="font-semibold text-slate-900">
-              {thankYouModal.applicantName}
-            </span>{' '}
-            a {thankYouModal.stars}-star rating and for using{' '}
-            <span className="font-semibold text-emerald-700">Casually</span>.
-          </p>
-          <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-700">
-            Should{' '}
-            <span className="font-semibold text-slate-900">
-              {thankYouModal.gigTitle}
-            </span>{' '}
-            disappear from the app and map now?
-          </div>
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={removalDecisionBusy !== null}
-              onClick={() => void handleOwnerListingDecision('keep')}
-              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+          <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 px-5 py-4 text-white">
+            <div className="mx-auto flex items-center justify-center gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star
+                  key={n}
+                  className={`h-5 w-5 ${
+                    n <= thankYouModal.stars
+                      ? 'fill-amber-400 text-amber-400'
+                      : 'text-slate-600'
+                  }`}
+                />
+              ))}
+            </div>
+            <h3
+              id="thank-you-rating-title"
+              className="font-display mt-2.5 text-lg font-bold text-white"
             >
-              {removalDecisionBusy === 'keep' && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              )}
-              <span>Keep posted</span>
-            </button>
-            <button
-              type="button"
-              disabled={removalDecisionBusy !== null}
-              onClick={() => void handleOwnerListingDecision('remove')}
-              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-            >
-              {removalDecisionBusy === 'remove' && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              )}
-              <span>Remove GiG</span>
-            </button>
+              Thank you!
+            </h3>
+          </div>
+          <div className="p-5">
+            <p className="break-words text-xs leading-relaxed text-slate-600">
+              Thank you for giving{' '}
+              <span className="font-semibold text-slate-900">
+                {thankYouModal.applicantName}
+              </span>{' '}
+              a {thankYouModal.stars}-star rating and for using{' '}
+              <span className="font-semibold text-emerald-700">Casually</span>.
+            </p>
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-700">
+              Should{' '}
+              <span className="font-semibold text-slate-900">
+                {thankYouModal.gigTitle}
+              </span>{' '}
+              disappear from the app and map now?
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={removalDecisionBusy !== null}
+                onClick={() => void handleOwnerListingDecision('keep')}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                {removalDecisionBusy === 'keep' && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                <span>Keep posted</span>
+              </button>
+              <button
+                type="button"
+                disabled={removalDecisionBusy !== null}
+                onClick={() => void handleOwnerListingDecision('remove')}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+              >
+                {removalDecisionBusy === 'remove' && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                <span>Remove GiG</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -513,25 +544,32 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="gig-apply-popup-title"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
       >
-        <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <UserCheck className="h-4 w-4 shrink-0 text-emerald-700" />
-              <h2
-                id="gig-apply-popup-title"
-                className="font-display truncate text-sm font-bold text-slate-900"
-              >
-                New apply request
-              </h2>
+        <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]">
+          <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-slate-900 via-slate-900 to-emerald-950 px-5 py-3.5 text-white">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
+                <UserCheck className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold tracking-[0.12em] text-emerald-300/90 uppercase">
+                  Casually · Request
+                </p>
+                <h2
+                  id="gig-apply-popup-title"
+                  className="font-display truncate text-sm font-bold text-white"
+                >
+                  New apply request
+                </h2>
+              </div>
             </div>
             <button
               type="button"
               disabled={busyAction !== null}
               onClick={() => void handleDismissIncoming()}
               aria-label="Close request pop-up"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/10 text-slate-200 transition hover:bg-white/20 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -679,35 +717,39 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         role="alertdialog"
         aria-modal="true"
         onClick={() => void handleAckCancelled()}
-        className="fixed inset-0 z-[65] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+          className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]"
         >
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600">
-            <XCircle className="h-6 w-6" strokeWidth={2.2} />
+          <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-red-950 px-5 py-4 text-white">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-red-400/30 bg-red-500/15 text-red-300">
+              <XCircle className="h-5 w-5" strokeWidth={2.2} />
+            </div>
+            <h3 className="font-display mt-2.5 text-base font-bold text-white">
+              Navigation cancelled
+            </h3>
           </div>
-          <h3 className="font-display mt-3.5 text-lg font-bold text-slate-900">
-            Navigation cancelled
-          </h3>
-          <p className="mt-1.5 break-words text-xs leading-relaxed text-slate-600">
-            <span className="font-semibold text-slate-900">{who}</span> cancelled navigation for{' '}
-            <span className="font-semibold text-slate-900">{cancelledNotice.gigTitle}</span>.
-          </p>
-          <div className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-left text-xs leading-relaxed text-red-800">
-            <span className="block text-[10px] font-bold tracking-wide text-red-600 uppercase">
-              Reason
-            </span>
-            <span className="break-words">{cancelledNotice.cancelReason}</span>
+          <div className="p-5">
+            <p className="break-words text-xs leading-relaxed text-slate-600">
+              <span className="font-semibold text-slate-900">{who}</span> cancelled navigation for{' '}
+              <span className="font-semibold text-slate-900">{cancelledNotice.gigTitle}</span>.
+            </p>
+            <div className="mt-3 rounded-xl border border-red-100 bg-red-50 px-3 py-2.5 text-left text-xs leading-relaxed text-red-800">
+              <span className="block text-[10px] font-bold tracking-wide text-red-600 uppercase">
+                Reason
+              </span>
+              <span className="break-words">{cancelledNotice.cancelReason}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleAckCancelled()}
+              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+            >
+              OK
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleAckCancelled()}
-            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-          >
-            OK
-          </button>
         </div>
       </div>
     );
@@ -720,42 +762,46 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         role="alertdialog"
         aria-modal="true"
         onClick={handleAckSeekerRated}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+          className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]"
         >
-          <div className="mx-auto flex items-center justify-center gap-1">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <Star
-                key={n}
-                className={`h-6 w-6 ${
-                  n <= (seekerRatedNotice.rating || 0)
-                    ? 'fill-amber-400 text-amber-400'
-                    : 'text-slate-200'
-                }`}
-              />
-            ))}
+          <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 px-5 py-4 text-white">
+            <div className="mx-auto flex items-center justify-center gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star
+                  key={n}
+                  className={`h-5 w-5 ${
+                    n <= (seekerRatedNotice.rating || 0)
+                      ? 'fill-amber-400 text-amber-400'
+                      : 'text-slate-600'
+                  }`}
+                />
+              ))}
+            </div>
+            <h3 className="font-display mt-2.5 text-base font-bold text-white">
+              You received {seekerRatedNotice.rating} star
+              {seekerRatedNotice.rating > 1 ? 's' : ''}!
+            </h3>
           </div>
-          <h3 className="font-display mt-3.5 text-lg font-bold text-slate-900">
-            You received {seekerRatedNotice.rating} star
-            {seekerRatedNotice.rating > 1 ? 's' : ''}!
-          </h3>
-          <p className="mt-1.5 break-words text-xs leading-relaxed text-slate-600">
-            Your new rating for{' '}
-            <span className="font-semibold text-slate-900">
-              {seekerRatedNotice.gigTitle}
-            </span>{' '}
-            is now showing on your Seekers and Hire Services listings.
-          </p>
-          <button
-            type="button"
-            onClick={handleAckSeekerRated}
-            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-          >
-            OK
-          </button>
+          <div className="p-5">
+            <p className="break-words text-xs leading-relaxed text-slate-600">
+              Your new rating for{' '}
+              <span className="font-semibold text-slate-900">
+                {seekerRatedNotice.gigTitle}
+              </span>{' '}
+              is now showing on your Seekers and Hire Services listings.
+            </p>
+            <button
+              type="button"
+              onClick={handleAckSeekerRated}
+              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+            >
+              OK
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -768,37 +814,52 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="gig-outcome-title"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
       >
-        <div className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl">
+        <div className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]">
           <div
-            className={`mx-auto flex h-12 w-12 items-center justify-center rounded-full ${
-              approved ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
+            className={`px-5 py-4 text-white ${
+              approved
+                ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950'
+                : 'bg-gradient-to-br from-slate-900 via-slate-900 to-red-950'
             }`}
           >
-            {approved ? (
-              <Check className="h-6 w-6" strokeWidth={2.5} />
-            ) : (
-              <XCircle className="h-6 w-6" strokeWidth={2.2} />
-            )}
+            <div
+              className={`mx-auto flex h-10 w-10 items-center justify-center rounded-xl border ${
+                approved
+                  ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
+                  : 'border-red-400/30 bg-red-500/15 text-red-300'
+              }`}
+            >
+              {approved ? (
+                <Check className="h-5 w-5" strokeWidth={2.5} />
+              ) : (
+                <XCircle className="h-5 w-5" strokeWidth={2.2} />
+              )}
+            </div>
+            <h3
+              id="gig-outcome-title"
+              className="font-display mt-2.5 text-base font-bold text-white"
+            >
+              {approved ? 'Application approved' : 'Application rejected'}
+            </h3>
           </div>
-          <h3
-            id="gig-outcome-title"
-            className="font-display mt-3.5 text-lg font-bold text-slate-900"
-          >
-            {approved ? 'Application approved' : 'Application rejected'}
-          </h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Your request for <span className="font-semibold text-slate-900">{applicantOutcome.gigTitle}</span> was{' '}
-            {approved ? 'approved' : 'rejected'}.
-          </p>
-          <button
-            type="button"
-            onClick={() => void handleAckOutcome()}
-            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-          >
-            OK
-          </button>
+          <div className="p-5">
+            <p className="text-xs leading-relaxed text-slate-600">
+              Your request for{' '}
+              <span className="font-semibold text-slate-900">
+                {applicantOutcome.gigTitle}
+              </span>{' '}
+              was {approved ? 'approved' : 'rejected'}.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleAckOutcome()}
+              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+            >
+              OK
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -810,28 +871,32 @@ export function GigRequestPopup({ user }: GigRequestPopupProps) {
         role="alertdialog"
         aria-modal="true"
         onClick={() => setResultNotice(null)}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+          className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.45)]"
         >
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-            <Check className="h-6 w-6" strokeWidth={2.5} />
+          <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 px-5 py-4 text-white">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
+              <Check className="h-5 w-5" strokeWidth={2.5} />
+            </div>
+            <h3 className="font-display mt-2.5 text-base font-bold text-white">
+              {resultNotice.title}
+            </h3>
           </div>
-          <h3 className="font-display mt-3.5 text-lg font-bold text-slate-900">
-            {resultNotice.title}
-          </h3>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            {resultNotice.text}
-          </p>
-          <button
-            type="button"
-            onClick={() => setResultNotice(null)}
-            className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-          >
-            OK
-          </button>
+          <div className="p-5">
+            <p className="text-xs leading-relaxed text-slate-600">
+              {resultNotice.text}
+            </p>
+            <button
+              type="button"
+              onClick={() => setResultNotice(null)}
+              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white transition hover:bg-slate-800"
+            >
+              OK
+            </button>
+          </div>
         </div>
       </div>
     );
