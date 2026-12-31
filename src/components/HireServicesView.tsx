@@ -54,6 +54,7 @@ import {
 } from '../lib/privacyAndSafety';
 import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
+import { UserProfitBalanceCard } from './UserProfitBalanceCard';
 
 export interface HireServiceListing {
   id: string;
@@ -522,6 +523,14 @@ export function HireServicesView({
           </button>
         </div>
       )}
+
+      <div className="mb-5">
+        <UserProfitBalanceCard
+          userId={user.uid}
+          roleContext="service"
+          userDisplayName={user.displayName || user.email}
+        />
+      </div>
 
       {loading ? (
         <div className="flex justify-center pt-10">

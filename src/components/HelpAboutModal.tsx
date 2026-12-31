@@ -63,6 +63,7 @@ const HELP_TOPICS: HelpTopic[] = [
       'A green dot on a profile photo shows the seeker is currently online.',
       'Services can inbox Seekers directly about job opportunities using the Inbox button on a Seeker card.',
       'Seekers can enable "Keep profile face / photo private" when posting so other users cannot view their face photo.',
+      'Seekers have a live Total Profit Balance card to view and track all accumulated earnings, completed jobs, and log payouts from using the app.',
     ],
   },
   {
@@ -87,6 +88,7 @@ const HELP_TOPICS: HelpTopic[] = [
       'Online providers display a live green dot and community star ratings from completed jobs.',
       'Service providers can message Seekers directly to offer job opportunities.',
       'Tap + while on Hire Services to list your own service skills and availability.',
+      'Service providers can view their Total Profit Balance and track completed service earnings and payouts directly.',
     ],
   },
   {

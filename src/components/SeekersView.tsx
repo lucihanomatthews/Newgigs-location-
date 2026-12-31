@@ -59,6 +59,7 @@ import {
 } from '../lib/privacyAndSafety';
 import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
+import { UserProfitBalanceCard } from './UserProfitBalanceCard';
 
 export type SeekerGoal = 'gigs' | 'employment' | 'both';
 
@@ -578,6 +579,14 @@ export function SeekersView({
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden px-3 pt-28 pb-8 sm:px-5">
+      <div className="mb-5">
+        <UserProfitBalanceCard
+          userId={user.uid}
+          roleContext="seeker"
+          userDisplayName={user.displayName || user.email}
+        />
+      </div>
+
       {loading ? (
         <div className="flex justify-center pt-10">
           <div className="flex items-center gap-2 rounded-2xl bg-white/95 px-5 py-3.5 text-sm font-medium text-slate-600 shadow-sm backdrop-blur-md">

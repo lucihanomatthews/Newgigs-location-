@@ -16,6 +16,7 @@ import {
   Search,
   Settings,
   Share2,
+  ShieldAlert,
   ShieldCheck,
   Users,
   Volume2,
@@ -47,6 +48,7 @@ import { HelpAboutModal } from './components/HelpAboutModal';
 import { ShareAppModal } from './components/ShareAppModal';
 import { NewUserOnboardingModal } from './components/NewUserOnboardingModal';
 import { LogoutShareReminderModal } from './components/LogoutShareReminderModal';
+import { AdminDashboard } from './components/AdminDashboard';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
@@ -164,17 +166,22 @@ export default function App() {
   const [helpAboutOpen, setHelpAboutOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [logoutReminderOpen, setLogoutReminderOpen] = useState(false);
+  const [adminDashboardOpen, setAdminDashboardOpen] = useState(false);
   const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
   const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
   const justSignedUpRef = useRef(false);
+  const isAdmin = Boolean(
+    user?.email && user.email.trim().toLowerCase() === 'lucihanomatthews@gmail.com'
+  );
   const anyModalOpen =
     serviceModalOpen ||
     businessModalOpen ||
     gigModalOpen ||
     vacancyModalOpen ||
     seekerModalOpen ||
-    settingsOpen;
+    settingsOpen ||
+    adminDashboardOpen;
 
   usePresenceHeartbeat(user);
   const onlineUsers = useOnlineUsersMap(Boolean(user));
@@ -610,6 +617,20 @@ export default function App() {
               />
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 <FeatureInfoButton featureId={activeTab} />
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotificationsOpen(false);
+                      setAdminDashboardOpen(true);
+                    }}
+                    aria-label="Admin Dashboard"
+                    title="Platform Admin Dashboard (Lucihanomatthews@gmail.com)"
+                    className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-amber-300/90 bg-amber-50 text-amber-700 shadow-sm backdrop-blur-md transition hover:border-amber-400 hover:bg-amber-100 hover:text-amber-800 active:scale-95"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -630,6 +651,17 @@ export default function App() {
 
       {user && activeTab === null && !anyModalOpen && (
         <div className="pointer-events-none fixed top-4 right-4 z-40 flex items-center gap-1.5">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setAdminDashboardOpen(true)}
+              aria-label="Admin Dashboard"
+              title="Platform Admin Dashboard (Lucihanomatthews@gmail.com)"
+              className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-amber-300 bg-amber-50 text-amber-700 shadow-md backdrop-blur-md transition hover:border-amber-400 hover:bg-amber-100 hover:text-amber-800 active:scale-95"
+            >
+              <ShieldAlert className="h-4 w-4" strokeWidth={2.2} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -987,6 +1019,20 @@ export default function App() {
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <FeatureInfoButton featureId="settings" />
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setAdminDashboardOpen(true);
+                    }}
+                    aria-label="Admin Dashboard"
+                    title="Platform Admin Dashboard (Lucihanomatthews@gmail.com)"
+                    className="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-amber-300 bg-amber-50 text-amber-700 transition hover:bg-amber-100 hover:text-amber-800"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(false)}
@@ -1212,6 +1258,39 @@ export default function App() {
               </button>
             </div>
 
+            {isAdmin && (
+              <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
+                <p className="text-[11px] font-semibold tracking-wide text-amber-700 uppercase">
+                  Administration
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setAdminDashboardOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/80 px-3 py-2.5 text-left transition hover:bg-amber-100/90"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-amber-700 shadow-xs border border-amber-200">
+                      <ShieldAlert className="h-4 w-4" strokeWidth={2.2} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900">
+                        Admin Executive Dashboard
+                      </p>
+                      <p className="text-[11px] leading-snug text-slate-600">
+                        Full-screen signups, approvals &amp; subscription fee balance
+                      </p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-[11px] font-semibold text-amber-800">
+                    Open
+                  </span>
+                </button>
+              </div>
+            )}
+
             {notice && (
               <div className="mt-3 break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                 {notice.text}
@@ -1303,6 +1382,14 @@ export default function App() {
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
       />
+
+      {isAdmin && user && (
+        <AdminDashboard
+          open={adminDashboardOpen}
+          onClose={() => setAdminDashboardOpen(false)}
+          adminUser={user}
+        />
+      )}
 
       <LogoutShareReminderModal
         open={logoutReminderOpen}
