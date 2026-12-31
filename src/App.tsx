@@ -4,6 +4,7 @@ import {
   BellOff,
   Briefcase,
   Building2,
+  Check,
   ClipboardList,
   Eye,
   EyeOff,
@@ -154,6 +155,7 @@ export default function App() {
     () => !isDirectJoinLink() && !localStorage.getItem('osm_current_auth_user')
   );
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
+  const [onboardingNotice, setOnboardingNotice] = useState<{ title: string; text: string } | null>(null);
   const [introClosing, setIntroClosing] = useState(false);
   const [welcomeBackOpen, setWelcomeBackOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
@@ -1309,17 +1311,64 @@ export default function App() {
               setActiveTab('seekers');
               setSelectedTrades((prev) => ({ ...prev, seekers: selectedTrade }));
               setShowAddSeekerModal(true);
+              setOnboardingNotice({
+                title: 'Congratulations!',
+                text: 'Congratulations on becoming a Seeker on Casually! Post your seeker listing now to start applying for gigs and jobs.',
+              });
             } else if (profileType === 'service') {
               setActiveTab('services');
               setSelectedTrades((prev) => ({ ...prev, services: selectedTrade }));
               setShowAddServiceModal(true);
+              setOnboardingNotice({
+                title: 'Documents Submitted',
+                text: 'Your service documents have been submitted. Review takes 24 hours or less. When approved, Casually will congratulate your service!',
+              });
             } else {
               setActiveTab('business');
               setSelectedTrades((prev) => ({ ...prev, business: selectedTrade }));
               setShowAddBusinessModal(true);
+              setOnboardingNotice({
+                title: 'Documents Submitted',
+                text: 'Your business documents have been submitted. Review takes 24 hours or less. When approved, Casually will congratulate your business!',
+              });
             }
           }}
         />
+      )}
+
+      {onboardingNotice && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          onClick={() => setOnboardingNotice(null)}
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs overflow-hidden rounded-2xl border border-slate-200 bg-white text-center shadow-2xl"
+          >
+            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 px-5 py-4 text-white">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
+                <Check className="h-5 w-5" strokeWidth={2.5} />
+              </div>
+              <h3 className="font-display mt-2.5 text-base font-bold text-white">
+                {onboardingNotice.title}
+              </h3>
+            </div>
+            <div className="p-5">
+              <p className="text-xs leading-relaxed text-slate-600">
+                {onboardingNotice.text}
+              </p>
+              <button
+                type="button"
+                onClick={() => setOnboardingNotice(null)}
+                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+              >
+                Continue
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showIntro && (
