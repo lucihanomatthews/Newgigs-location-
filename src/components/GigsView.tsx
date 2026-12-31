@@ -4,6 +4,8 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Globe,
   Loader2,
   Mail,
   MapPin,
@@ -48,6 +50,8 @@ export interface GigListing {
   description: string;
   phone: string;
   email: string;
+  hours: string;
+  website: string;
   logoUrl?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -63,6 +67,8 @@ interface GigFormState {
   description: string;
   phone: string;
   email: string;
+  hours: string;
+  website: string;
   logoUrl: string;
 }
 
@@ -85,8 +91,25 @@ const EMPTY_GIG_FORM = (defaults?: Partial<GigFormState>): GigFormState => ({
   description: defaults?.description || '',
   phone: defaults?.phone || '',
   email: defaults?.email || '',
+  hours: defaults?.hours || '',
+  website: defaults?.website || '',
   logoUrl: defaults?.logoUrl || '',
 });
+
+function normalizeWebsiteHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function compressGigLogo(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -143,6 +166,8 @@ function mapDocToGig(id: string, raw: any): GigListing | null {
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
     email: typeof raw.email === 'string' ? raw.email : '',
+    hours: typeof raw.hours === 'string' ? raw.hours : '',
+    website: typeof raw.website === 'string' ? raw.website : '',
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
@@ -267,6 +292,8 @@ export function GigsView({
             typeof bp.contactEmail === 'string' && bp.contactEmail.trim()
               ? bp.contactEmail
               : user.email,
+          hours: typeof bp.hours === 'string' ? bp.hours : '',
+          website: typeof bp.website === 'string' ? bp.website : '',
           logoUrl: typeof bp.logoUrl === 'string' ? bp.logoUrl : '',
         });
       })
@@ -335,6 +362,8 @@ export function GigsView({
       description: gig.description,
       phone: gig.phone,
       email: gig.email,
+      hours: gig.hours,
+      website: gig.website,
       logoUrl: gig.logoUrl || '',
     });
   };
@@ -389,6 +418,8 @@ export function GigsView({
         description: cleanDescription,
         phone: form.phone.trim(),
         email: form.email.trim(),
+        hours: form.hours.trim(),
+        website: form.website.trim(),
         logoUrl: form.logoUrl.trim(),
         updatedAt: now,
       };
@@ -613,8 +644,8 @@ export function GigsView({
             const isOwner = gig.userId === user.uid;
             const isExpanded = Boolean(expandedIds[gig.id]);
             const metaParts = [gig.posterName, gig.category, gig.location].filter(Boolean);
+            const safeWebsite = normalizeWebsiteHref(gig.website);
             const gigRequests = requests.filter((r) => r.gigId === gig.id);
-            const pendingCount = gigRequests.filter((r) => r.status === 'pending').length;
             const myRequest = gigRequests.find((r) => r.buyerId === user.uid) || null;
 
             return (
@@ -690,57 +721,27 @@ export function GigsView({
                 </div>
 
                 <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold tabular-nums text-emerald-700">
-                      {gig.pay || (isOwner && pendingCount > 0 ? `${pendingCount} pending` : '\u00A0')}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {!isOwner && !myRequest && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenApply(gig)}
-                        className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
-                      >
-                        <span>Apply</span>
-                      </button>
+                  <p className="min-w-0 truncate text-xs font-semibold tabular-nums text-emerald-700">
+                    {gig.pay || '\u00A0'}
+                  </p>
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedIds((prev) => ({
+                        ...prev,
+                        [gig.id]: !prev[gig.id],
+                      }))
+                    }
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
+                  >
+                    <span>{isExpanded ? 'Hide' : 'Expand'}</span>
+                    {isExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
                     )}
-                    {!isOwner && myRequest && (
-                      <span
-                        className={`text-[11px] font-semibold ${
-                          myRequest.status === 'approved'
-                            ? 'text-emerald-700'
-                            : myRequest.status === 'rejected'
-                              ? 'text-red-600'
-                              : 'text-slate-600'
-                        }`}
-                      >
-                        {myRequest.status === 'approved'
-                          ? 'Approved'
-                          : myRequest.status === 'rejected'
-                            ? 'Rejected'
-                            : 'Pending'}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() =>
-                        setExpandedIds((prev) => ({
-                          ...prev,
-                          [gig.id]: !prev[gig.id],
-                        }))
-                      }
-                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
-                    >
-                      <span>{isExpanded ? 'Hide' : 'Expand'}</span>
-                      {isExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
+                  </button>
                 </div>
 
                 {isExpanded && (
@@ -749,49 +750,100 @@ export function GigsView({
                       {gig.description}
                     </p>
 
-                    {(gig.address || gig.phone || gig.email) && (
-                      <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs">
-                        <p className="font-semibold text-slate-900">Details &amp; contact</p>
-                        {gig.address && (
-                          <p className="flex items-start gap-2 text-slate-600">
-                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                            <span>{gig.address}</span>
-                          </p>
-                        )}
-                        {gig.phone && (
-                          <a
-                            href={`tel:${gig.phone.replace(/[^\d+]/g, '')}`}
-                            className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
-                          >
-                            <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                            <span className="truncate">{gig.phone}</span>
-                          </a>
-                        )}
-                        {gig.email && (
-                          <a
-                            href={`mailto:${gig.email}`}
-                            className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
-                          >
-                            <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                            <span className="truncate">{gig.email}</span>
-                          </a>
-                        )}
-                      </div>
-                    )}
-
-                    {!isOwner && myRequest && myRequest.status === 'pending' && (
-                      <div className="mt-3 border-t border-slate-100 pt-3">
-                        <button
-                          type="button"
-                          disabled={decisionBusyId === myRequest.id}
-                          onClick={() => void handleUnapply(myRequest)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+                    <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs">
+                      <p className="font-semibold text-slate-900">Contact</p>
+                      {gig.phone && (
+                        <a
+                          href={`tel:${gig.phone.replace(/[^\d+]/g, '')}`}
+                          className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
                         >
-                          {decisionBusyId === myRequest.id && (
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                          <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{gig.phone}</span>
+                        </a>
+                      )}
+                      {gig.email && (
+                        <a
+                          href={`mailto:${gig.email}`}
+                          className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
+                        >
+                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{gig.email}</span>
+                        </a>
+                      )}
+                      {gig.address && (
+                        <p className="flex items-center gap-2 text-slate-600">
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{gig.address}</span>
+                        </p>
+                      )}
+                      {gig.hours && (
+                        <p className="flex items-center gap-2 tabular-nums text-slate-600">
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{gig.hours}</span>
+                        </p>
+                      )}
+                      {gig.website && (
+                        <div className="flex items-center gap-2">
+                          <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          {safeWebsite ? (
+                            <a
+                              href={safeWebsite}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="truncate text-emerald-700 hover:underline"
+                            >
+                              {gig.website.replace(/^https?:\/\//i, '')}
+                            </a>
+                          ) : (
+                            <span className="truncate text-slate-600">{gig.website}</span>
                           )}
-                          <span>Unapply</span>
-                        </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {!isOwner && (
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                        {!myRequest ? (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenApply(gig)}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>Apply</span>
+                          </button>
+                        ) : (
+                          <>
+                            <span
+                              className={`text-xs font-semibold ${
+                                myRequest.status === 'approved'
+                                  ? 'text-emerald-700'
+                                  : myRequest.status === 'rejected'
+                                    ? 'text-red-600'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {myRequest.status === 'approved'
+                                ? 'Application approved'
+                                : myRequest.status === 'rejected'
+                                  ? 'Application rejected'
+                                  : 'Application pending'}
+                            </span>
+                            {myRequest.status === 'pending' && (
+                              <button
+                                type="button"
+                                disabled={decisionBusyId === myRequest.id}
+                                onClick={() => void handleUnapply(myRequest)}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+                              >
+                                {decisionBusyId === myRequest.id && (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                )}
+                                <span>Unapply</span>
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
                     )}
 
@@ -1091,19 +1143,6 @@ export function GigsView({
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Address
-                </label>
-                <LocationAutocompleteInput
-                  mode="address"
-                  value={form.address}
-                  onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
-                  placeholder="Street address (optional)"
-                  ariaLabel="Address"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
                   Description *
                 </label>
                 <textarea
@@ -1116,28 +1155,71 @@ export function GigsView({
                 />
               </div>
 
-              <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Phone number
-                  </label>
-                  <input
-                    type="tel"
-                    value={form.phone}
-                    onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
-                    placeholder="+27 21 555 0142"
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-                  />
+              <div className="border-t border-slate-100 pt-4">
+                <p className="mb-3 text-xs font-bold text-slate-900">Contact information</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Phone number
+                    </label>
+                    <input
+                      type="tel"
+                      value={form.phone}
+                      onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+                      placeholder="+27 21 555 0142"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Contact email
+                    </label>
+                    <input
+                      type="email"
+                      value={form.email}
+                      onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
+                      placeholder="hello@business.com"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
                 </div>
-                <div>
+
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Address
+                    </label>
+                    <LocationAutocompleteInput
+                      mode="address"
+                      value={form.address}
+                      onChange={(val) => setForm((prev) => ({ ...prev, address: val }))}
+                      placeholder="Street address"
+                      ariaLabel="Address"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Hours
+                    </label>
+                    <input
+                      type="text"
+                      value={form.hours}
+                      onChange={(e) => setForm((prev) => ({ ...prev, hours: e.target.value }))}
+                      placeholder="Mon–Fri, 08:00–17:00"
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3">
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Contact email
+                    Website
                   </label>
                   <input
-                    type="email"
-                    value={form.email}
-                    onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
-                    placeholder="hello@business.com"
+                    type="text"
+                    value={form.website}
+                    onChange={(e) => setForm((prev) => ({ ...prev, website: e.target.value }))}
+                    placeholder="yourbusiness.com"
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
