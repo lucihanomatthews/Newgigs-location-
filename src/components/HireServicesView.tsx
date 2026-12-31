@@ -31,6 +31,10 @@ import {
 } from '../lib/supabaseData';
 import { uploadProfilePictureToStorage } from '../lib/supabase';
 import { LocationAutocompleteInput } from './LocationAutocompleteInput';
+import {
+  matchesLocationFilter,
+  type LocationFilterValue,
+} from './LocationFilterDropdown';
 
 export interface HireServiceListing {
   id: string;
@@ -72,6 +76,7 @@ interface HireServicesViewProps {
   searchQuery: string;
   selectedCategory?: string;
   onClearCategory?: () => void;
+  locationFilter?: LocationFilterValue;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
@@ -178,6 +183,7 @@ export function HireServicesView({
   searchQuery,
   selectedCategory = 'All',
   onClearCategory,
+  locationFilter,
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
@@ -297,13 +303,16 @@ export function HireServicesView({
           catKeywords.some((kw) => haystack.includes(kw));
         if (!matchesCategory) return false;
       }
+      if (!matchesLocationFilter([s.location, s.address], locationFilter)) {
+        return false;
+      }
       if (!q) return true;
-      return [s.title, s.businessName, s.category, s.location, s.description, s.rate]
+      return [s.title, s.businessName, s.category, s.location, s.address, s.description, s.rate]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }, [services, searchQuery, selectedCategory]);
+  }, [services, searchQuery, selectedCategory, locationFilter]);
 
   const closeModal = () => {
     setEditingService(null);

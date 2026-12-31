@@ -33,6 +33,12 @@ import { SeekersView } from './components/SeekersView';
 import { GigRequestPopup } from './components/GigRequestPopup';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
+  EMPTY_LOCATION_FILTER,
+  LocationFilterDropdown,
+  type LocationFilterValue,
+} from './components/LocationFilterDropdown';
+import { FeatureInfoButton } from './components/FeatureInfoButton';
+import {
   NotificationBellButton,
   NotificationPopover,
 } from './components/NotificationBell';
@@ -88,6 +94,14 @@ export default function App() {
     vacancies: 'All',
     gigs: 'All',
     services: 'All',
+  });
+  const [selectedLocations, setSelectedLocations] = useState<
+    Record<FilterableTab, LocationFilterValue>
+  >({
+    seekers: EMPTY_LOCATION_FILTER,
+    vacancies: EMPTY_LOCATION_FILTER,
+    gigs: EMPTY_LOCATION_FILTER,
+    services: EMPTY_LOCATION_FILTER,
   });
   const [clickSoundOn, setClickSoundOn] = useState<boolean>(() => isClickSoundEnabled());
   const [bellSoundOn, setBellSoundOn] = useState<boolean>(() => isBellSoundEnabled());
@@ -209,6 +223,12 @@ export default function App() {
         gigs: 'All',
         services: 'All',
       });
+      setSelectedLocations({
+        seekers: EMPTY_LOCATION_FILTER,
+        vacancies: EMPTY_LOCATION_FILTER,
+        gigs: EMPTY_LOCATION_FILTER,
+        services: EMPTY_LOCATION_FILTER,
+      });
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -317,7 +337,7 @@ export default function App() {
             }}
           />
           {!notificationsOpen && (
-            <div className="pointer-events-auto w-full max-w-xl">
+            <div className="pointer-events-auto mt-2 flex w-full max-w-xl flex-wrap items-center gap-1.5">
               <TradeFilterDropdown
                 value={selectedTrades[activeTab]}
                 onChange={(trade) =>
@@ -325,6 +345,14 @@ export default function App() {
                 }
                 resetKey={activeTab}
               />
+              <LocationFilterDropdown
+                value={selectedLocations[activeTab]}
+                onChange={(next) =>
+                  setSelectedLocations((prev) => ({ ...prev, [activeTab]: next }))
+                }
+                resetKey={activeTab}
+              />
+              <FeatureInfoButton featureId={activeTab} className="ml-auto" />
             </div>
           )}
         </div>
@@ -349,6 +377,7 @@ export default function App() {
             onClearCategory={() =>
               setSelectedTrades((prev) => ({ ...prev, seekers: 'All' }))
             }
+            locationFilter={selectedLocations.seekers}
             createModalOpen={showAddSeekerModal}
             onCloseCreateModal={() => setShowAddSeekerModal(false)}
             onOpenCreateModal={() => setShowAddSeekerModal(true)}
@@ -364,6 +393,7 @@ export default function App() {
             onClearCategory={() =>
               setSelectedTrades((prev) => ({ ...prev, vacancies: 'All' }))
             }
+            locationFilter={selectedLocations.vacancies}
             createModalOpen={showAddVacancyModal}
             onCloseCreateModal={() => setShowAddVacancyModal(false)}
             onOpenCreateModal={() => setShowAddVacancyModal(true)}
@@ -379,6 +409,7 @@ export default function App() {
             onClearCategory={() =>
               setSelectedTrades((prev) => ({ ...prev, services: 'All' }))
             }
+            locationFilter={selectedLocations.services}
             createModalOpen={showAddServiceModal}
             onCloseCreateModal={() => setShowAddServiceModal(false)}
             onOpenCreateModal={() => setShowAddServiceModal(true)}
@@ -394,6 +425,7 @@ export default function App() {
             onClearCategory={() =>
               setSelectedTrades((prev) => ({ ...prev, gigs: 'All' }))
             }
+            locationFilter={selectedLocations.gigs}
             createModalOpen={showAddGigModal}
             onCloseCreateModal={() => setShowAddGigModal(false)}
             onOpenCreateModal={() => setShowAddGigModal(true)}
@@ -403,14 +435,17 @@ export default function App() {
         )}
         {user && activeTab === 'settings' && (
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
-            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-black">
-                <Settings className="h-5 w-5" strokeWidth={2.2} />
+            <div className="flex items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-black">
+                  <Settings className="h-5 w-5" strokeWidth={2.2} />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="font-display text-sm font-bold text-slate-900">Settings</h1>
+                  <p className="break-all text-[11px] text-slate-500">{user.email}</p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h1 className="font-display text-sm font-bold text-slate-900">Settings</h1>
-                <p className="break-all text-[11px] text-slate-500">{user.email}</p>
-              </div>
+              <FeatureInfoButton featureId="settings" />
             </div>
 
             <div className="mt-4 space-y-2.5 border-b border-slate-100 pb-4">

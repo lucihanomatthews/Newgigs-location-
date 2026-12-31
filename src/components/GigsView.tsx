@@ -32,6 +32,10 @@ import {
 } from '../lib/supabaseData';
 import { uploadProfilePictureToStorage } from '../lib/supabase';
 import {
+  matchesLocationFilter,
+  type LocationFilterValue,
+} from './LocationFilterDropdown';
+import {
   mapDocToGigRequest,
   type GigApplicationRequest,
 } from './GigRequestPopup';
@@ -77,6 +81,7 @@ interface GigsViewProps {
   searchQuery: string;
   selectedCategory?: string;
   onClearCategory?: () => void;
+  locationFilter?: LocationFilterValue;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
@@ -182,6 +187,7 @@ export function GigsView({
   searchQuery,
   selectedCategory = 'All',
   onClearCategory,
+  locationFilter,
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
@@ -339,13 +345,16 @@ export function GigsView({
           catKeywords.some((kw) => haystack.includes(kw));
         if (!matchesCategory) return false;
       }
+      if (!matchesLocationFilter([g.location, g.address], locationFilter)) {
+        return false;
+      }
       if (!q) return true;
       return [g.title, g.posterName, g.category, g.location, g.address || '', g.description, g.pay]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }, [gigs, searchQuery, selectedCategory]);
+  }, [gigs, searchQuery, selectedCategory, locationFilter]);
 
   const closeFormModal = () => {
     setEditingGig(null);

@@ -32,6 +32,10 @@ import {
 } from '../lib/supabaseData';
 import { uploadProfilePictureToStorage } from '../lib/supabase';
 import {
+  matchesLocationFilter,
+  type LocationFilterValue,
+} from './LocationFilterDropdown';
+import {
   mapDocToGigRequest,
   type GigApplicationRequest,
 } from './GigRequestPopup';
@@ -78,6 +82,7 @@ interface VacanciesViewProps {
   searchQuery: string;
   selectedCategory?: string;
   onClearCategory?: () => void;
+  locationFilter?: LocationFilterValue;
   onlineUsers?: Record<string, boolean>;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
@@ -185,6 +190,7 @@ export function VacanciesView({
   searchQuery,
   selectedCategory = 'All',
   onClearCategory,
+  locationFilter,
   onlineUsers = {},
   createModalOpen,
   onCloseCreateModal,
@@ -340,13 +346,16 @@ export function VacanciesView({
           catKeywords.some((kw) => haystack.includes(kw));
         if (!matchesCategory) return false;
       }
+      if (!matchesLocationFilter([v.location, v.address], locationFilter)) {
+        return false;
+      }
       if (!q) return true;
       return [v.title, v.companyName, v.category, v.location, v.address, v.description, v.salary]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }, [vacancies, searchQuery, selectedCategory]);
+  }, [vacancies, searchQuery, selectedCategory, locationFilter]);
 
   const closeFormModal = () => {
     setEditingVacancy(null);

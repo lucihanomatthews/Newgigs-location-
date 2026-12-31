@@ -37,7 +37,7 @@ export function TradeFilterDropdown({ value, onChange, resetKey }: TradeFilterDr
   const hasFilter = value !== 'All';
 
   return (
-    <div ref={wrapperRef} className="relative mt-2 flex justify-start">
+    <div ref={wrapperRef} className="relative flex justify-start">
       <div className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200/90 bg-white/95 shadow-sm backdrop-blur-md">
         <button
           type="button"

@@ -31,6 +31,10 @@ import {
 } from '../lib/supabaseData';
 import { uploadProfilePictureToStorage } from '../lib/supabase';
 import { LocationAutocompleteInput } from './LocationAutocompleteInput';
+import {
+  matchesLocationFilter,
+  type LocationFilterValue,
+} from './LocationFilterDropdown';
 import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 
 export type SeekerGoal = 'gigs' | 'employment' | 'both';
@@ -76,6 +80,7 @@ interface SeekersViewProps {
   searchQuery: string;
   selectedCategory?: string;
   onClearCategory?: () => void;
+  locationFilter?: LocationFilterValue;
   onlineUsers?: Record<string, boolean>;
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
@@ -191,6 +196,7 @@ export function SeekersView({
   searchQuery,
   selectedCategory = 'All',
   onClearCategory,
+  locationFilter,
   onlineUsers = {},
   createModalOpen,
   onCloseCreateModal,
@@ -321,6 +327,9 @@ export function SeekersView({
           catKeywords.some((kw) => haystack.includes(kw));
         if (!matchesCategory) return false;
       }
+      if (!matchesLocationFilter([s.location, s.address], locationFilter)) {
+        return false;
+      }
       if (!q) return true;
       return [
         s.title,
@@ -336,7 +345,7 @@ export function SeekersView({
         .toLowerCase()
         .includes(q);
     });
-  }, [seekers, searchQuery, selectedCategory]);
+  }, [seekers, searchQuery, selectedCategory, locationFilter]);
 
   const closeFormModal = () => {
     setEditingSeeker(null);
