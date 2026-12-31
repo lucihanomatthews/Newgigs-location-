@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
+  Camera,
   Check,
   Clock,
   Globe,
@@ -24,6 +25,7 @@ import {
   setDoc,
   type AppAuthUser,
 } from '../lib/supabaseData';
+import { uploadProfilePictureToStorage } from '../lib/supabase';
 
 export interface HireServiceListing {
   id: string;
@@ -40,6 +42,7 @@ export interface HireServiceListing {
   website: string;
   hours: string;
   logoUrl?: string;
+  status?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -56,6 +59,7 @@ interface ServiceFormState {
   address: string;
   website: string;
   hours: string;
+  logoUrl: string;
 }
 
 interface HireServicesViewProps {
@@ -78,6 +82,7 @@ const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => (
   address: defaults?.address || '',
   website: defaults?.website || '',
   hours: defaults?.hours || '',
+  logoUrl: defaults?.logoUrl || '',
 });
 
 function normalizeWebsiteHref(raw: string): string | null {
@@ -95,8 +100,46 @@ function normalizeWebsiteHref(raw: string): string | null {
   }
 }
 
+function compressServiceLogo(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const img = new Image();
+      img.onerror = () => resolve(result);
+      img.onload = () => {
+        const maxSize = 640;
+        let { width, height } = img;
+        if (width > maxSize || height > maxSize) {
+          if (width >= height) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          } else {
+            width = Math.round((width * maxSize) / height);
+            height = maxSize;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(result);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function mapDocToService(id: string, raw: any): HireServiceListing | null {
   if (!raw || typeof raw !== 'object') return null;
+  if (raw.status === 'draft' || raw.isPosted === false) return null;
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   const description = typeof raw.description === 'string' ? raw.description.trim() : '';
   if (!title && !description) return null;
@@ -115,6 +158,7 @@ function mapDocToService(id: string, raw: any): HireServiceListing | null {
     website: typeof raw.website === 'string' ? raw.website : '',
     hours: typeof raw.hours === 'string' ? raw.hours : '',
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
+    status: typeof raw.status === 'string' ? raw.status : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };
@@ -130,15 +174,19 @@ export function HireServicesView({
   const [services, setServices] = useState<HireServiceListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editingService, setEditingService] = useState<HireServiceListing | null>(null);
   const [form, setForm] = useState<ServiceFormState>(() => EMPTY_FORM({ email: user.email }));
-  const [profileDefaults, setProfileDefaults] = useState<Partial<ServiceFormState> & { logoUrl?: string }>({
+  const [profileDefaults, setProfileDefaults] = useState<Partial<ServiceFormState>>({
     email: user.email,
   });
+  const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
+  const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingService !== null;
 
   useEffect(() => {
@@ -188,6 +236,7 @@ export function HireServicesView({
   useEffect(() => {
     if (createModalOpen && !editingService) {
       setForm(EMPTY_FORM(profileDefaults));
+      setFormLogoBroken(false);
       setFormError(null);
     }
   }, [createModalOpen, editingService, profileDefaults]);
@@ -211,6 +260,7 @@ export function HireServicesView({
 
   const handleOpenEdit = (service: HireServiceListing) => {
     setEditingService(service);
+    setFormLogoBroken(false);
     setFormError(null);
     setForm({
       title: service.title,
@@ -224,7 +274,30 @@ export function HireServicesView({
       address: service.address,
       website: service.website,
       hours: service.hours,
+      logoUrl: service.logoUrl || '',
     });
+  };
+
+  const handleLogoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFormError('Please select an image file for the service logo.');
+      return;
+    }
+    setUploadingLogo(true);
+    setFormError(null);
+    try {
+      const dataUrl = await compressServiceLogo(file);
+      const uploadedUrl = await uploadProfilePictureToStorage(user.uid, dataUrl, 'service_logo.jpg');
+      setFormLogoBroken(false);
+      setForm((prev) => ({ ...prev, logoUrl: uploadedUrl }));
+    } catch (err: any) {
+      setFormError(err?.message || 'Could not upload service logo.');
+    } finally {
+      setUploadingLogo(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -262,7 +335,9 @@ export function HireServicesView({
         address: form.address.trim(),
         website: form.website.trim(),
         hours: form.hours.trim(),
-        logoUrl: editingService?.logoUrl || profileDefaults.logoUrl || '',
+        logoUrl: form.logoUrl.trim(),
+        status: 'posted',
+        isPosted: true,
         updatedAt: now,
       };
 
@@ -272,13 +347,21 @@ export function HireServicesView({
           payload,
           { merge: true }
         );
+        setBrokenLogoIds((prev) => {
+          const next = { ...prev };
+          delete next[editingService.id];
+          return next;
+        });
         setFeedback({ type: 'ok', text: 'Service listing updated.' });
       } else {
         await addDoc(collection(db, 'services'), {
           ...payload,
           createdAt: now,
         });
-        setFeedback({ type: 'ok', text: 'Service listing added.' });
+        setFeedback({
+          type: 'ok',
+          text: 'Service posted. It is now visible to all users on Hire Services.',
+        });
       }
       closeModal();
     } catch (err: any) {
@@ -371,12 +454,15 @@ export function HireServicesView({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-start gap-3">
-                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-slate-100">
-                      {service.logoUrl ? (
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+                      {service.logoUrl && !brokenLogoIds[service.id] ? (
                         <img
                           src={service.logoUrl}
                           alt={service.businessName || service.title}
                           referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenLogoIds((prev) => ({ ...prev, [service.id]: true }))
+                          }
                           className="h-full w-full object-cover"
                         />
                       ) : (
@@ -518,6 +604,67 @@ export function HireServicesView({
                   {formError}
                 </div>
               )}
+
+              {/* Service Picture / Logo Upload */}
+              <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
+                <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                  {form.logoUrl && !formLogoBroken ? (
+                    <img
+                      src={form.logoUrl}
+                      alt="Service logo preview"
+                      referrerPolicy="no-referrer"
+                      onError={() => setFormLogoBroken(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-emerald-700">
+                      <Briefcase className="h-6 w-6" strokeWidth={2} />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-slate-900">Service picture logo</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Shown on your listing for all users.
+                  </p>
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleLogoSelected(e)}
+                    className="sr-only"
+                  />
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={uploadingLogo || saving}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      {uploadingLogo ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="h-3.5 w-3.5" />
+                      )}
+                      <span>{form.logoUrl ? 'Change logo' : 'Upload logo'}</span>
+                    </button>
+                    {form.logoUrl && (
+                      <button
+                        type="button"
+                        disabled={uploadingLogo || saving}
+                        onClick={() => {
+                          setFormLogoBroken(false);
+                          setForm((prev) => ({ ...prev, logoUrl: '' }));
+                        }}
+                        className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
@@ -674,7 +821,7 @@ export function HireServicesView({
               <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || uploadingLogo}
                   onClick={closeModal}
                   className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
                 >
@@ -682,11 +829,11 @@ export function HireServicesView({
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || uploadingLogo}
                   className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
                 >
                   {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>{editingService ? 'Save changes' : 'Publish service'}</span>
+                  <span>{editingService ? 'Save changes' : 'Post'}</span>
                 </button>
               </div>
             </form>
