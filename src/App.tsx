@@ -8,7 +8,6 @@ import {
   LogOut,
   Plus,
   Search,
-  User,
   Users,
   Wrench,
   X,
@@ -22,17 +21,15 @@ import {
   type AppAuthUser,
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
-import { BusinessProfileView } from './components/BusinessProfileView';
 import { HireServicesView } from './components/HireServicesView';
 
-type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'profile';
+type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }> = [
   { id: 'seekers', label: 'Seekers', icon: Users },
   { id: 'vacancies', label: 'Vacancies', icon: ClipboardList },
   { id: 'gigs', label: 'GiGs', icon: Wrench },
   { id: 'services', label: 'Hire Services', icon: Briefcase },
-  { id: 'profile', label: 'Profile', icon: User },
 ];
 
 export default function App() {
@@ -141,7 +138,7 @@ export default function App() {
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {user && activeTab !== null && activeTab !== 'profile' && (
+      {user && activeTab !== null && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -184,14 +181,11 @@ export default function App() {
 
       <main
         className={`relative z-10 flex min-h-0 flex-1 ${
-          user && (activeTab === 'profile' || activeTab === 'services')
+          user && activeTab === 'services'
             ? 'items-start overflow-y-auto'
             : 'items-center justify-center p-4'
         }`}
       >
-        {user && activeTab === 'profile' && (
-          <BusinessProfileView user={user} busy={busy} onSignOut={handleSignOut} />
-        )}
         {user && activeTab === 'services' && (
           <HireServicesView
             user={user}
@@ -353,7 +347,7 @@ export default function App() {
           aria-label="Bottom navigation"
           className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
         >
-          <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-1">
+          <div className="mx-auto grid h-16 max-w-xl grid-cols-4 items-center px-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;

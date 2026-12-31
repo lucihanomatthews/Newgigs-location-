@@ -184,10 +184,17 @@ export function HireServicesView({
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingService !== null;
+
+  useEffect(() => {
+    if (!popupMessage) return;
+    const timer = window.setTimeout(() => setPopupMessage(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [popupMessage]);
 
   useEffect(() => {
     const colRef = collection(db, 'services');
@@ -352,15 +359,18 @@ export function HireServicesView({
           delete next[editingService.id];
           return next;
         });
-        setFeedback({ type: 'ok', text: 'Service listing updated.' });
+        setPopupMessage({
+          title: 'Updated',
+          text: 'Your service listing has been updated.',
+        });
       } else {
         await addDoc(collection(db, 'services'), {
           ...payload,
           createdAt: now,
         });
-        setFeedback({
-          type: 'ok',
-          text: 'Service posted. It is now visible to all users on Hire Services.',
+        setPopupMessage({
+          title: 'Posted',
+          text: 'Your service is now live on Hire Services for all users to view.',
         });
       }
       closeModal();
@@ -833,10 +843,50 @@ export function HireServicesView({
                   className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
                 >
                   {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>{editingService ? 'Save changes' : 'Post'}</span>
+                  <span>{editingService ? 'Save' : 'Post'}</span>
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Posted / Updated Pop-up Message */}
+      {popupMessage && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="service-popup-title"
+          aria-describedby="service-popup-desc"
+          onClick={() => setPopupMessage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+              <Check className="h-6 w-6" strokeWidth={2.5} />
+            </div>
+            <h3
+              id="service-popup-title"
+              className="font-display mt-3.5 text-lg font-bold text-slate-900"
+            >
+              {popupMessage.title}
+            </h3>
+            <p
+              id="service-popup-desc"
+              className="mt-1.5 text-xs leading-relaxed text-slate-600"
+            >
+              {popupMessage.text}
+            </p>
+            <button
+              type="button"
+              onClick={() => setPopupMessage(null)}
+              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+            >
+              OK
+            </button>
           </div>
         </div>
       )}
