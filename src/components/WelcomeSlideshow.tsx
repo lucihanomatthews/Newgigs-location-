@@ -108,26 +108,38 @@ export function WelcomeSlideshow({ onStartClose, onClose }: WelcomeSlideshowProp
         closing ? 'pointer-events-none scale-[1.03] opacity-0' : 'scale-100 opacity-100'
       }`}
     >
-      {/* Phase 1: Pure app name splash screen (visible alone for 5s, fades out smoothly) */}
+      {/* Phase 1: Pure app name splash screen (dissolves smoothly straight into the slideshow) */}
       <div
         aria-hidden={phase !== 'splash'}
-        className={`absolute inset-0 z-30 flex items-center justify-center bg-white transition-opacity duration-700 ease-out ${
+        className={`absolute inset-0 z-30 flex items-center justify-center bg-white transition-opacity duration-[1100ms] ease-out ${
           phase === 'splash' ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
-        <span className="font-display text-5xl font-extrabold tracking-tight text-black sm:text-6xl">
+        <span
+          className={`font-display text-5xl font-extrabold tracking-tight text-black transition-all duration-[1000ms] ease-out sm:text-6xl ${
+            phase === 'splash'
+              ? 'scale-100 opacity-100 blur-0'
+              : 'scale-125 opacity-0 blur-[6px]'
+          }`}
+        >
           Casually
         </span>
       </div>
 
-      {/* Phase 2: Sliding images (mounted underneath and cross-faded in smoothly) */}
+      {/* Phase 2: Sliding images (mounted underneath and gently settle in as the app name dissolves) */}
       <div
-        className={`relative h-full w-full overflow-hidden bg-slate-950 transition-opacity duration-700 ease-out ${
-          phase === 'slideshow' ? 'opacity-100' : 'pointer-events-none opacity-0'
+        className={`relative h-full w-full overflow-hidden bg-slate-950 transition-all duration-[1100ms] ease-out ${
+          phase === 'slideshow'
+            ? 'scale-100 opacity-100'
+            : 'pointer-events-none scale-[1.06] opacity-100'
         }`}
       >
         {/* Top close bar */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:px-6">
+        <div
+          className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top,0px))] transition-opacity delay-300 duration-700 ease-out sm:px-6 ${
+            phase === 'slideshow' ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
           <span className="font-display text-lg font-extrabold tracking-tight text-white drop-shadow">
             Casually
           </span>
