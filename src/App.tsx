@@ -3,6 +3,7 @@ import {
   Bell,
   BellOff,
   Briefcase,
+  Building2,
   ClipboardList,
   Eye,
   EyeOff,
@@ -27,6 +28,7 @@ import {
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
 import { HireServicesView } from './components/HireServicesView';
+import { BusinessView } from './components/BusinessView';
 import { GigsView } from './components/GigsView';
 import { VacanciesView } from './components/VacanciesView';
 import { SeekersView } from './components/SeekersView';
@@ -60,15 +62,14 @@ import {
   unlockAudioContext,
 } from './lib/sounds';
 
-type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'settings';
-type FilterableTab = Exclude<NavTab, 'settings'>;
+type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'business';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }> = [
   { id: 'seekers', label: 'Seekers', icon: Users },
   { id: 'vacancies', label: 'Vacancies', icon: ClipboardList },
   { id: 'gigs', label: 'GiGs', icon: Wrench },
   { id: 'services', label: 'Hire Services', icon: Briefcase },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'business', label: 'Business', icon: Building2 },
 ];
 
 export default function App() {
@@ -82,28 +83,33 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [showAddBusinessModal, setShowAddBusinessModal] = useState(false);
+  const [businessModalOpen, setBusinessModalOpen] = useState(false);
   const [showAddGigModal, setShowAddGigModal] = useState(false);
   const [gigModalOpen, setGigModalOpen] = useState(false);
   const [showAddVacancyModal, setShowAddVacancyModal] = useState(false);
   const [vacancyModalOpen, setVacancyModalOpen] = useState(false);
   const [showAddSeekerModal, setShowAddSeekerModal] = useState(false);
   const [seekerModalOpen, setSeekerModalOpen] = useState(false);
-  const [selectedTrades, setSelectedTrades] = useState<Record<FilterableTab, string>>({
+  const [selectedTrades, setSelectedTrades] = useState<Record<NavTab, string>>({
     seekers: 'All',
     vacancies: 'All',
     gigs: 'All',
     services: 'All',
+    business: 'All',
   });
   const [selectedLocations, setSelectedLocations] = useState<
-    Record<FilterableTab, LocationFilterValue>
+    Record<NavTab, LocationFilterValue>
   >({
     seekers: EMPTY_LOCATION_FILTER,
     vacancies: EMPTY_LOCATION_FILTER,
     gigs: EMPTY_LOCATION_FILTER,
     services: EMPTY_LOCATION_FILTER,
+    business: EMPTY_LOCATION_FILTER,
   });
   const [clickSoundOn, setClickSoundOn] = useState<boolean>(() => isClickSoundEnabled());
   const [bellSoundOn, setBellSoundOn] = useState<boolean>(() => isBellSoundEnabled());
@@ -115,7 +121,13 @@ export default function App() {
   } | null>(null);
   const [showIntro, setShowIntro] = useState(true);
   const [introClosing, setIntroClosing] = useState(false);
-  const anyModalOpen = serviceModalOpen || gigModalOpen || vacancyModalOpen || seekerModalOpen;
+  const anyModalOpen =
+    serviceModalOpen ||
+    businessModalOpen ||
+    gigModalOpen ||
+    vacancyModalOpen ||
+    seekerModalOpen ||
+    settingsOpen;
 
   usePresenceHeartbeat(user);
   const onlineUsers = useOnlineUsersMap(Boolean(user));
@@ -150,10 +162,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (anyModalOpen || activeTab === 'settings' || activeTab === null) {
+    if (anyModalOpen || activeTab === null) {
       setNotificationsOpen(false);
     }
   }, [anyModalOpen, activeTab]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [settingsOpen]);
 
   useEffect(() => {
     let active = true;
@@ -220,9 +241,12 @@ export default function App() {
       setAgreedToTerms(false);
       setMode('signup');
       setActiveTab(null);
+      setSettingsOpen(false);
       setSearchQuery('');
       setShowAddServiceModal(false);
       setServiceModalOpen(false);
+      setShowAddBusinessModal(false);
+      setBusinessModalOpen(false);
       setShowAddGigModal(false);
       setGigModalOpen(false);
       setShowAddVacancyModal(false);
@@ -236,12 +260,14 @@ export default function App() {
         vacancies: 'All',
         gigs: 'All',
         services: 'All',
+        business: 'All',
       });
       setSelectedLocations({
         seekers: EMPTY_LOCATION_FILTER,
         vacancies: EMPTY_LOCATION_FILTER,
         gigs: EMPTY_LOCATION_FILTER,
         services: EMPTY_LOCATION_FILTER,
+        business: EMPTY_LOCATION_FILTER,
       });
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
@@ -268,13 +294,15 @@ export default function App() {
         ? 'Search vacancies...'
         : activeTab === 'gigs'
           ? 'Search gigs...'
-          : 'Search hire services...';
+          : activeTab === 'business'
+            ? 'Search businesses...'
+            : 'Search hire services...';
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {user && activeTab !== null && activeTab !== 'settings' && !anyModalOpen && (
+      {user && activeTab !== null && !anyModalOpen && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-40 flex flex-col items-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -314,6 +342,7 @@ export default function App() {
               onClick={() => {
                 setNotificationsOpen(false);
                 if (activeTab === 'services') setShowAddServiceModal(true);
+                else if (activeTab === 'business') setShowAddBusinessModal(true);
                 else if (activeTab === 'gigs') setShowAddGigModal(true);
                 else if (activeTab === 'vacancies') setShowAddVacancyModal(true);
                 else if (activeTab === 'seekers') setShowAddSeekerModal(true);
@@ -321,20 +350,24 @@ export default function App() {
               aria-label={
                 activeTab === 'services'
                   ? 'Add service'
-                  : activeTab === 'gigs'
-                    ? 'Add GiG'
-                    : activeTab === 'vacancies'
-                      ? 'Add permanent vacancy'
-                      : 'Add seeker profile'
+                  : activeTab === 'business'
+                    ? 'Add business'
+                    : activeTab === 'gigs'
+                      ? 'Add GiG'
+                      : activeTab === 'vacancies'
+                        ? 'Add permanent vacancy'
+                        : 'Add seeker profile'
               }
               title={
                 activeTab === 'services'
                   ? 'Add service'
-                  : activeTab === 'gigs'
-                    ? 'Add GiG'
-                    : activeTab === 'vacancies'
-                      ? 'Add permanent vacancy'
-                      : 'Add seeker profile'
+                  : activeTab === 'business'
+                    ? 'Add business'
+                    : activeTab === 'gigs'
+                      ? 'Add GiG'
+                      : activeTab === 'vacancies'
+                        ? 'Add permanent vacancy'
+                        : 'Add seeker profile'
               }
               className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
             >
@@ -378,9 +411,37 @@ export default function App() {
                 }
                 resetKey={activeTab}
               />
-              <FeatureInfoButton featureId={activeTab} className="ml-auto" />
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                <FeatureInfoButton featureId={activeTab} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationsOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                  aria-label="Settings"
+                  title="Settings"
+                  className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-600 shadow-sm backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
+                >
+                  <Settings className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </button>
+              </div>
             </div>
           )}
+        </div>
+      )}
+
+      {user && activeTab === null && !anyModalOpen && (
+        <div className="pointer-events-none fixed top-4 right-4 z-40 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            title="Settings"
+            className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-md backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
+          >
+            <Settings className="h-4 w-4" strokeWidth={2.2} />
+          </button>
         </div>
       )}
 
@@ -390,6 +451,7 @@ export default function App() {
           (activeTab === 'seekers' ||
             activeTab === 'vacancies' ||
             activeTab === 'services' ||
+            activeTab === 'business' ||
             activeTab === 'gigs')
             ? 'items-start overflow-y-auto overflow-x-hidden'
             : 'items-center justify-center p-4'
@@ -447,6 +509,23 @@ export default function App() {
             userRatings={userRatings}
           />
         )}
+        {user && activeTab === 'business' && (
+          <BusinessView
+            user={user}
+            searchQuery={searchQuery}
+            selectedCategory={selectedTrades.business}
+            onClearCategory={() =>
+              setSelectedTrades((prev) => ({ ...prev, business: 'All' }))
+            }
+            locationFilter={selectedLocations.business}
+            createModalOpen={showAddBusinessModal}
+            onCloseCreateModal={() => setShowAddBusinessModal(false)}
+            onOpenCreateModal={() => setShowAddBusinessModal(true)}
+            onModalOpenChange={setBusinessModalOpen}
+            onlineUsers={onlineUsers}
+            userRatings={userRatings}
+          />
+        )}
         {user && activeTab === 'gigs' && (
           <GigsView
             user={user}
@@ -462,138 +541,6 @@ export default function App() {
             onModalOpenChange={setGigModalOpen}
             onlineUsers={onlineUsers}
           />
-        )}
-        {user && activeTab === 'settings' && (
-          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
-            <div className="flex items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-black">
-                  <Settings className="h-5 w-5" strokeWidth={2.2} />
-                </div>
-                <div className="min-w-0">
-                  <h1 className="font-display text-sm font-bold text-slate-900">Settings</h1>
-                  <p className="break-all text-[11px] text-slate-500">{user.email}</p>
-                </div>
-              </div>
-              <FeatureInfoButton featureId="settings" />
-            </div>
-
-            <div className="mt-4 space-y-2.5 border-b border-slate-100 pb-4">
-              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
-                Sound
-              </p>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={clickSoundOn}
-                data-no-global-click-sound="true"
-                onClick={() => {
-                  const next = !clickSoundOn;
-                  setClickSoundOn(next);
-                  setClickSoundEnabled(next);
-                  if (next) {
-                    unlockAudioContext();
-                    playClickSound(true);
-                  }
-                }}
-                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-700 shadow-xs">
-                    {clickSoundOn ? (
-                      <Volume2 className="h-4 w-4 text-emerald-700" />
-                    ) : (
-                      <VolumeX className="h-4 w-4 text-slate-400" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900">Click sound</p>
-                    <p className="text-[11px] leading-snug text-slate-500">
-                      Sound when tapping icons &amp; features
-                    </p>
-                  </div>
-                </div>
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors ${
-                    clickSoundOn ? 'bg-emerald-600' : 'bg-slate-300'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                      clickSoundOn ? 'translate-x-5' : 'translate-x-1'
-                    }`}
-                  />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={bellSoundOn}
-                data-no-global-click-sound="true"
-                onClick={() => {
-                  const next = !bellSoundOn;
-                  setBellSoundOn(next);
-                  setBellSoundEnabled(next);
-                  if (next) {
-                    unlockAudioContext();
-                    playBellSound(true);
-                  }
-                }}
-                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-700 shadow-xs">
-                    {bellSoundOn ? (
-                      <Bell className="h-4 w-4 text-emerald-700" />
-                    ) : (
-                      <BellOff className="h-4 w-4 text-slate-400" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900">Bell sound</p>
-                    <p className="text-[11px] leading-snug text-slate-500">
-                      Ring for messages, requests, GiGs, vacancies &amp; seekers
-                    </p>
-                  </div>
-                </div>
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors ${
-                    bellSoundOn ? 'bg-emerald-600' : 'bg-slate-300'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                      bellSoundOn ? 'translate-x-5' : 'translate-x-1'
-                    }`}
-                  />
-                </span>
-              </button>
-            </div>
-
-            {notice && (
-              <div className="mt-3 break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                {notice.text}
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleSignOut()}
-              className="mt-4 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
-            >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <LogOut className="h-4 w-4" />
-              )}
-              <span>Log out</span>
-            </button>
-          </div>
         )}
         {!user && (
             <div
@@ -737,6 +684,8 @@ export default function App() {
                   onClick={() => {
                     setShowAddServiceModal(false);
                     setServiceModalOpen(false);
+                    setShowAddBusinessModal(false);
+                    setBusinessModalOpen(false);
                     setShowAddGigModal(false);
                     setGigModalOpen(false);
                     setShowAddVacancyModal(false);
@@ -775,6 +724,162 @@ export default function App() {
             })}
           </div>
         </nav>
+      )}
+
+      {user && settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-modal-title"
+          onClick={() => setSettingsOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2.5 border-b border-slate-100 pb-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-black">
+                  <Settings className="h-5 w-5" strokeWidth={2.2} />
+                </div>
+                <div className="min-w-0">
+                  <h1 id="settings-modal-title" className="font-display text-sm font-bold text-slate-900">
+                    Settings
+                  </h1>
+                  <p className="break-all text-[11px] text-slate-500">{user.email}</p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <FeatureInfoButton featureId="settings" />
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  aria-label="Close settings"
+                  className="flex h-[30px] w-[30px] items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 hover:text-slate-900"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2.5 border-b border-slate-100 pb-4">
+              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                Sound
+              </p>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={clickSoundOn}
+                data-no-global-click-sound="true"
+                onClick={() => {
+                  const next = !clickSoundOn;
+                  setClickSoundOn(next);
+                  setClickSoundEnabled(next);
+                  if (next) {
+                    unlockAudioContext();
+                    playClickSound(true);
+                  }
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-700 shadow-xs">
+                    {clickSoundOn ? (
+                      <Volume2 className="h-4 w-4 text-emerald-700" />
+                    ) : (
+                      <VolumeX className="h-4 w-4 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">Click sound</p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Sound when tapping icons &amp; features
+                    </p>
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors ${
+                    clickSoundOn ? 'bg-emerald-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                      clickSoundOn ? 'translate-x-5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={bellSoundOn}
+                data-no-global-click-sound="true"
+                onClick={() => {
+                  const next = !bellSoundOn;
+                  setBellSoundOn(next);
+                  setBellSoundEnabled(next);
+                  if (next) {
+                    unlockAudioContext();
+                    playBellSound(true);
+                  }
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-700 shadow-xs">
+                    {bellSoundOn ? (
+                      <Bell className="h-4 w-4 text-emerald-700" />
+                    ) : (
+                      <BellOff className="h-4 w-4 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">Bell sound</p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Ring for messages, requests, GiGs, vacancies &amp; seekers
+                    </p>
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors ${
+                    bellSoundOn ? 'bg-emerald-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                      bellSoundOn ? 'translate-x-5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+
+            {notice && (
+              <div className="mt-3 break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {notice.text}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSignOut()}
+              className="mt-4 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
+            >
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
+              <span>Log out</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {user && <GigRequestPopup user={user} />}

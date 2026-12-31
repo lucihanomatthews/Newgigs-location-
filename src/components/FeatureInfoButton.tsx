@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Briefcase,
+  Building2,
   ClipboardList,
   Info,
   Settings,
@@ -9,7 +10,13 @@ import {
   X,
 } from 'lucide-react';
 
-export type FeatureInfoId = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'settings';
+export type FeatureInfoId =
+  | 'seekers'
+  | 'vacancies'
+  | 'gigs'
+  | 'services'
+  | 'business'
+  | 'settings';
 
 interface FeatureInfoEntry {
   title: string;
@@ -62,6 +69,17 @@ const FEATURE_INFO: Record<FeatureInfoId, FeatureInfoEntry> = {
       'Tap the + button in the search bar to list your own service.',
     ],
     icon: Briefcase,
+  },
+  business: {
+    title: 'Business',
+    description:
+      'Local companies and registered businesses showcasing their services, hours, and contact details.',
+    points: [
+      'A green dot shows when the business owner is currently online.',
+      'Filter by work trade, country, province, location, or area.',
+      'Tap the + button in the search bar to list your business.',
+    ],
+    icon: Building2,
   },
   settings: {
     title: 'Settings',

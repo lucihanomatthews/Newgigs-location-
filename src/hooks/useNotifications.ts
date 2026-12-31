@@ -7,14 +7,14 @@ import {
 } from '../lib/supabaseData';
 import { playBellSound } from '../lib/sounds';
 
-export type NotificationKind = 'request' | 'gig' | 'vacancy' | 'seeker' | 'message';
+export type NotificationKind = 'request' | 'gig' | 'vacancy' | 'seeker' | 'message' | 'business';
 
 export interface AppNotificationItem {
   id: string;
   kind: NotificationKind;
   title: string;
   subtitle: string;
-  targetTab: 'gigs' | 'vacancies' | 'seekers';
+  targetTab: 'gigs' | 'vacancies' | 'seekers' | 'business';
   createdAt: string;
   unread: boolean;
   seekerListingId?: string;
@@ -176,6 +176,20 @@ export function useNotifications(user: AppAuthUser | null) {
             title: seekerName,
             subtitle: meta || 'Joined looking for work',
             targetTab: 'seekers',
+            createdAt,
+            unread: true,
+          });
+        } else if (type === 'business') {
+          const businessTitle =
+            typeof raw.businessName === 'string' && raw.businessName.trim()
+              ? raw.businessName.trim()
+              : title || 'New business listed';
+          fresh.push({
+            id: `listing-business-${d.id}`,
+            kind: 'business',
+            title: businessTitle,
+            subtitle: meta || 'New business profile',
+            targetTab: 'business',
             createdAt,
             unread: true,
           });
