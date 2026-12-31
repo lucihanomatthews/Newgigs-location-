@@ -570,8 +570,7 @@ export default function App() {
             </button>
           </div>
         )}
-        {(!user || activeTab === null) &&
-          (!user ? (
+        {!user && (
             <div
               className={`w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px] transition-all duration-700 ease-out ${
                 introVisible
@@ -692,34 +691,7 @@ export default function App() {
                 </p>
               </form>
             </div>
-          ) : (
-            <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 text-center shadow-md backdrop-blur-[2px]">
-              <span className="font-display text-lg font-extrabold tracking-tight text-black">
-                Casually
-              </span>
-              <p className="mt-2 truncate text-xs text-slate-600">{user.email}</p>
-
-              {notice && (
-                <div className="mt-3 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700">
-                  {notice.text}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleSignOut()}
-                className="mt-4 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 transition hover:bg-slate-50 disabled:opacity-60"
-              >
-                {busy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <LogOut className="h-3.5 w-3.5" />
-                )}
-                <span>Sign out</span>
-              </button>
-            </div>
-          ))}
+        )}
       </main>
 
       {/* Bottom Menu Bar: shown only after successful signup or sign-in, hidden when adding/editing */}

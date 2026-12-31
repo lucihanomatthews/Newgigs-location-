@@ -220,6 +220,10 @@ export function GigsView({
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
+  const [waitingRequest, setWaitingRequest] = useState<{
+    gigId: string;
+    gigTitle: string;
+  } | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingGig !== null || applyingGig !== null;
@@ -245,6 +249,25 @@ export function GigsView({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [fullScreenLogo]);
+
+  useEffect(() => {
+    if (!waitingRequest) return;
+    const matching = requests.find(
+      (r) => r.gigId === waitingRequest.gigId && r.buyerId === user.uid
+    );
+    if (matching && (matching.status === 'approved' || matching.status === 'rejected')) {
+      setWaitingRequest(null);
+    }
+  }, [requests, waitingRequest, user.uid]);
+
+  useEffect(() => {
+    if (!waitingRequest) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setWaitingRequest(null);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [waitingRequest]);
 
   useEffect(() => {
     const colRef = collection(db, 'marketListings');
@@ -516,12 +539,10 @@ export function GigsView({
         createdAt: now,
         updatedAt: now,
       });
+      const gigId = applyingGig.id;
       const title = applyingGig.title;
       setApplyingGig(null);
-      setPopupMessage({
-        title: 'Applied',
-        text: `Your request for "${title}" was sent for review.`,
-      });
+      setWaitingRequest({ gigId, gigTitle: title });
     } catch (err: any) {
       setApplyError(err?.message || 'Could not send apply request.');
     } finally {
@@ -798,21 +819,33 @@ export function GigsView({
                           </button>
                         ) : (
                           <>
-                            <span
-                              className={`text-xs font-semibold ${
-                                myRequest.status === 'approved'
-                                  ? 'text-emerald-700'
-                                  : myRequest.status === 'rejected'
-                                    ? 'text-red-600'
-                                    : 'text-slate-600'
-                              }`}
-                            >
-                              {myRequest.status === 'approved'
-                                ? 'Application approved'
-                                : myRequest.status === 'rejected'
-                                  ? 'Application rejected'
-                                  : 'Application pending'}
-                            </span>
+                            {myRequest.status === 'pending' ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWaitingRequest({
+                                    gigId: gig.id,
+                                    gigTitle: gig.title,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 transition hover:text-emerald-700"
+                              >
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                                <span>Waiting for approval</span>
+                              </button>
+                            ) : (
+                              <span
+                                className={`text-xs font-semibold ${
+                                  myRequest.status === 'approved'
+                                    ? 'text-emerald-700'
+                                    : 'text-red-600'
+                                }`}
+                              >
+                                {myRequest.status === 'approved'
+                                  ? 'Application approved'
+                                  : 'Application rejected'}
+                              </span>
+                            )}
                             {myRequest.status === 'pending' && (
                               <button
                                 type="button"
@@ -1308,6 +1341,56 @@ export function GigsView({
                 />
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Waiting for GiG Owner Approval Overlay */}
+      {waitingRequest && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gig-waiting-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-md"
+        >
+          <div className="relative w-full max-w-xs rounded-2xl border border-slate-200 bg-white/95 p-6 text-center shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setWaitingRequest(null)}
+              aria-label="Hide waiting screen"
+              className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="mx-auto flex h-16 w-16 items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="h-14 w-14 animate-spin rounded-full border-4 border-emerald-200 border-t-emerald-600"
+              />
+            </div>
+
+            <h3
+              id="gig-waiting-title"
+              className="font-display mt-3 text-base font-bold text-slate-900"
+            >
+              Waiting for approval
+            </h3>
+            <p className="mt-1.5 break-words text-xs leading-relaxed text-slate-600">
+              Waiting for the GiG owner to accept or reject your request for{' '}
+              <span className="font-semibold text-slate-900">
+                {waitingRequest.gigTitle}
+              </span>
+              .
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setWaitingRequest(null)}
+              className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 active:scale-[0.98]"
+            >
+              Hide &amp; continue using app
+            </button>
           </div>
         </div>
       )}
