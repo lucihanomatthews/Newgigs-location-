@@ -549,19 +549,19 @@ export function GigsView({
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-3 pt-20 pb-8 sm:px-5">
+    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden px-3 pt-20 pb-8 sm:px-5">
       {/* Casual Simple GiG Types Filter Strip */}
       <div
         role="tablist"
         aria-label="Casual gig types"
-        className="mb-3 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="mb-3 flex w-full min-w-0 flex-wrap gap-1.5"
       >
         <button
           type="button"
           role="tab"
           aria-selected={selectedCategory === 'All'}
           onClick={() => setSelectedCategory('All')}
-          className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
+          className={`max-w-full rounded-lg px-2.5 py-1 text-left text-[11px] font-semibold leading-snug break-words transition ${
             selectedCategory === 'All'
               ? 'bg-slate-900 text-white shadow-sm'
               : 'border border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50'
@@ -578,7 +578,7 @@ export function GigsView({
               role="tab"
               aria-selected={active}
               onClick={() => setSelectedCategory(type)}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
+              className={`max-w-full rounded-lg px-2.5 py-1 text-left text-[11px] font-semibold leading-snug break-words transition ${
                 active
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'border border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50'
@@ -651,10 +651,10 @@ export function GigsView({
             return (
               <article
                 key={gig.id}
-                className="flex flex-col rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-sm backdrop-blur-md transition hover:shadow-md"
+                className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-sm backdrop-blur-md transition hover:shadow-md"
               >
-                <div className="flex items-start justify-between gap-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 items-start justify-between gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     {gig.logoUrl && !brokenLogoIds[gig.id] ? (
                       <button
                         type="button"
@@ -683,12 +683,12 @@ export function GigsView({
                         <Wrench className="h-4 w-4" strokeWidth={2} />
                       </div>
                     )}
-                    <div className="min-w-0">
-                      <h2 className="font-display truncate text-sm font-bold leading-snug text-slate-900">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="font-display break-words text-sm font-bold leading-snug text-slate-900">
                         {gig.title}
                       </h2>
                       {metaParts.length > 0 && (
-                        <p className="truncate text-[11px] text-slate-500">
+                        <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500">
                           {metaParts.join(' · ')}
                         </p>
                       )}
@@ -721,8 +721,8 @@ export function GigsView({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <p className="min-w-0 truncate text-xs font-semibold tabular-nums text-emerald-700">
+                <div className="mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  <p className="min-w-0 flex-1 break-words text-xs font-semibold tabular-nums text-emerald-700">
                     {gig.pay || '\u00A0'}
                   </p>
                   <button
@@ -746,57 +746,57 @@ export function GigsView({
                 </div>
 
                 {isExpanded && (
-                  <div className="mt-3 border-t border-slate-100 pt-3">
-                    <p className="whitespace-pre-line text-xs leading-relaxed text-slate-700">
+                  <div className="mt-3 min-w-0 border-t border-slate-100 pt-3">
+                    <p className="whitespace-pre-line break-words text-xs leading-relaxed text-slate-700">
                       {gig.description}
                     </p>
 
-                    <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs">
+                    <div className="mt-3 min-w-0 space-y-2 border-t border-slate-100 pt-3 text-xs">
                       <p className="font-semibold text-slate-900">Contact</p>
                       {gig.phone && (
                         <a
                           href={`tel:${gig.phone.replace(/[^\d+]/g, '')}`}
-                          className="flex items-center gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
+                          className="flex min-w-0 items-start gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
                         >
-                          <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{gig.phone}</span>
+                          <Phone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="min-w-0 break-words">{gig.phone}</span>
                         </a>
                       )}
                       {gig.email && (
                         <a
                           href={`mailto:${gig.email}`}
-                          className="flex items-center gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
+                          className="flex min-w-0 items-start gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
                         >
-                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{gig.email}</span>
+                          <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="min-w-0 break-all">{gig.email}</span>
                         </a>
                       )}
                       {gig.address && (
-                        <p className="flex items-center gap-2 text-slate-600">
-                          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{gig.address}</span>
+                        <p className="flex min-w-0 items-start gap-2 text-slate-600">
+                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="min-w-0 break-words">{gig.address}</span>
                         </p>
                       )}
                       {gig.hours && (
-                        <p className="flex items-center gap-2 tabular-nums text-slate-600">
-                          <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate">{gig.hours}</span>
+                        <p className="flex min-w-0 items-start gap-2 tabular-nums text-slate-600">
+                          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <span className="min-w-0 break-words">{gig.hours}</span>
                         </p>
                       )}
                       {gig.website && (
-                        <div className="flex items-center gap-2">
-                          <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <div className="flex min-w-0 items-start gap-2">
+                          <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
                           {safeWebsite ? (
                             <a
                               href={safeWebsite}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="truncate text-emerald-700 hover:underline"
+                              className="min-w-0 break-all text-emerald-700 hover:underline"
                             >
                               {gig.website.replace(/^https?:\/\//i, '')}
                             </a>
                           ) : (
-                            <span className="truncate text-slate-600">{gig.website}</span>
+                            <span className="min-w-0 break-all text-slate-600">{gig.website}</span>
                           )}
                         </div>
                       )}
@@ -864,12 +864,12 @@ export function GigsView({
                                 key={req.id}
                                 className="rounded-lg bg-slate-50 p-2.5 text-xs"
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="truncate font-semibold text-slate-900">
+                                <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-0.5">
+                                  <span className="min-w-0 flex-1 break-words font-semibold text-slate-900">
                                     {req.applicantName}
                                   </span>
                                   <span
-                                    className={`text-[11px] font-semibold ${
+                                    className={`shrink-0 text-[11px] font-semibold ${
                                       req.status === 'approved'
                                         ? 'text-emerald-700'
                                         : req.status === 'rejected'
@@ -887,7 +887,7 @@ export function GigsView({
                                 {req.applicantPhone && (
                                   <a
                                     href={`tel:${req.applicantPhone.replace(/[^\d+]/g, '')}`}
-                                    className="mt-1 block truncate tabular-nums text-[11px] text-slate-600 hover:underline"
+                                    className="mt-1 block break-words tabular-nums text-[11px] text-slate-600 hover:underline"
                                   >
                                     {req.applicantPhone}
                                   </a>
@@ -895,13 +895,13 @@ export function GigsView({
                                 {req.applicantEmail && (
                                   <a
                                     href={`mailto:${req.applicantEmail}`}
-                                    className="mt-0.5 block truncate text-[11px] text-slate-600 hover:underline"
+                                    className="mt-0.5 block break-all text-[11px] text-slate-600 hover:underline"
                                   >
                                     {req.applicantEmail}
                                   </a>
                                 )}
                                 {req.message && (
-                                  <p className="mt-1 text-[11px] leading-relaxed text-slate-700">
+                                  <p className="mt-1 break-words text-[11px] leading-relaxed text-slate-700">
                                     {req.message}
                                   </p>
                                 )}
@@ -949,9 +949,9 @@ export function GigsView({
           aria-labelledby="gig-modal-title"
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
-          <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
-              <h2 id="gig-modal-title" className="font-display truncate text-sm font-bold text-slate-900">
+          <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3">
+              <h2 id="gig-modal-title" className="font-display min-w-0 flex-1 break-words text-sm font-bold text-slate-900">
                 {editingGig ? 'Edit GiG' : 'Add GiG'}
               </h2>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -985,9 +985,13 @@ export function GigsView({
               </div>
             </div>
 
-            <form id="gig-listing-form" onSubmit={(e) => void handleSubmitGig(e)} className="space-y-4 p-5 pb-6">
+            <form
+              id="gig-listing-form"
+              onSubmit={(e) => void handleSubmitGig(e)}
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] sm:p-5"
+            >
               {formError && (
-                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                <div className="break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                   {formError}
                 </div>
               )}
@@ -1222,13 +1226,13 @@ export function GigsView({
           aria-labelledby="apply-gig-title"
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
-          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
-              <div className="min-w-0">
-                <h2 id="apply-gig-title" className="font-display truncate text-sm font-bold text-slate-900">
+          <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <h2 id="apply-gig-title" className="font-display break-words text-sm font-bold text-slate-900">
                   Apply to GiG
                 </h2>
-                <p className="truncate text-[11px] text-slate-500">{applyingGig.title}</p>
+                <p className="break-words text-[11px] leading-snug text-slate-500">{applyingGig.title}</p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
@@ -1256,9 +1260,13 @@ export function GigsView({
               </div>
             </div>
 
-            <form id="apply-gig-form" onSubmit={(e) => void handleSubmitApply(e)} className="space-y-3.5 p-5 pb-6">
+            <form
+              id="apply-gig-form"
+              onSubmit={(e) => void handleSubmitApply(e)}
+              className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overflow-x-hidden p-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] sm:p-5"
+            >
               {applyError && (
-                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                <div className="break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                   {applyError}
                 </div>
               )}
@@ -1377,7 +1385,7 @@ export function GigsView({
             onClick={(e) => e.stopPropagation()}
             className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
           />
-          <p className="mt-3 max-w-md truncate text-center text-sm font-medium text-white/90">
+          <p className="mt-3 max-w-[92vw] break-words text-center text-sm font-medium text-white/90 sm:max-w-md">
             {fullScreenLogo.title}
           </p>
         </div>
