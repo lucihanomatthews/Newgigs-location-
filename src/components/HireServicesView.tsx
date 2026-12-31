@@ -11,6 +11,8 @@ import {
   Pencil,
   Phone,
   Plus,
+  Save,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
@@ -68,6 +70,7 @@ interface HireServicesViewProps {
   createModalOpen: boolean;
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => ({
@@ -170,6 +173,7 @@ export function HireServicesView({
   createModalOpen,
   onCloseCreateModal,
   onOpenCreateModal,
+  onModalOpenChange,
 }: HireServicesViewProps) {
   const [services, setServices] = useState<HireServiceListing[]>([]);
   const [loading, setLoading] = useState(true);
@@ -189,6 +193,13 @@ export function HireServicesView({
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingService !== null;
+
+  useEffect(() => {
+    onModalOpenChange?.(modalVisible);
+    return () => {
+      if (modalVisible) onModalOpenChange?.(false);
+    };
+  }, [modalVisible, onModalOpenChange]);
 
   useEffect(() => {
     if (!popupMessage) return;
@@ -593,22 +604,43 @@ export function HireServicesView({
           aria-labelledby="service-modal-title"
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
-          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
-              <h2 id="service-modal-title" className="font-display text-base font-bold text-slate-900">
+          <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md">
+              <h2 id="service-modal-title" className="font-display truncate text-sm font-bold text-slate-900">
                 {editingService ? 'Edit service' : 'Add service'}
               </h2>
-              <button
-                type="button"
-                onClick={closeModal}
-                aria-label="Close"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="submit"
+                  form="hire-service-form"
+                  disabled={saving || uploadingLogo}
+                  aria-label={editingService ? 'Save service' : 'Post service'}
+                  title={editingService ? 'Save' : 'Post'}
+                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-600 px-3 text-[11px] font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-95 disabled:opacity-60"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : editingService ? (
+                    <Save className="h-3.5 w-3.5" strokeWidth={2.3} />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" strokeWidth={2.3} />
+                  )}
+                  <span>{editingService ? 'Save' : 'Post'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || uploadingLogo}
+                  onClick={closeModal}
+                  aria-label="Close"
+                  title="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200 hover:text-slate-900 disabled:opacity-60"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
+            <form id="hire-service-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5 pb-6">
               {formError && (
                 <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                   {formError}
@@ -828,24 +860,6 @@ export function HireServicesView({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  disabled={saving || uploadingLogo}
-                  onClick={closeModal}
-                  className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || uploadingLogo}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>{editingService ? 'Save' : 'Post'}</span>
-                </button>
-              </div>
             </form>
           </div>
         </div>

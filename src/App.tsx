@@ -45,6 +45,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
+  const [serviceModalOpen, setServiceModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -109,6 +110,7 @@ export default function App() {
       setActiveTab(null);
       setSearchQuery('');
       setShowAddServiceModal(false);
+      setServiceModalOpen(false);
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -138,7 +140,7 @@ export default function App() {
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {user && activeTab !== null && (
+      {user && activeTab !== null && !serviceModalOpen && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -193,6 +195,7 @@ export default function App() {
             createModalOpen={showAddServiceModal}
             onCloseCreateModal={() => setShowAddServiceModal(false)}
             onOpenCreateModal={() => setShowAddServiceModal(true)}
+            onModalOpenChange={setServiceModalOpen}
           />
         )}
         {(!user || activeTab === null) &&
@@ -341,8 +344,8 @@ export default function App() {
           ))}
       </main>
 
-      {/* Bottom Menu Bar: shown only after successful signup or sign-in */}
-      {user && (
+      {/* Bottom Menu Bar: shown only after successful signup or sign-in, hidden when adding/editing a service */}
+      {user && !serviceModalOpen && (
         <nav
           aria-label="Bottom navigation"
           className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
@@ -358,6 +361,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setShowAddServiceModal(false);
+                    setServiceModalOpen(false);
                     setActiveTab((prev) => (prev === item.id ? null : item.id));
                   }}
                   aria-current={active ? 'page' : undefined}
