@@ -6,6 +6,7 @@ import {
   EyeOff,
   Loader2,
   LogOut,
+  Search,
   User,
   Users,
   Wrench,
@@ -42,6 +43,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -104,6 +106,7 @@ export default function App() {
       setAgreedToTerms(false);
       setMode('signup');
       setActiveTab(null);
+      setSearchQuery('');
     } catch (err: any) {
       setNotice({ type: 'err', text: err?.message || 'Sign-out failed.' });
     } finally {
@@ -120,12 +123,49 @@ export default function App() {
     );
   }
 
+  const searchPlaceholder =
+    activeTab === 'seekers'
+      ? 'Search seekers...'
+      : activeTab === 'vacancies'
+        ? 'Search vacancies...'
+        : activeTab === 'gigs'
+          ? 'Search gigs...'
+          : activeTab === 'services'
+            ? 'Search services...'
+            : 'Search profile...';
+
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
+      {user && activeTab !== null && (
+        <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
+          <div className="pointer-events-auto relative w-full max-w-xl">
+            <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
+              className="h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pr-11 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute top-1/2 right-3 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4">
-        {activeTab === null &&
+        {(!user || activeTab === null) &&
           (!user ? (
             <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
               <form onSubmit={handleSubmit} className="space-y-2.5">
@@ -271,41 +311,43 @@ export default function App() {
           ))}
       </main>
 
-      {/* Bottom Menu Bar: Seekers, Vacancies, GiGs, Services, Profile — all black */}
-      <nav
-        aria-label="Bottom navigation"
-        className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
-      >
-        <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            const isGigs = item.id === 'gigs';
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab((prev) => (prev === item.id ? null : item.id))}
-                aria-current={active ? 'page' : undefined}
-                aria-label={item.label}
-                className="flex flex-col items-center justify-center gap-0.5 py-1 text-black transition active:scale-95"
-              >
-                <Icon
-                  className={isGigs ? 'h-7 w-7 text-black' : 'h-5 w-5 text-black'}
-                  strokeWidth={active ? 2.6 : 2}
-                />
-                <span
-                  className={`text-[10px] leading-tight text-black ${
-                    active ? 'font-bold' : 'font-medium'
-                  }`}
+      {/* Bottom Menu Bar: shown only after successful signup or sign-in */}
+      {user && (
+        <nav
+          aria-label="Bottom navigation"
+          className="relative z-40 shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom,0px)]"
+        >
+          <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              const isGigs = item.id === 'gigs';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab((prev) => (prev === item.id ? null : item.id))}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={item.label}
+                  className="flex flex-col items-center justify-center gap-0.5 py-1 text-black transition active:scale-95"
                 >
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+                  <Icon
+                    className={isGigs ? 'h-7 w-7 text-black' : 'h-5 w-5 text-black'}
+                    strokeWidth={active ? 2.6 : 2}
+                  />
+                  <span
+                    className={`text-[10px] leading-tight text-black ${
+                      active ? 'font-bold' : 'font-medium'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }
