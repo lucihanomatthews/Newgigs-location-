@@ -46,6 +46,7 @@ import { LegalTermsModal, type LegalTab } from './components/LegalTermsModal';
 import { HelpAboutModal } from './components/HelpAboutModal';
 import { ShareAppModal } from './components/ShareAppModal';
 import { NewUserOnboardingModal } from './components/NewUserOnboardingModal';
+import { LogoutShareReminderModal } from './components/LogoutShareReminderModal';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
@@ -162,6 +163,7 @@ export default function App() {
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
   const [helpAboutOpen, setHelpAboutOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [logoutReminderOpen, setLogoutReminderOpen] = useState(false);
   const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
   const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
@@ -735,6 +737,7 @@ export default function App() {
             onOpenCreateModal={() => setShowAddGigModal(true)}
             onModalOpenChange={setGigModalOpen}
             onlineUsers={onlineUsers}
+            userRatings={userRatings}
           />
         )}
         {!user && (
@@ -1218,7 +1221,7 @@ export default function App() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleSignOut()}
+              onClick={() => setLogoutReminderOpen(true)}
               className="mt-4 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
             >
               {busy ? (
@@ -1299,6 +1302,16 @@ export default function App() {
       <ShareAppModal
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
+      />
+
+      <LogoutShareReminderModal
+        open={logoutReminderOpen}
+        onClose={() => setLogoutReminderOpen(false)}
+        onShare={() => {
+          setSettingsOpen(false);
+          setShareModalOpen(true);
+        }}
+        onConfirmLogout={() => void handleSignOut()}
       />
 
       {user && (

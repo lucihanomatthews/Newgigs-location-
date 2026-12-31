@@ -30,6 +30,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
   type AppAuthUser,
@@ -63,6 +64,8 @@ import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
 import { GigPostMapModal } from './GigPostMapModal';
 import { GigPinPickerModal } from './GigPinPickerModal';
+import { ApplicantProfileModal } from './ApplicantProfileModal';
+import type { UserRatingsMap } from '../hooks/useUserRatings';
 import {
   buildLocationCandidates,
   geocodeLocationCandidate,
@@ -118,6 +121,7 @@ interface GigsViewProps {
   onOpenCreateModal: () => void;
   onModalOpenChange?: (open: boolean) => void;
   onlineUsers?: Record<string, boolean>;
+  userRatings?: UserRatingsMap;
 }
 
 const EMPTY_GIG_FORM = (defaults?: Partial<GigFormState>): GigFormState => ({
@@ -216,6 +220,7 @@ export function GigsView({
   onOpenCreateModal,
   onModalOpenChange,
   onlineUsers = {},
+  userRatings = {},
 }: GigsViewProps) {
   const userCurrency = useUserCurrency();
   const [gigs, setGigs] = useState<GigListing[]>([]);
@@ -225,6 +230,40 @@ export function GigsView({
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [decisionBusyId, setDecisionBusyId] = useState<string | null>(null);
+  const [inspectingRequest, setInspectingRequest] = useState<GigApplicationRequest | null>(null);
+  const [applicantSeekerListing, setApplicantSeekerListing] = useState<any | null>(null);
+  const [applicantServiceListing, setApplicantServiceListing] = useState<any | null>(null);
+  const [loadingApplicantProfile, setLoadingApplicantProfile] = useState(false);
+
+  const handleInspectApplicant = async (req: GigApplicationRequest) => {
+    setInspectingRequest(req);
+    setApplicantSeekerListing(null);
+    setApplicantServiceListing(null);
+    setLoadingApplicantProfile(true);
+    try {
+      const [seekerSnap, serviceSnap] = await Promise.all([
+        getDocs(collection(db, 'seekers')),
+        getDocs(collection(db, 'services')),
+      ]);
+      let foundSeeker = null;
+      seekerSnap.forEach((d) => {
+        const data = d.data();
+        if (data.userId === req.buyerId || data.user_id === req.buyerId) {
+          foundSeeker = { id: d.id, ...data };
+        }
+      });
+      let foundService = null;
+      serviceSnap.forEach((d) => {
+        const data = d.data();
+        if (data.userId === req.buyerId || data.user_id === req.buyerId) {
+          foundService = { id: d.id, ...data };
+        }
+      });
+      setApplicantSeekerListing(foundSeeker);
+      setApplicantServiceListing(foundService);
+    } catch {}
+    setLoadingApplicantProfile(false);
+  };
   const [editingGig, setEditingGig] = useState<GigListing | null>(null);
   const [applyingGig, setApplyingGig] = useState<GigListing | null>(null);
   const [applyName, setApplyName] = useState(user.displayName || '');
@@ -1363,28 +1402,38 @@ export function GigsView({
                                     {req.message}
                                   </p>
                                 )}
-                                {req.status === 'pending' && (
-                                  <div className="mt-2 flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={decisionBusyId === req.id}
-                                      onClick={() => void handleOwnerDecision(req, 'approved')}
-                                      className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                                    >
-                                      <Check className="h-3 w-3" />
-                                      <span>Approve</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={decisionBusyId === req.id}
-                                      onClick={() => void handleOwnerDecision(req, 'rejected')}
-                                      className="inline-flex h-7 items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
-                                    >
-                                      <XCircle className="h-3 w-3" />
-                                      <span>Reject</span>
-                                    </button>
-                                  </div>
-                                )}
+                                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleInspectApplicant(req)}
+                                    className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-900"
+                                  >
+                                    <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                                    <span>View Listing &amp; Profile</span>
+                                  </button>
+                                  {req.status === 'pending' && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={decisionBusyId === req.id}
+                                        onClick={() => void handleOwnerDecision(req, 'approved')}
+                                        className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                                      >
+                                        <Check className="h-3 w-3" />
+                                        <span>Approve</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={decisionBusyId === req.id}
+                                        onClick={() => void handleOwnerDecision(req, 'rejected')}
+                                        className="inline-flex h-7 items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
+                                      >
+                                        <XCircle className="h-3 w-3" />
+                                        <span>Reject</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
                               </li>
                             ))}
                           </ul>
@@ -2003,6 +2052,24 @@ export function GigsView({
         onConfirm={(coords) => {
           setForm((prev) => ({ ...prev, lat: coords.lat, lng: coords.lng }));
           setPinPickerOpen(false);
+        }}
+      />
+
+      <ApplicantProfileModal
+        inspectingRequest={inspectingRequest}
+        applicantSeekerListing={applicantSeekerListing}
+        applicantServiceListing={applicantServiceListing}
+        loadingApplicantProfile={loadingApplicantProfile}
+        decisionBusyId={decisionBusyId}
+        userRatings={userRatings}
+        onClose={() => setInspectingRequest(null)}
+        onApprove={(req) => {
+          setInspectingRequest(null);
+          void handleOwnerDecision(req, 'approved');
+        }}
+        onReject={(req) => {
+          setInspectingRequest(null);
+          void handleOwnerDecision(req, 'rejected');
         }}
       />
 

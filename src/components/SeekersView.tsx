@@ -699,18 +699,34 @@ export function SeekersView({
                           {metaParts.join(' · ')}
                         </p>
                       )}
-                      {seeker.userId && userRatings[seeker.userId] && (
+                      {seeker.userId && userRatings[seeker.userId] ? (
                         <div
                           aria-label={`Rated ${userRatings[seeker.userId].avg} out of 5 stars from ${userRatings[seeker.userId].count} review${userRatings[seeker.userId].count > 1 ? 's' : ''}`}
-                          className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                          className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 border border-amber-200/80 shadow-2xs"
                         >
-                          <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
-                          <span className="tabular-nums">
+                          <div className="flex items-center gap-0.5">
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <Star
+                                key={s}
+                                className={`h-3 w-3 ${
+                                  s <= Math.round(userRatings[seeker.userId].avg)
+                                    ? 'fill-amber-400 text-amber-400'
+                                    : 'text-amber-200'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="tabular-nums font-bold">
                             {userRatings[seeker.userId].avg.toFixed(1)}
                           </span>
                           <span className="font-normal text-amber-700/80 tabular-nums">
-                            ({userRatings[seeker.userId].count})
+                            ({userRatings[seeker.userId].count} {userRatings[seeker.userId].count === 1 ? 'rating' : 'ratings'})
                           </span>
+                        </div>
+                      ) : (
+                        <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                          <Star className="h-2.5 w-2.5 text-slate-400" />
+                          <span>No ratings yet</span>
                         </div>
                       )}
                     </div>
