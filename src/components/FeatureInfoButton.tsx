@@ -84,11 +84,12 @@ const FEATURE_INFO: Record<FeatureInfoId, FeatureInfoEntry> = {
   settings: {
     title: 'Settings',
     description:
-      'Manage your account details, sound preferences, privacy & safety policies, Help & About guide, and sign-out controls.',
+      'Manage your account details, sound preferences, privacy & safety policies, social share link, Help & About guide, and sign-out controls.',
     points: [
       'Turn the click sound and notification bell ring sound on or off.',
       'Currency automatically matches your country and cannot be changed.',
       'Review Casually Terms & Conditions and Privacy Policy protecting profile photos and personal information.',
+      'Share Casually with an exact join link across WhatsApp, Facebook, X, LinkedIn, Telegram, Instagram, TikTok, SMS, and Email.',
       'Open Help & About Casually for a complete guide explaining every feature in the app.',
       'Use Log out to safely sign out and mark your profile offline.',
     ],

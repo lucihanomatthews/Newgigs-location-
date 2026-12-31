@@ -135,11 +135,12 @@ const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'settings_currency',
-    title: 'Settings, Sounds & Automatic Currency',
-    summary: 'Control click & bell sounds and view your automatic local currency.',
+    title: 'Settings, Share Link, Sounds & Currency',
+    summary: 'Control sounds, share your exact join link, and view your automatic local currency.',
     icon: Coins,
     details: [
       'Open the Settings icon next to the info button to turn click sounds and notification bell sounds on or off.',
+      'Use Share Casually in Settings to copy or share the exact join link across all social media platforms—friends opening the link are directed straight to join.',
       'Casually automatically detects your country and displays currency throughout the app in your local currency. Currency is locked and cannot be changed manually.',
       'Use Log out inside Settings to safely end your session and mark your account offline.',
     ],

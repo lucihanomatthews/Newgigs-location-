@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   Settings,
+  Share2,
   ShieldCheck,
   Users,
   Volume2,
@@ -42,6 +43,7 @@ import { SeekersView } from './components/SeekersView';
 import { GigRequestPopup } from './components/GigRequestPopup';
 import { LegalTermsModal, type LegalTab } from './components/LegalTermsModal';
 import { HelpAboutModal } from './components/HelpAboutModal';
+import { ShareAppModal } from './components/ShareAppModal';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
@@ -86,7 +88,20 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
   { id: 'business', label: 'Business', icon: Building2 },
 ];
 
+function isDirectJoinLink(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const cleanPath = window.location.pathname.replace(/\/+$/, '');
+    if (cleanPath === '/join') return true;
+    const params = new URLSearchParams(window.location.search);
+    return params.has('join') || params.has('invite');
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
+  const [invitedToJoin] = useState<boolean>(() => isDirectJoinLink());
   const userCurrency = useUserCurrency();
   const [user, setUser] = useState<AppAuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -134,12 +149,13 @@ export default function App() {
     peerId?: string;
     peerName?: string;
   } | null>(null);
-  const [showIntro, setShowIntro] = useState(true);
+  const [showIntro, setShowIntro] = useState(() => !isDirectJoinLink());
   const [introClosing, setIntroClosing] = useState(false);
   const [welcomeBackOpen, setWelcomeBackOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
   const [helpAboutOpen, setHelpAboutOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
   const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
@@ -193,13 +209,13 @@ export default function App() {
   useEffect(() => {
     if (!settingsOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !helpAboutOpen && !legalModalOpen) {
+      if (e.key === 'Escape' && !helpAboutOpen && !legalModalOpen && !shareModalOpen) {
         setSettingsOpen(false);
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [settingsOpen, helpAboutOpen, legalModalOpen]);
+  }, [settingsOpen, helpAboutOpen, legalModalOpen, shareModalOpen]);
 
   useEffect(() => {
     let active = true;
@@ -401,6 +417,7 @@ export default function App() {
       setActiveTab(null);
       setSettingsOpen(false);
       setHelpAboutOpen(false);
+      setShareModalOpen(false);
       setSearchQuery('');
       setShowAddServiceModal(false);
       setServiceModalOpen(false);
@@ -718,6 +735,12 @@ export default function App() {
                 <h1 className="font-display text-center text-sm font-bold tracking-tight text-slate-700">
                   {mode === 'signup' ? 'Create account' : 'Sign in'}
                 </h1>
+
+                {invitedToJoin && mode === 'signup' && (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-center text-[11px] font-medium text-emerald-800">
+                    Invited to join Casually — create your account below.
+                  </div>
+                )}
 
                 <input
                   type="email"
@@ -1113,6 +1136,34 @@ export default function App() {
 
             <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
               <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                Share App
+              </p>
+              <button
+                type="button"
+                onClick={() => setShareModalOpen(true)}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-emerald-700 shadow-xs">
+                    <Share2 className="h-4 w-4" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">
+                      Share Casually
+                    </p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Share exact join link to all social media platforms
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 text-[11px] font-semibold text-emerald-700">
+                  Share
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
+              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
                 Help &amp; About
               </p>
               <button
@@ -1224,6 +1275,11 @@ export default function App() {
         }}
         countryName={userCurrency.countryName}
         currencyLabel={`${userCurrency.currencyName} (${userCurrency.currencyCode})`}
+      />
+
+      <ShareAppModal
+        open={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
       />
 
       {showIntro && (

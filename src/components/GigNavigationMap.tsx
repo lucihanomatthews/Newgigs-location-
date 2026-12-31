@@ -14,6 +14,7 @@ import {
   ListOrdered,
   Loader2,
   LocateFixed,
+  Lock,
   MapPin,
   Minus,
   Navigation,
@@ -22,6 +23,7 @@ import {
   RotateCcw,
   RotateCw,
   Star,
+  Unlock,
   Volume2,
   VolumeX,
   X,
@@ -542,7 +544,9 @@ export function GigNavigationMap({
   const stepFocusMarkerRef = useRef<L.CircleMarker | null>(null);
   const fittedRef = useRef(false);
   const hasLocalGpsRef = useRef(false);
+  const ownerCustomPinRef = useRef(false);
   const lastRoutedFromRef = useRef<LatLng | null>(null);
+  const lastRoutedToRef = useRef<LatLng | null>(null);
   const spokenStartRef = useRef(false);
   const spokenArrivedRef = useRef(false);
   const lastSpokenStepInstructionRef = useRef<string>('');
@@ -567,6 +571,9 @@ export function GigNavigationMap({
       ? { lat: request.seekerLat, lng: request.seekerLng }
       : null
   );
+  const [destLocked, setDestLocked] = useState<boolean>(Boolean(request.ownerDestLocked));
+  const destLockedRef = useRef<boolean>(Boolean(request.ownerDestLocked));
+  const [lockingDest, setLockingDest] = useState(false);
   const [geocoding, setGeocoding] = useState(true);
   const [geoStatus, setGeoStatus] = useState<string>('Locating exact GPS & road route…');
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -651,6 +658,12 @@ export function GigNavigationMap({
     return () => window.removeEventListener('keydown', handleKey);
   }, [onClose, showRatingModal, showCancelModal]);
 
+  useEffect(() => {
+    const locked = Boolean(request.ownerDestLocked);
+    destLockedRef.current = locked;
+    setDestLocked(locked);
+  }, [request.ownerDestLocked]);
+
   // Sync live remote coordinates pushed by the other party via Supabase realtime
   useEffect(() => {
     if (role === 'seeker' && hasLocalGpsRef.current) return;
@@ -663,7 +676,13 @@ export function GigNavigationMap({
   }, [request.seekerLat, request.seekerLng, role]);
 
   useEffect(() => {
-    if (role === 'owner' && hasLocalGpsRef.current) return;
+    if (
+      role === 'owner' &&
+      (hasLocalGpsRef.current || ownerCustomPinRef.current) &&
+      !request.ownerDestLocked
+    ) {
+      return;
+    }
     if (
       typeof request.ownerLat === 'number' &&
       typeof request.ownerLng === 'number'
@@ -671,11 +690,14 @@ export function GigNavigationMap({
       setDestCoords({ lat: request.ownerLat, lng: request.ownerLng });
       setGeocoding(false);
     }
-  }, [request.ownerLat, request.ownerLng, role]);
+  }, [request.ownerLat, request.ownerLng, request.ownerDestLocked, role]);
 
   // Geocode GiG owner's address using free OpenStreetMap Nominatim + Photon (if live owner GPS isn't available yet)
   useEffect(() => {
-    if (typeof request.ownerLat === 'number' && typeof request.ownerLng === 'number') {
+    if (
+      destLocked ||
+      (typeof request.ownerLat === 'number' && typeof request.ownerLng === 'number')
+    ) {
       setGeocoding(false);
       return;
     }
@@ -716,7 +738,7 @@ export function GigNavigationMap({
       active = false;
       controller.abort();
     };
-  }, [request.gigAddress, request.gigLocation, request.ownerLat, request.ownerLng]);
+  }, [request.gigAddress, request.gigLocation, request.ownerLat, request.ownerLng, destLocked]);
 
   const applyGpsPosition = useCallback(
     (pos: GeolocationPosition) => {
@@ -728,12 +750,17 @@ export function GigNavigationMap({
       setGpsError(null);
       setGpsLocating(false);
 
-      if (role === 'seeker') {
-        setSeekerCoords(next);
-        setGeoStatus('Navigating from your exact location');
-      } else {
+      if (role === 'owner') {
+        // When destination is locked (or owner manually placed pin), keep GiG destination fixed
+        if (destLockedRef.current || ownerCustomPinRef.current) {
+          setGeocoding(false);
+          return;
+        }
         setDestCoords(next);
         setGeocoding(false);
+      } else {
+        setSeekerCoords(next);
+        setGeoStatus('Navigating from your exact location');
       }
 
       const now = Date.now();
@@ -843,6 +870,7 @@ export function GigNavigationMap({
       stepFocusMarkerRef.current = null;
       fittedRef.current = false;
       lastRoutedFromRef.current = null;
+      lastRoutedToRef.current = null;
     };
   }, []);
 
@@ -852,16 +880,57 @@ export function GigNavigationMap({
     if (!map) return;
 
     if (destCoords) {
+      const canDragDest = role === 'owner' && !destLocked;
+      const destPopup = `<strong>${escapeHtml(request.gigTitle)}</strong><br/>${escapeHtml(
+        destinationText || 'GiG destination'
+      )}${
+        destLocked
+          ? '<br/><span style="color:#047857;font-weight:600;">Locked destination</span>'
+          : role === 'owner'
+            ? '<br/><span style="color:#475569;">Drag pin or tap Lock destination</span>'
+            : ''
+      }`;
+      const destIcon = makeDivIcon(destLocked ? '#047857' : '#059669', 'G');
+
       if (!destMarkerRef.current) {
-        destMarkerRef.current = L.marker([destCoords.lat, destCoords.lng], {
-          icon: makeDivIcon('#059669', 'G'),
+        const marker = L.marker([destCoords.lat, destCoords.lng], {
+          icon: destIcon,
+          draggable: canDragDest,
         })
-          .bindPopup(
-            `<strong>${escapeHtml(request.gigTitle)}</strong><br/>${escapeHtml(destinationText || 'GiG destination')}`
-          )
+          .bindPopup(destPopup)
           .addTo(map);
+
+        marker.on('dragend', () => {
+          if (destLockedRef.current || role !== 'owner') {
+            marker.setLatLng([destCoords.lat, destCoords.lng]);
+            return;
+          }
+          const pos = marker.getLatLng();
+          const nextPin: LatLng = { lat: pos.lat, lng: pos.lng };
+          ownerCustomPinRef.current = true;
+          setDestCoords(nextPin);
+          lastRoutedToRef.current = null;
+          void setDoc(
+            doc(db, 'marketRequests', request.id),
+            {
+              ownerLat: nextPin.lat,
+              ownerLng: nextPin.lng,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          ).catch(() => {});
+        });
+
+        destMarkerRef.current = marker;
       } else {
         destMarkerRef.current.setLatLng([destCoords.lat, destCoords.lng]);
+        destMarkerRef.current.setIcon(destIcon);
+        destMarkerRef.current.setPopupContent(destPopup);
+        if (canDragDest) {
+          destMarkerRef.current.dragging?.enable();
+        } else {
+          destMarkerRef.current.dragging?.disable();
+        }
       }
     }
 
@@ -891,12 +960,18 @@ export function GigNavigationMap({
         announceArrived();
       }
 
-      // Refresh road route when first available, retried manually, or after moving >= 20m
+      // Refresh road route when first available, retried manually, destination adjusted, or after moving >= 20m
       const prevFrom = lastRoutedFromRef.current;
-      const shouldReroute = !prevFrom || haversineKm(prevFrom, seekerCoords) >= 0.02;
+      const prevTo = lastRoutedToRef.current;
+      const shouldReroute =
+        !prevFrom ||
+        !prevTo ||
+        haversineKm(prevFrom, seekerCoords) >= 0.02 ||
+        haversineKm(prevTo, destCoords) >= 0.015;
 
       if (shouldReroute) {
         lastRoutedFromRef.current = seekerCoords;
+        lastRoutedToRef.current = destCoords;
         const controller = new AbortController();
         setRoutingNow(true);
         void fetchOsrmRoute(seekerCoords, destCoords, controller.signal).then((res) => {
@@ -1035,8 +1110,10 @@ export function GigNavigationMap({
     }
   }, [
     destCoords,
+    destLocked,
     seekerCoords,
     destinationText,
+    request.id,
     request.gigTitle,
     request.applicantName,
     role,
@@ -1104,7 +1181,60 @@ export function GigNavigationMap({
 
   const handleRetryRoadRoute = () => {
     lastRoutedFromRef.current = null;
+    lastRoutedToRef.current = null;
     setRouteAttemptKey((prev) => prev + 1);
+  };
+
+  const handleToggleLockDestination = async () => {
+    if (role !== 'owner') return;
+    const nextLocked = !destLocked;
+    setLockingDest(true);
+    try {
+      const now = new Date().toISOString();
+      if (nextLocked) {
+        let coordsToLock = destCoords;
+        if (!coordsToLock && navigator.geolocation) {
+          coordsToLock = await new Promise<LatLng | null>((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) =>
+                resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+              () => resolve(null),
+              { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+            );
+          });
+          if (coordsToLock) {
+            setDestCoords(coordsToLock);
+          }
+        }
+        destLockedRef.current = true;
+        setDestLocked(true);
+        await setDoc(
+          doc(db, 'marketRequests', request.id),
+          {
+            ...(coordsToLock
+              ? { ownerLat: coordsToLock.lat, ownerLng: coordsToLock.lng }
+              : {}),
+            ownerDestLocked: true,
+            ownerDestLockedAt: now,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      } else {
+        destLockedRef.current = false;
+        setDestLocked(false);
+        await setDoc(
+          doc(db, 'marketRequests', request.id),
+          {
+            ownerDestLocked: false,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      }
+    } finally {
+      setLockingDest(false);
+    }
   };
 
   const handleFocusStep = (step: RoadDirectionStep) => {
@@ -1392,6 +1522,13 @@ export function GigNavigationMap({
                     : 'Waiting for exact GPS'}
               </span>
 
+              {destLocked && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  <Lock className="h-2.5 w-2.5" strokeWidth={2.4} />
+                  <span>Destination locked</span>
+                </span>
+              )}
+
               {!seekerCoords && role === 'seeker' && (
                 <button
                   type="button"
@@ -1590,6 +1727,57 @@ export function GigNavigationMap({
               </button>
             </div>
           </div>
+
+          {role === 'owner' && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <div
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                    destLocked
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-amber-100 text-amber-700'
+                  }`}
+                >
+                  {destLocked ? (
+                    <Lock className="h-3.5 w-3.5" strokeWidth={2.3} />
+                  ) : (
+                    <Unlock className="h-3.5 w-3.5" strokeWidth={2.3} />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-slate-900">
+                    {destLocked
+                      ? 'GiG destination position locked'
+                      : 'GiG destination position unlocked'}
+                  </p>
+                  <p className="text-[10px] leading-snug text-slate-500">
+                    {destLocked
+                      ? 'Pin stays fixed on the map even if you move'
+                      : 'Drag pin if needed, then lock so it will not move'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={lockingDest}
+                onClick={() => void handleToggleLockDestination()}
+                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold transition disabled:opacity-60 ${
+                  destLocked
+                    ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                }`}
+              >
+                {lockingDest ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : destLocked ? (
+                  <Unlock className="h-3 w-3" />
+                ) : (
+                  <Lock className="h-3 w-3" />
+                )}
+                <span>{destLocked ? 'Unlock' : 'Lock'}</span>
+              </button>
+            </div>
+          )}
 
           {role === 'seeker' && !seekerDoneBanner && !navStarted && (
             <button

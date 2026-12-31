@@ -46,6 +46,8 @@ export interface GigApplicationRequest {
   seekerLng?: number;
   ownerLat?: number;
   ownerLng?: number;
+  ownerDestLocked?: boolean;
+  ownerDestLockedAt?: string;
   gigCompleted?: boolean;
   gigListingRemoved?: boolean;
   ownerRemovalDecision?: 'removed' | 'kept' | '';
@@ -104,6 +106,8 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
     seekerLng: typeof raw.seekerLng === 'number' && Number.isFinite(raw.seekerLng) ? raw.seekerLng : undefined,
     ownerLat: typeof raw.ownerLat === 'number' && Number.isFinite(raw.ownerLat) ? raw.ownerLat : undefined,
     ownerLng: typeof raw.ownerLng === 'number' && Number.isFinite(raw.ownerLng) ? raw.ownerLng : undefined,
+    ownerDestLocked: Boolean(raw.ownerDestLocked),
+    ownerDestLockedAt: typeof raw.ownerDestLockedAt === 'string' ? raw.ownerDestLockedAt : undefined,
     gigCompleted: Boolean(raw.gigCompleted),
     gigListingRemoved: Boolean(raw.gigListingRemoved),
     ownerRemovalDecision:
