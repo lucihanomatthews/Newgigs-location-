@@ -343,6 +343,69 @@ app.get('/api/places-suggest', async (req, res) => {
   return res.json({ suggestions });
 });
 
+const countryIpCache = new Map<string, { ts: number; countryCode: string | null }>();
+const COUNTRY_CACHE_TTL_MS = 30 * 60 * 1000;
+
+function isPrivateOrLoopbackIp(ip: string): boolean {
+  const clean = ip.replace(/^::ffff:/, '').trim();
+  if (!clean) return true;
+  if (clean === '::1' || clean === '127.0.0.1' || clean === 'localhost') return true;
+  if (clean.startsWith('10.') || clean.startsWith('192.168.') || clean.startsWith('169.254.')) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return true;
+  if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+  return false;
+}
+
+app.get('/api/user-country', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+
+  const headerCountry = [
+    req.get('x-appengine-country'),
+    req.get('cf-ipcountry'),
+    req.get('x-vercel-ip-country'),
+    req.get('x-country-code'),
+  ]
+    .map((v) => (typeof v === 'string' ? v.trim().toUpperCase() : ''))
+    .find((v) => /^[A-Z]{2}$/.test(v) && v !== 'XX' && v !== 'ZZ');
+
+  if (headerCountry) {
+    return res.json({ countryCode: headerCountry });
+  }
+
+  const forwarded = String(req.get('x-forwarded-for') || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const candidateIp =
+    forwarded.find((ip) => !isPrivateOrLoopbackIp(ip)) ||
+    (typeof req.socket?.remoteAddress === 'string' ? req.socket.remoteAddress : '');
+
+  const cleanIp = candidateIp.replace(/^::ffff:/, '').trim();
+  if (!cleanIp || isPrivateOrLoopbackIp(cleanIp)) {
+    return res.json({ countryCode: null });
+  }
+
+  const cached = countryIpCache.get(cleanIp);
+  if (cached && Date.now() - cached.ts < COUNTRY_CACHE_TTL_MS) {
+    return res.json({ countryCode: cached.countryCode });
+  }
+
+  const data = await fetchJsonWithTimeout(
+    `https://get.geojs.io/v1/ip/country/${encodeURIComponent(cleanIp)}.json`,
+    { Accept: 'application/json' },
+    2500
+  );
+  const rawCode = typeof data?.country === 'string' ? data.country.trim().toUpperCase() : '';
+  const countryCode = /^[A-Z]{2}$/.test(rawCode) && rawCode !== 'XX' ? rawCode : null;
+
+  if (countryIpCache.size > 500) {
+    const firstKey = countryIpCache.keys().next().value;
+    if (firstKey) countryIpCache.delete(firstKey);
+  }
+  countryIpCache.set(cleanIp, { ts: Date.now(), countryCode });
+  return res.json({ countryCode });
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

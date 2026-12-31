@@ -19,6 +19,9 @@ import {
   type AppAuthUser,
 } from '../lib/supabaseData';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
+import { formatCurrencyText, toNormalizedUsdValue } from '../lib/currency';
+import { useUserCurrency } from '../hooks/useUserCurrency';
+import { isRecordSafe } from '../lib/privacyAndSafety';
 
 interface VacancyHighlight {
   id: string;
@@ -27,6 +30,7 @@ interface VacancyHighlight {
   category: string;
   location: string;
   salary: string;
+  currencyCode?: string;
   timestampMs: number;
   createdAt?: string;
   isNewSinceLastVisit: boolean;
@@ -39,6 +43,7 @@ interface HighPayGigHighlight {
   category: string;
   location: string;
   pay: string;
+  currencyCode?: string;
   payAmount: number;
   timestampMs: number;
   createdAt?: string;
@@ -78,18 +83,6 @@ function readPreviousVisitMs(uid: string): number | null {
   }
 }
 
-function extractNumericPay(payStr: string): number {
-  const cleaned = payStr.replace(/,/g, '').trim();
-  if (!cleaned) return 0;
-  const matches = cleaned.match(/\d+(?:\.\d+)?/g);
-  if (!matches || matches.length === 0) return 0;
-  const numbers = matches
-    .map((m) => parseFloat(m))
-    .filter((n) => Number.isFinite(n) && n > 0);
-  if (numbers.length === 0) return 0;
-  return Math.max(...numbers);
-}
-
 function formatRelativeTime(iso?: string): string {
   if (!iso) return 'Recent';
   const ts = new Date(iso).getTime();
@@ -122,6 +115,7 @@ export function WelcomeBackPopup({
   onClose,
   onNavigateTab,
 }: WelcomeBackPopupProps) {
+  const userCurrency = useUserCurrency();
   const [loading, setLoading] = useState(true);
   const [listingsDocs, setListingsDocs] = useState<Array<{ id: string; raw: any }>>([]);
   const [ownServiceName, setOwnServiceName] = useState('');
@@ -266,6 +260,7 @@ export function WelcomeBackPopup({
     let ownListingName = '';
 
     for (const { id, raw } of listingsDocs) {
+      if (!isRecordSafe(raw)) continue;
       const type = typeof raw.type === 'string' ? raw.type : '';
       const ownerId =
         typeof raw.userId === 'string'
@@ -329,6 +324,7 @@ export function WelcomeBackPopup({
               : typeof raw.pay === 'string'
                 ? raw.pay.trim()
                 : '',
+          currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined,
           timestampMs,
           createdAt: iso || undefined,
           isNewSinceLastVisit,
@@ -343,6 +339,8 @@ export function WelcomeBackPopup({
         if (!title && !description) continue;
 
         const pay = typeof raw.pay === 'string' ? raw.pay.trim() : '';
+        const rawCurrencyCode =
+          typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined;
         gigs.push({
           id,
           title: title || 'GiG',
@@ -350,7 +348,8 @@ export function WelcomeBackPopup({
           category: typeof raw.category === 'string' ? raw.category.trim() : '',
           location: typeof raw.location === 'string' ? raw.location.trim() : '',
           pay,
-          payAmount: extractNumericPay(pay),
+          currencyCode: rawCurrencyCode,
+          payAmount: toNormalizedUsdValue(pay, rawCurrencyCode),
           timestampMs,
           createdAt: iso || undefined,
           isNewSinceLastVisit,
@@ -382,9 +381,11 @@ export function WelcomeBackPopup({
       highPayGigs: gigs.slice(0, 3),
       totalNewVacancies: newVacancyCount > 0 ? newVacancyCount : vacancies.length,
       totalAvailableGigs: gigs.length,
-      topGigPayLabel: topGig?.pay || '',
+      topGigPayLabel: topGig?.pay
+        ? formatCurrencyText(topGig.pay, userCurrency, topGig.currencyCode)
+        : '',
     };
-  }, [listingsDocs, ownServiceName, ownUserDocName, user.displayName, user.email, user.uid]);
+  }, [listingsDocs, ownServiceName, ownUserDocName, user.displayName, user.email, user.uid, userCurrency]);
 
   if (!open) return null;
 
@@ -572,7 +573,9 @@ export function WelcomeBackPopup({
                         <div className="flex shrink-0 items-center gap-2">
                           <div className="text-right">
                             <p className="text-xs font-extrabold tabular-nums text-emerald-700">
-                              {gig.pay || 'Open'}
+                              {gig.pay
+                                ? formatCurrencyText(gig.pay, userCurrency, gig.currencyCode)
+                                : 'Open'}
                             </p>
                             <p className="mt-0.5 text-[10px] text-slate-400">
                               {formatRelativeTime(gig.createdAt)}
@@ -654,7 +657,9 @@ export function WelcomeBackPopup({
                         <div className="flex shrink-0 items-center gap-2">
                           <div className="text-right">
                             <p className="text-xs font-bold tabular-nums text-emerald-700">
-                              {vac.salary || 'Permanent'}
+                              {vac.salary
+                                ? formatCurrencyText(vac.salary, userCurrency, vac.currencyCode)
+                                : 'Permanent'}
                             </p>
                             <p className="mt-0.5 text-[10px] text-slate-400">
                               {formatRelativeTime(vac.createdAt)}

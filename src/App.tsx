@@ -8,10 +8,12 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Lock,
   LogOut,
   Plus,
   Search,
   Settings,
+  ShieldCheck,
   Users,
   Volume2,
   VolumeX,
@@ -19,7 +21,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  db,
+  doc,
+  getDoc,
   onAuthStateChanged,
+  setDoc,
   signInWithEmailPassword,
   signInWithGoogleOAuth,
   signOutUser,
@@ -33,6 +39,8 @@ import { GigsView } from './components/GigsView';
 import { VacanciesView } from './components/VacanciesView';
 import { SeekersView } from './components/SeekersView';
 import { GigRequestPopup } from './components/GigRequestPopup';
+import { LegalTermsModal, type LegalTab } from './components/LegalTermsModal';
+import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
   EMPTY_LOCATION_FILTER,
@@ -77,6 +85,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ 
 ];
 
 export default function App() {
+  const userCurrency = useUserCurrency();
   const [user, setUser] = useState<AppAuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [mode, setMode] = useState<'signup' | 'signin'>('signup');
@@ -126,6 +135,10 @@ export default function App() {
   const [showIntro, setShowIntro] = useState(true);
   const [introClosing, setIntroClosing] = useState(false);
   const [welcomeBackOpen, setWelcomeBackOpen] = useState(false);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
+  const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
+  const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
   const justSignedUpRef = useRef(false);
   const anyModalOpen =
@@ -199,8 +212,89 @@ export default function App() {
     };
   }, []);
 
+  // Verify that every signed-in user/service/business has agreed to current Terms & Privacy
   useEffect(() => {
-    if (!user || showIntro || anyModalOpen) return;
+    if (!user?.uid) {
+      setTermsRequiredForUser(false);
+      return;
+    }
+    const uid = user.uid;
+    const localKey = `casually_terms_accepted_${uid}`;
+    const pendingFlagKey = 'casually_pending_terms_accept';
+    let active = true;
+
+    const persistAcceptance = async () => {
+      const now = new Date().toISOString();
+      try {
+        window.localStorage.setItem(localKey, now);
+      } catch {
+        // Ignore storage errors
+      }
+      await setDoc(
+        doc(db, 'users', uid),
+        {
+          email: user.email,
+          termsAcceptedAt: now,
+          privacyAcceptedAt: now,
+          termsVersion: '2026-01',
+        },
+        { merge: true }
+      ).catch(() => {});
+    };
+
+    let hasPendingAgreement = false;
+    try {
+      if (window.sessionStorage.getItem(pendingFlagKey) === '1') {
+        window.sessionStorage.removeItem(pendingFlagKey);
+        hasPendingAgreement = true;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    if (hasPendingAgreement) {
+      setTermsRequiredForUser(false);
+      void persistAcceptance();
+      return;
+    }
+
+    let hasLocal = false;
+    try {
+      hasLocal = Boolean(window.localStorage.getItem(localKey));
+    } catch {
+      hasLocal = false;
+    }
+
+    if (hasLocal) {
+      setTermsRequiredForUser(false);
+      return;
+    }
+
+    getDoc(doc(db, 'users', uid))
+      .then((snap) => {
+        if (!active) return;
+        const data = snap.exists() ? snap.data() : null;
+        if (data?.termsAcceptedAt) {
+          try {
+            window.localStorage.setItem(localKey, String(data.termsAcceptedAt));
+          } catch {}
+          setTermsRequiredForUser(false);
+        } else {
+          setTermsRequiredForUser(true);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setTermsRequiredForUser(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, user?.email]);
+
+  useEffect(() => {
+    if (!user || showIntro || anyModalOpen || termsRequiredForUser) return;
     if (welcomeShownForUidRef.current === user.uid) return;
     welcomeShownForUidRef.current = user.uid;
     if (justSignedUpRef.current) {
@@ -209,18 +303,31 @@ export default function App() {
       return;
     }
     setWelcomeBackOpen(true);
-  }, [user, showIntro, anyModalOpen]);
+  }, [user, showIntro, anyModalOpen, termsRequiredForUser]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === 'signup' && !agreedToTerms) {
+      setNotice({
+        type: 'err',
+        text: 'Please agree to the Terms and Conditions and Privacy Policy to create an account.',
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
       if (mode === 'signup') {
         justSignedUpRef.current = true;
+        try {
+          window.sessionStorage.setItem('casually_pending_terms_accept', '1');
+        } catch {}
         const res = await signUpWithEmailPassword(null, email, password);
         if (res.alreadyRegistered) {
           justSignedUpRef.current = false;
+          try {
+            window.sessionStorage.removeItem('casually_pending_terms_accept');
+          } catch {}
           setNotice({ type: 'err', text: 'Email already registered. Sign in instead.' });
         } else if (res.needsEmailConfirmation) {
           justSignedUpRef.current = false;
@@ -236,6 +343,9 @@ export default function App() {
       }
     } catch (err: any) {
       justSignedUpRef.current = false;
+      try {
+        window.sessionStorage.removeItem('casually_pending_terms_accept');
+      } catch {}
       setNotice({ type: 'err', text: err?.message || 'Authentication failed.' });
     } finally {
       setBusy(false);
@@ -243,11 +353,26 @@ export default function App() {
   };
 
   const handleGoogle = async () => {
+    if (mode === 'signup' && !agreedToTerms) {
+      setNotice({
+        type: 'err',
+        text: 'Please tick the Terms and Conditions and Privacy Policy checkbox before signing up with Google.',
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
+      if (agreedToTerms) {
+        try {
+          window.sessionStorage.setItem('casually_pending_terms_accept', '1');
+        } catch {}
+      }
       await signInWithGoogleOAuth();
     } catch (err: any) {
+      try {
+        window.sessionStorage.removeItem('casually_pending_terms_accept');
+      } catch {}
       setNotice({ type: 'err', text: err?.message || 'Google sign-in failed.' });
     } finally {
       setBusy(false);
@@ -640,22 +765,49 @@ export default function App() {
                 )}
 
                 {mode === 'signup' && (
-                  <label className="flex cursor-pointer items-start gap-2 pt-1 text-[11px] text-slate-600 select-none">
-                    <input
-                      type="checkbox"
-                      required
-                      checked={agreedToTerms}
-                      onChange={(e) => setAgreedToTerms(e.target.checked)}
-                      className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                    />
-                    <span>
-                      I agree to the{' '}
-                      <span className="font-semibold text-emerald-700 underline">
-                        Terms and Conditions
-                      </span>{' '}
-                      and Privacy Policy
-                    </span>
-                  </label>
+                  <div className="space-y-1.5 pt-1">
+                    <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-600 select-none">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={agreedToTerms}
+                        onChange={(e) => setAgreedToTerms(e.target.checked)}
+                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span className="leading-snug">
+                        As a user, service, or business, I agree to the{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setLegalModalTab('terms');
+                            setLegalModalOpen(true);
+                          }}
+                          className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                        >
+                          Terms &amp; Conditions
+                        </button>{' '}
+                        and{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setLegalModalTab('privacy');
+                            setLegalModalOpen(true);
+                          }}
+                          className="font-semibold text-emerald-700 underline hover:text-emerald-800"
+                        >
+                          Privacy Policy
+                        </button>
+                      </span>
+                    </label>
+                    <p className="flex items-start gap-1.5 text-[10px] leading-snug text-slate-500">
+                      <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+                      <span>
+                        Profile face photos &amp; private info are protected. Explicit content &amp; scams are blocked.
+                      </span>
+                    </p>
+                  </div>
                 )}
 
                 <button
@@ -891,6 +1043,67 @@ export default function App() {
               </button>
             </div>
 
+            <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
+              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                Region &amp; Currency
+              </p>
+              <div
+                aria-label={`Currency locked to ${userCurrency.currencyName} (${userCurrency.currencyCode}) for ${userCurrency.countryName}`}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-xs font-bold text-emerald-700 shadow-xs">
+                    {userCurrency.symbol}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">
+                      {userCurrency.currencyName} ({userCurrency.currencyCode})
+                    </p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Automatic for {userCurrency.countryName} · Locked
+                    </p>
+                  </div>
+                </div>
+                <div
+                  title="Currency is automatically set from your country and cannot be changed"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-200/70 text-slate-500"
+                >
+                  <Lock className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
+              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                Privacy &amp; Safety
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalModalTab('privacy');
+                  setLegalModalOpen(true);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-left transition hover:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-emerald-700 shadow-xs">
+                    <ShieldCheck className="h-4 w-4" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">
+                      Terms, Conditions &amp; Privacy Policy
+                    </p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Face photo privacy, scam &amp; explicit content rules
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 text-[11px] font-semibold text-emerald-700">
+                  View
+                </span>
+              </button>
+            </div>
+
             {notice && (
               <div className="mt-3 break-words rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                 {notice.text}
@@ -924,6 +1137,46 @@ export default function App() {
       )}
 
       {user && <GigRequestPopup user={user} />}
+
+      <LegalTermsModal
+        open={legalModalOpen || (Boolean(user) && !showIntro && termsRequiredForUser)}
+        initialTab={legalModalTab}
+        requireAgreement={Boolean(user) && !showIntro && termsRequiredForUser}
+        savingAgreement={savingTermsAgreement}
+        onClose={() => setLegalModalOpen(false)}
+        onAgree={
+          !user || termsRequiredForUser
+            ? async () => {
+                if (!user) {
+                  setAgreedToTerms(true);
+                  setLegalModalOpen(false);
+                  return;
+                }
+                setSavingTermsAgreement(true);
+                const now = new Date().toISOString();
+                try {
+                  try {
+                    window.localStorage.setItem(`casually_terms_accepted_${user.uid}`, now);
+                  } catch {}
+                  await setDoc(
+                    doc(db, 'users', user.uid),
+                    {
+                      email: user.email,
+                      termsAcceptedAt: now,
+                      privacyAcceptedAt: now,
+                      termsVersion: '2026-01',
+                    },
+                    { merge: true }
+                  );
+                  setTermsRequiredForUser(false);
+                  setLegalModalOpen(false);
+                } finally {
+                  setSavingTermsAgreement(false);
+                }
+              }
+            : undefined
+        }
+      />
 
       {showIntro && (
         <WelcomeSlideshow

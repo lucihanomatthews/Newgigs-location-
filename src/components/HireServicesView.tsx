@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Flag,
   Globe,
   Loader2,
   Mail,
@@ -14,6 +15,7 @@ import {
   Plus,
   Save,
   Send,
+  ShieldCheck,
   Star,
   Trash2,
   X,
@@ -37,6 +39,21 @@ import {
 } from './LocationFilterDropdown';
 import type { UserRatingsMap } from '../hooks/useUserRatings';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
+import {
+  formatCurrencyText,
+  formatUserInputWithCurrency,
+} from '../lib/currency';
+import { useUserCurrency } from '../hooks/useUserCurrency';
+import {
+  checkContentSafety,
+  checkWebsiteSafety,
+  getReportedListingIds,
+  isRecordSafe,
+  maskSensitivePrivateText,
+  normalizeSafeWebsiteHref,
+} from '../lib/privacyAndSafety';
+import { ProtectedImage } from './ProtectedImage';
+import { SafetyReportModal } from './SafetyReportModal';
 
 export interface HireServiceListing {
   id: string;
@@ -46,6 +63,7 @@ export interface HireServiceListing {
   category: string;
   location: string;
   rate: string;
+  currencyCode?: string;
   description: string;
   phone: string;
   email: string;
@@ -102,21 +120,6 @@ const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => (
   logoUrl: defaults?.logoUrl || '',
 });
 
-function normalizeWebsiteHref(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 function compressServiceLogo(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -124,7 +127,7 @@ function compressServiceLogo(file: File): Promise<string> {
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       const img = new Image();
-      img.onerror = () => resolve(result);
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
         const maxSize = 640;
         let { width, height } = img;
@@ -142,7 +145,7 @@ function compressServiceLogo(file: File): Promise<string> {
         canvas.height = Math.max(1, height);
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(result);
+          reject(new Error('Could not process the selected image.'));
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -157,6 +160,7 @@ function compressServiceLogo(file: File): Promise<string> {
 function mapDocToService(id: string, raw: any): HireServiceListing | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.status === 'draft' || raw.isPosted === false) return null;
+  if (!isRecordSafe(raw)) return null;
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   const description = typeof raw.description === 'string' ? raw.description.trim() : '';
   if (!title && !description) return null;
@@ -168,6 +172,7 @@ function mapDocToService(id: string, raw: any): HireServiceListing | null {
     category: typeof raw.category === 'string' ? raw.category : '',
     location: typeof raw.location === 'string' ? raw.location : '',
     rate: typeof raw.rate === 'string' ? raw.rate : '',
+    currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined,
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
     email: typeof raw.email === 'string' ? raw.email : '',
@@ -194,6 +199,7 @@ export function HireServicesView({
   onlineUsers = {},
   userRatings = {},
 }: HireServicesViewProps) {
+  const userCurrency = useUserCurrency();
   const [services, setServices] = useState<HireServiceListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -206,6 +212,14 @@ export function HireServicesView({
   });
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [reportedIds, setReportedIds] = useState<Set<string>>(() =>
+    getReportedListingIds(user.uid)
+  );
+  const [reportTarget, setReportTarget] = useState<{
+    listingId: string;
+    listingType: 'service';
+    listingTitle: string;
+  } | null>(null);
   const [fullScreenLogo, setFullScreenLogo] = useState<{ url: string; title: string } | null>(null);
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -214,6 +228,13 @@ export function HireServicesView({
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingService !== null;
+
+  useEffect(() => {
+    setReportedIds(getReportedListingIds(user.uid));
+    const onHiddenUpdated = () => setReportedIds(getReportedListingIds(user.uid));
+    window.addEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+    return () => window.removeEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+  }, [user.uid]);
 
   useEffect(() => {
     if (!fullScreenLogo) return;
@@ -302,6 +323,7 @@ export function HireServicesView({
       : [];
 
     return services.filter((s) => {
+      if (reportedIds.has(s.id)) return false;
       if (cat) {
         const haystack = [s.category, s.title, s.description].join(' ').toLowerCase();
         const matchesCategory =
@@ -318,7 +340,7 @@ export function HireServicesView({
         .toLowerCase()
         .includes(q);
     });
-  }, [services, searchQuery, selectedCategory, locationFilter]);
+  }, [services, searchQuery, selectedCategory, locationFilter, reportedIds]);
 
   const closeModal = () => {
     setEditingService(null);
@@ -384,6 +406,26 @@ export function HireServicesView({
       setFormError('Please provide at least a phone number or contact email.');
       return;
     }
+    const contentCheck = checkContentSafety(
+      cleanTitle,
+      cleanDescription,
+      form.businessName,
+      form.category,
+      form.location,
+      form.rate,
+      form.hours,
+      form.phone,
+      form.email
+    );
+    if (!contentCheck.safe) {
+      setFormError(contentCheck.reason || 'Content violates Casually safety guidelines.');
+      return;
+    }
+    const webCheck = checkWebsiteSafety(form.website);
+    if (!webCheck.safe) {
+      setFormError(webCheck.reason || 'Website link is not allowed.');
+      return;
+    }
 
     setSaving(true);
     setFormError(null);
@@ -396,7 +438,8 @@ export function HireServicesView({
         businessName: form.businessName.trim(),
         category: form.category.trim(),
         location: form.location.trim(),
-        rate: form.rate.trim(),
+        rate: formatUserInputWithCurrency(form.rate, userCurrency),
+        currencyCode: userCurrency.currencyCode,
         description: cleanDescription,
         phone: form.phone.trim(),
         email: form.email.trim(),
@@ -534,7 +577,7 @@ export function HireServicesView({
             const isOwner = service.userId === user.uid;
             const isExpanded = Boolean(expandedIds[service.id]);
             const metaParts = [service.businessName, service.category, service.location].filter(Boolean);
-            const safeWebsite = normalizeWebsiteHref(service.website);
+            const safeWebsite = normalizeSafeWebsiteHref(service.website);
 
             return (
               <article
@@ -554,17 +597,15 @@ export function HireServicesView({
                             })
                           }
                           aria-label={`View ${service.businessName || service.title} logo full screen`}
-                          title="View logo"
+                          title="View protected logo"
                           className="h-10 w-10 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
                         >
-                          <img
+                          <ProtectedImage
                             src={service.logoUrl}
                             alt={service.businessName || service.title}
-                            referrerPolicy="no-referrer"
                             onError={() =>
                               setBrokenLogoIds((prev) => ({ ...prev, [service.id]: true }))
                             }
-                            className="h-full w-full object-cover"
                           />
                         </button>
                       ) : (
@@ -634,7 +675,7 @@ export function HireServicesView({
 
                 <div className="mt-2.5 flex items-center justify-between gap-2">
                   <p className="min-w-0 truncate text-xs font-semibold tabular-nums text-emerald-700">
-                    {service.rate || '\u00A0'}
+                    {formatCurrencyText(service.rate, userCurrency, service.currencyCode) || '\u00A0'}
                   </p>
                   <button
                     type="button"
@@ -659,7 +700,7 @@ export function HireServicesView({
                 {isExpanded && (
                   <div className="mt-3 border-t border-slate-100 pt-3">
                     <p className="whitespace-pre-line text-xs leading-relaxed text-slate-700">
-                      {service.description}
+                      {maskSensitivePrivateText(service.description)}
                     </p>
 
                     <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs">
@@ -706,6 +747,25 @@ export function HireServicesView({
                         </div>
                       )}
                     </div>
+
+                    {!isOwner && (
+                      <div className="mt-3 flex justify-end border-t border-slate-100 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReportTarget({
+                              listingId: service.id,
+                              listingType: 'service',
+                              listingTitle: service.businessName || service.title,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 transition hover:text-rose-600"
+                        >
+                          <Flag className="h-3 w-3" />
+                          <span>Report</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </article>
@@ -785,7 +845,7 @@ export function HireServicesView({
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-slate-900">Service picture logo</p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    Shown on your listing for all users.
+                    Metadata-stripped and protected against unauthorized saving.
                   </p>
                   <input
                     ref={logoInputRef}
@@ -888,7 +948,7 @@ export function HireServicesView({
                     type="text"
                     value={form.rate}
                     onChange={(e) => setForm((prev) => ({ ...prev, rate: e.target.value }))}
-                    placeholder="e.g. R350 / hr or Free quote"
+                    placeholder={`e.g. ${userCurrency.sampleHourlyRate} or Free quote`}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
@@ -1013,14 +1073,15 @@ export function HireServicesView({
         </div>
       )}
 
-      {/* Full-Screen Service Logo Viewer */}
+      {/* Full-Screen Protected Service Logo Viewer */}
       {fullScreenLogo && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`${fullScreenLogo.title} logo`}
           onClick={() => setFullScreenLogo(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
         >
           <button
             type="button"
@@ -1030,18 +1091,35 @@ export function HireServicesView({
           >
             <X className="h-5 w-5" />
           </button>
-          <img
+          <ProtectedImage
             src={fullScreenLogo.url}
             alt={fullScreenLogo.title}
-            referrerPolicy="no-referrer"
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
+            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
           />
           <p className="mt-3 max-w-md truncate text-center text-sm font-medium text-white/90">
             {fullScreenLogo.title}
           </p>
+          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Protected photo · Unauthorized saving restricted</span>
+          </span>
         </div>
       )}
+
+      <SafetyReportModal
+        target={reportTarget}
+        reporterId={user.uid}
+        onClose={() => setReportTarget(null)}
+        onReported={(id) => {
+          setReportedIds((prev) => new Set(prev).add(id));
+          setPopupMessage({
+            title: 'Listing Removed',
+            text: 'Thank you. This listing has been reported and removed from your view.',
+          });
+        }}
+      />
     </div>
   );
 }

@@ -26,6 +26,14 @@ import {
   type AppAuthUser,
 } from '../lib/supabaseData';
 import { uploadProfilePictureToStorage } from '../lib/supabase';
+import {
+  checkContentSafety,
+  checkWebsiteSafety,
+  isRecordSafe,
+  maskSensitivePrivateText,
+  normalizeSafeWebsiteHref,
+} from '../lib/privacyAndSafety';
+import { ProtectedImage } from './ProtectedImage';
 
 export interface BusinessProfileData {
   businessName: string;
@@ -69,21 +77,6 @@ const DEFAULT_PROFILE = (email: string): BusinessProfileData => ({
   contactPrivate: false,
 });
 
-function normalizeWebsiteHref(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 function readProfileFromDoc(data: any, fallbackEmail = ''): BusinessProfileData {
   const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
   return {
@@ -121,7 +114,7 @@ function compressCoverImage(file: File): Promise<string> {
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       const img = new Image();
-      img.onerror = () => resolve(result);
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
         const maxWidth = 1280;
         const maxHeight = 640;
@@ -139,7 +132,7 @@ function compressCoverImage(file: File): Promise<string> {
         canvas.height = Math.max(1, height);
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(result);
+          reject(new Error('Could not process the selected image.'));
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -205,7 +198,14 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
       snap.docs.forEach((d) => {
         if (d.id === user.uid) return;
         const p = readProfileFromDoc(d.data(), '');
-        if (hasAnyBusinessInfo(p)) {
+        const safe = isRecordSafe({
+          title: p.businessName,
+          businessName: p.businessName,
+          category: p.category,
+          description: p.description,
+          website: p.website,
+        });
+        if (safe && hasAnyBusinessInfo(p)) {
           list.push({ uid: d.id, profile: p });
         }
       });
@@ -226,6 +226,31 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
   const hideContactForViewer = !isOwnerView && activeProfile.contactPrivate;
 
   const persistProfile = async (next: BusinessProfileData, successMessage?: string) => {
+    const contentCheck = checkContentSafety(
+      next.businessName,
+      next.category,
+      next.location,
+      next.description,
+      next.contactEmail,
+      next.phone,
+      next.address,
+      next.hours
+    );
+    if (!contentCheck.safe) {
+      setFeedback({
+        type: 'err',
+        text: contentCheck.reason || 'Content violates Casually safety guidelines.',
+      });
+      return false;
+    }
+    const webCheck = checkWebsiteSafety(next.website);
+    if (!webCheck.safe) {
+      setFeedback({
+        type: 'err',
+        text: webCheck.reason || 'Website link is not allowed.',
+      });
+      return false;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -344,7 +369,7 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
 
   const displayName = activeProfile.businessName || (viewingOther ? 'Business profile' : user.displayName || 'Your business');
   const displayMeta = [activeProfile.category, activeProfile.location].filter(Boolean);
-  const safeWebsite = normalizeWebsiteHref(activeProfile.website);
+  const safeWebsite = normalizeSafeWebsiteHref(activeProfile.website);
   const hasContactDetails = Boolean(
     activeProfile.phone ||
       activeProfile.contactEmail ||
@@ -402,12 +427,10 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
         {/* Backcover Banner */}
         <div className="relative h-48 w-full overflow-hidden bg-slate-900 sm:h-60">
           {showCoverImage ? (
-            <img
+            <ProtectedImage
               src={coverImageUrl}
               alt={`${displayName} backcover`}
-              referrerPolicy="no-referrer"
               onError={() => setCoverBroken(true)}
-              className="h-full w-full object-cover"
             />
           ) : (
             <div
@@ -491,12 +514,10 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
             <div className="flex min-w-0 items-end gap-3.5">
               <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-white/95 text-slate-900 shadow-md sm:h-16 sm:w-16">
                 {showLogoImage ? (
-                  <img
+                  <ProtectedImage
                     src={activeProfile.logoUrl}
                     alt={`${displayName} logo`}
-                    referrerPolicy="no-referrer"
                     onError={() => setLogoBroken(true)}
-                    className="h-full w-full object-cover"
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center">
@@ -820,7 +841,7 @@ export function BusinessProfileView({ user, busy, onSignOut }: BusinessProfileVi
 
                 {activeProfile.description ? (
                   <p className="mt-2.5 max-w-prose whitespace-pre-line text-sm leading-relaxed text-slate-700">
-                    {activeProfile.description}
+                    {maskSensitivePrivateText(activeProfile.description)}
                   </p>
                 ) : (
                   <p className="mt-2.5 text-sm text-slate-400">

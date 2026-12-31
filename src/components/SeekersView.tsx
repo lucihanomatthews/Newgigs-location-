@@ -5,8 +5,10 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Flag,
   Globe,
   Loader2,
+  Lock,
   Mail,
   MessageSquare,
   Pencil,
@@ -14,8 +16,10 @@ import {
   Plus,
   Save,
   Send,
+  ShieldCheck,
   Star,
   Trash2,
+  Unlock,
   Users,
   X,
 } from 'lucide-react';
@@ -43,6 +47,18 @@ import {
   mapDocToDirectMessage,
 } from './SeekerInboxModal';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
+import { formatCurrencyText, formatUserInputWithCurrency } from '../lib/currency';
+import { useUserCurrency } from '../hooks/useUserCurrency';
+import {
+  checkContentSafety,
+  checkWebsiteSafety,
+  getReportedListingIds,
+  isRecordSafe,
+  maskSensitivePrivateText,
+  normalizeSafeWebsiteHref,
+} from '../lib/privacyAndSafety';
+import { ProtectedImage } from './ProtectedImage';
+import { SafetyReportModal } from './SafetyReportModal';
 
 export type SeekerGoal = 'gigs' | 'employment' | 'both';
 
@@ -56,12 +72,14 @@ export interface SeekerListing {
   location: string;
   address: string;
   expectedRate: string;
+  currencyCode?: string;
   description: string;
   phone: string;
   email: string;
   hours: string;
   website: string;
   logoUrl?: string;
+  photoPrivate?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -80,6 +98,7 @@ interface SeekerFormState {
   hours: string;
   website: string;
   logoUrl: string;
+  photoPrivate: boolean;
 }
 
 interface SeekersViewProps {
@@ -116,27 +135,13 @@ const EMPTY_FORM = (defaults?: Partial<SeekerFormState>): SeekerFormState => ({
   hours: defaults?.hours || '',
   website: defaults?.website || '',
   logoUrl: defaults?.logoUrl || '',
+  photoPrivate: Boolean(defaults?.photoPrivate),
 });
 
 function formatGoalLabel(goal: SeekerGoal): string {
   if (goal === 'gigs') return 'Looking for GiGs';
   if (goal === 'employment') return 'Looking for employment';
   return 'Looking for GiGs & employment';
-}
-
-function normalizeWebsiteHref(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 function compressPhoto(file: File): Promise<string> {
@@ -146,7 +151,7 @@ function compressPhoto(file: File): Promise<string> {
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       const img = new Image();
-      img.onerror = () => resolve(result);
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
         const maxSize = 640;
         let { width, height } = img;
@@ -164,7 +169,7 @@ function compressPhoto(file: File): Promise<string> {
         canvas.height = Math.max(1, height);
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(result);
+          reject(new Error('Could not process the selected image.'));
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -179,6 +184,7 @@ function compressPhoto(file: File): Promise<string> {
 function mapDocToSeeker(id: string, raw: any): SeekerListing | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.type !== 'seeker') return null;
+  if (!isRecordSafe(raw)) return null;
   const rawGoal = String(raw.lookingFor || '').toLowerCase();
   if (rawGoal !== 'gigs' && rawGoal !== 'employment' && rawGoal !== 'both') return null;
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
@@ -194,12 +200,14 @@ function mapDocToSeeker(id: string, raw: any): SeekerListing | null {
     location: typeof raw.location === 'string' ? raw.location : '',
     address: typeof raw.address === 'string' ? raw.address : '',
     expectedRate: typeof raw.expectedRate === 'string' ? raw.expectedRate : (typeof raw.pay === 'string' ? raw.pay : ''),
+    currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined,
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
     email: typeof raw.email === 'string' ? raw.email : '',
     hours: typeof raw.hours === 'string' ? raw.hours : '',
     website: typeof raw.website === 'string' ? raw.website : '',
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
+    photoPrivate: Boolean(raw.photoPrivate),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };
@@ -220,6 +228,7 @@ export function SeekersView({
   pendingOpenInbox,
   onHandledPendingInbox,
 }: SeekersViewProps) {
+  const userCurrency = useUserCurrency();
   const [seekers, setSeekers] = useState<SeekerListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -232,6 +241,14 @@ export function SeekersView({
     email: user.email,
   });
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [reportedIds, setReportedIds] = useState<Set<string>>(() =>
+    getReportedListingIds(user.uid)
+  );
+  const [reportTarget, setReportTarget] = useState<{
+    listingId: string;
+    listingType: 'seeker';
+    listingTitle: string;
+  } | null>(null);
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
   const [fullScreenLogo, setFullScreenLogo] = useState<{ url: string; title: string } | null>(null);
   const [formLogoBroken, setFormLogoBroken] = useState(false);
@@ -247,6 +264,13 @@ export function SeekersView({
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingSeeker !== null || inboxSeeker !== null;
+
+  useEffect(() => {
+    setReportedIds(getReportedListingIds(user.uid));
+    const onHiddenUpdated = () => setReportedIds(getReportedListingIds(user.uid));
+    window.addEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+    return () => window.removeEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+  }, [user.uid]);
 
   useEffect(() => {
     onModalOpenChange?.(modalVisible);
@@ -380,6 +404,7 @@ export function SeekersView({
       : [];
 
     return seekers.filter((s) => {
+      if (reportedIds.has(s.id)) return false;
       if (cat) {
         const haystack = [s.category, s.title, s.description].join(' ').toLowerCase();
         const matchesCategory =
@@ -405,7 +430,7 @@ export function SeekersView({
         .toLowerCase()
         .includes(q);
     });
-  }, [seekers, searchQuery, selectedCategory, locationFilter]);
+  }, [seekers, searchQuery, selectedCategory, locationFilter, reportedIds]);
 
   const closeFormModal = () => {
     setEditingSeeker(null);
@@ -431,6 +456,7 @@ export function SeekersView({
       hours: seeker.hours,
       website: seeker.website,
       logoUrl: seeker.logoUrl || '',
+      photoPrivate: Boolean(seeker.photoPrivate),
     });
   };
 
@@ -468,6 +494,26 @@ export function SeekersView({
       setFormError('Please describe your skills and what you are looking for.');
       return;
     }
+    const contentCheck = checkContentSafety(
+      cleanTitle,
+      cleanDescription,
+      form.fullName,
+      form.category,
+      form.location,
+      form.expectedRate,
+      form.hours,
+      form.phone,
+      form.email
+    );
+    if (!contentCheck.safe) {
+      setFormError(contentCheck.reason || 'Content violates Casually safety guidelines.');
+      return;
+    }
+    const webCheck = checkWebsiteSafety(form.website);
+    if (!webCheck.safe) {
+      setFormError(webCheck.reason || 'Website link is not allowed.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -481,13 +527,15 @@ export function SeekersView({
         category: form.category.trim(),
         location: form.location.trim(),
         address: form.address.trim(),
-        expectedRate: form.expectedRate.trim(),
+        expectedRate: formatUserInputWithCurrency(form.expectedRate, userCurrency),
+        currencyCode: userCurrency.currencyCode,
         description: cleanDescription,
         phone: form.phone.trim(),
         email: form.email.trim(),
         hours: form.hours.trim(),
         website: form.website.trim(),
         logoUrl: form.logoUrl.trim(),
+        photoPrivate: Boolean(form.photoPrivate),
         updatedAt: now,
       };
       if (editingSeeker) {
@@ -584,13 +632,14 @@ export function SeekersView({
             const isOwner = seeker.userId === user.uid;
             const isOnline = Boolean(seeker.userId && onlineUsers[seeker.userId]);
             const isExpanded = Boolean(expandedIds[seeker.id]);
+            const hidePhotoForViewer = !isOwner && Boolean(seeker.photoPrivate);
             const metaParts = [
               formatGoalLabel(seeker.lookingFor),
               seeker.fullName,
               seeker.category,
               seeker.location,
             ].filter(Boolean);
-            const safeWebsite = normalizeWebsiteHref(seeker.website);
+            const safeWebsite = normalizeSafeWebsiteHref(seeker.website);
 
             return (
               <article
@@ -600,7 +649,14 @@ export function SeekersView({
                 <div className="flex min-w-0 items-start justify-between gap-2.5">
                   <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     <div className="relative h-10 w-10 shrink-0">
-                      {seeker.logoUrl && !brokenLogoIds[seeker.id] ? (
+                      {hidePhotoForViewer ? (
+                        <div
+                          title="Profile photo protected for privacy"
+                          className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-600"
+                        >
+                          <ShieldCheck className="h-4 w-4" strokeWidth={2} />
+                        </div>
+                      ) : seeker.logoUrl && !brokenLogoIds[seeker.id] ? (
                         <button
                           type="button"
                           onClick={() =>
@@ -610,17 +666,15 @@ export function SeekersView({
                             })
                           }
                           aria-label={`View ${seeker.fullName || seeker.title} photo full screen`}
-                          title="View photo"
+                          title="View protected photo"
                           className="h-10 w-10 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
                         >
-                          <img
+                          <ProtectedImage
                             src={seeker.logoUrl}
                             alt={seeker.fullName || seeker.title}
-                            referrerPolicy="no-referrer"
                             onError={() =>
                               setBrokenLogoIds((prev) => ({ ...prev, [seeker.id]: true }))
                             }
-                            className="h-full w-full object-cover"
                           />
                         </button>
                       ) : (
@@ -690,7 +744,9 @@ export function SeekersView({
 
                 <div className="mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
                   <p className="min-w-0 flex-1 break-words text-xs font-semibold tabular-nums text-emerald-700">
-                    {seeker.expectedRate || '\u00A0'}
+                    {seeker.expectedRate
+                      ? formatCurrencyText(seeker.expectedRate, userCurrency, seeker.currencyCode)
+                      : '\u00A0'}
                   </p>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <button
@@ -745,11 +801,19 @@ export function SeekersView({
                 {isExpanded && (
                   <div className="mt-3 min-w-0 border-t border-slate-100 pt-3">
                     <p className="whitespace-pre-line break-words text-xs leading-relaxed text-slate-700">
-                      {seeker.description}
+                      {maskSensitivePrivateText(seeker.description)}
                     </p>
 
                     <div className="mt-3 min-w-0 space-y-2 border-t border-slate-100 pt-3 text-xs">
-                      <p className="font-semibold text-slate-900">Contact</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-semibold text-slate-900">Contact</p>
+                        {isOwner && seeker.photoPrivate && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                            <Lock className="h-3 w-3" />
+                            <span>Photo private</span>
+                          </span>
+                        )}
+                      </div>
                       {seeker.phone && (
                         <a
                           href={`tel:${seeker.phone.replace(/[^\d+]/g, '')}`}
@@ -792,6 +856,25 @@ export function SeekersView({
                         </div>
                       )}
                     </div>
+
+                    {!isOwner && (
+                      <div className="mt-3 flex justify-end border-t border-slate-100 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReportTarget({
+                              listingId: seeker.id,
+                              listingType: 'seeker',
+                              listingTitle: seeker.fullName || seeker.title,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 transition hover:text-rose-600"
+                        >
+                          <Flag className="h-3 w-3" />
+                          <span>Report</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </article>
@@ -855,15 +938,17 @@ export function SeekersView({
                 </div>
               )}
 
-              <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
+              <div className="flex items-start gap-4 border-b border-slate-100 pb-4">
                 <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                   {form.logoUrl && !formLogoBroken ? (
                     <img
                       src={form.logoUrl}
                       alt="Seeker photo preview"
                       referrerPolicy="no-referrer"
+                      draggable={false}
+                      onContextMenu={(e) => e.preventDefault()}
                       onError={() => setFormLogoBroken(true)}
-                      className="h-full w-full object-cover"
+                      className="h-full w-full object-cover select-none"
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-emerald-700">
@@ -874,7 +959,7 @@ export function SeekersView({
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-slate-900">Profile picture</p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    Shown on your seeker listing for employers and clients.
+                    Metadata-stripped &amp; protected against unauthorized saving.
                   </p>
                   <input
                     ref={logoInputRef}
@@ -911,6 +996,36 @@ export function SeekersView({
                         <span>Remove</span>
                       </button>
                     )}
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                    <span className="text-[11px] font-medium text-slate-700">
+                      Keep profile face / photo private
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={form.photoPrivate}
+                      onClick={() =>
+                        setForm((prev) => ({ ...prev, photoPrivate: !prev.photoPrivate }))
+                      }
+                      className={`inline-flex min-h-[26px] items-center gap-1 whitespace-nowrap rounded-md px-2 text-[11px] font-semibold transition ${
+                        form.photoPrivate
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {form.photoPrivate ? (
+                        <>
+                          <Lock className="h-3 w-3" />
+                          <span>Private</span>
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="h-3 w-3" />
+                          <span>Public</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1014,7 +1129,7 @@ export function SeekersView({
                     type="text"
                     value={form.expectedRate}
                     onChange={(e) => setForm((prev) => ({ ...prev, expectedRate: e.target.value }))}
-                    placeholder="e.g. R350 / day or Negotiable"
+                    placeholder={`e.g. ${userCurrency.sampleDailyRate}`}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
@@ -1130,14 +1245,15 @@ export function SeekersView({
         </div>
       )}
 
-      {/* Full-Screen Photo Viewer */}
+      {/* Full-Screen Protected Photo Viewer */}
       {fullScreenLogo && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`${fullScreenLogo.title} photo`}
           onClick={() => setFullScreenLogo(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
         >
           <button
             type="button"
@@ -1147,16 +1263,20 @@ export function SeekersView({
           >
             <X className="h-5 w-5" />
           </button>
-          <img
+          <ProtectedImage
             src={fullScreenLogo.url}
             alt={fullScreenLogo.title}
-            referrerPolicy="no-referrer"
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
+            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
           />
           <p className="mt-3 max-w-[92vw] break-words text-center text-sm font-medium text-white/90 sm:max-w-md">
             {fullScreenLogo.title}
           </p>
+          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Protected photo · Unauthorized saving restricted</span>
+          </span>
         </div>
       )}
       {/* Direct Service-to-Seeker Inbox Modal */}
@@ -1176,6 +1296,19 @@ export function SeekersView({
           }}
         />
       )}
+
+      <SafetyReportModal
+        target={reportTarget}
+        reporterId={user.uid}
+        onClose={() => setReportTarget(null)}
+        onReported={(id) => {
+          setReportedIds((prev) => new Set(prev).add(id));
+          setPopupMessage({
+            title: 'Listing Removed',
+            text: 'Thank you. This listing has been reported and removed from your view.',
+          });
+        }}
+      />
     </div>
   );
 }

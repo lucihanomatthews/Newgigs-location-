@@ -22,6 +22,7 @@ import {
 } from '../lib/supabaseData';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 import { GigNavigationMap } from './GigNavigationMap';
+import { isRecordSafe, maskSensitivePrivateText } from '../lib/privacyAndSafety';
 
 export interface GigApplicationRequest {
   id: string;
@@ -64,6 +65,7 @@ export interface GigApplicationRequest {
 export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.type !== 'gig_application' && raw.type !== 'vacancy_application') return null;
+  if (!isRecordSafe(raw)) return null;
   const reqType: 'gig_application' | 'vacancy_application' =
     raw.type === 'vacancy_application' ? 'vacancy_application' : 'gig_application';
   const status =
@@ -90,7 +92,7 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
     applicantName: typeof raw.applicantName === 'string' ? raw.applicantName : 'Applicant',
     applicantEmail: typeof raw.applicantEmail === 'string' ? raw.applicantEmail : '',
     applicantPhone: typeof raw.applicantPhone === 'string' ? raw.applicantPhone : '',
-    message: typeof raw.message === 'string' ? raw.message : '',
+    message: maskSensitivePrivateText(typeof raw.message === 'string' ? raw.message : ''),
     status,
     ownerDismissed: Boolean(raw.ownerDismissed),
     applicantNotifiedStatus:
@@ -113,7 +115,7 @@ export function mapDocToGigRequest(id: string, raw: any): GigApplicationRequest 
       raw.cancelledByRole === 'seeker' || raw.cancelledByRole === 'owner'
         ? raw.cancelledByRole
         : '',
-    cancelReason: typeof raw.cancelReason === 'string' ? raw.cancelReason : '',
+    cancelReason: maskSensitivePrivateText(typeof raw.cancelReason === 'string' ? raw.cancelReason : ''),
     cancelledAt: typeof raw.cancelledAt === 'string' ? raw.cancelledAt : undefined,
     cancelSeenByOwner: Boolean(raw.cancelSeenByOwner),
     cancelSeenBySeeker: Boolean(raw.cancelSeenBySeeker),

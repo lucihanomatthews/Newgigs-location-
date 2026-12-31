@@ -6,6 +6,7 @@ import {
   type AppAuthUser,
 } from '../lib/supabaseData';
 import { playBellSound } from '../lib/sounds';
+import { isRecordSafe, maskSensitivePrivateText } from '../lib/privacyAndSafety';
 
 export type NotificationKind = 'request' | 'gig' | 'vacancy' | 'seeker' | 'message' | 'business';
 
@@ -117,6 +118,7 @@ export function useNotifications(user: AppAuthUser | null) {
       snap.docs.forEach((d) => {
         const raw = d.data();
         if (!raw || typeof raw !== 'object') return;
+        if (!isRecordSafe(raw)) return;
         const alreadySeen = seenListingIdsRef.current.has(d.id);
         seenListingIdsRef.current.add(d.id);
 
@@ -210,6 +212,7 @@ export function useNotifications(user: AppAuthUser | null) {
       snap.docs.forEach((d) => {
         const raw = d.data();
         if (!raw || typeof raw !== 'object') return;
+        if (!isRecordSafe(raw)) return;
         const type = typeof raw.type === 'string' ? raw.type : '';
 
         // Direct inbox messages between Services and Seekers
@@ -241,7 +244,7 @@ export function useNotifications(user: AppAuthUser | null) {
             id: notifId,
             kind: 'message',
             title: `Message from ${senderName}`,
-            subtitle: subject || body || 'Job opportunity inquiry',
+            subtitle: maskSensitivePrivateText(subject || body) || 'Job opportunity inquiry',
             targetTab: 'seekers',
             createdAt:
               typeof raw.createdAt === 'string'

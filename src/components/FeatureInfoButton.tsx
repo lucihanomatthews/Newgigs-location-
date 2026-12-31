@@ -75,19 +75,20 @@ const FEATURE_INFO: Record<FeatureInfoId, FeatureInfoEntry> = {
     description:
       'Local companies and registered businesses showcasing their services, hours, and contact details.',
     points: [
-      'A green dot shows when the business owner is currently online.',
-      'Filter by work trade, country, province, location, or area.',
-      'Tap the + button in the search bar to list your business.',
+      'Tap Expand on any business listing to read full details and contact info.',
+      'Businesses can set their contact information to Private so other users cannot view phone, email, hours, or website.',
+      'Filter by work trade, country, province, location, or area, or tap + to list your business.',
     ],
     icon: Building2,
   },
   settings: {
     title: 'Settings',
     description:
-      'Manage your account details, sound preferences, and sign-out controls.',
+      'Manage your account details, sound preferences, privacy & safety policies, and sign-out controls.',
     points: [
-      'Turn the click sound on or off for tapping icons and features.',
-      'Turn the notification bell ring sound on or off (the bell still dances).',
+      'Turn the click sound and notification bell ring sound on or off.',
+      'Currency automatically matches your country and cannot be changed.',
+      'Review Casually Terms & Conditions and Privacy Policy protecting profile photos and personal information.',
       'Use Log out to safely sign out and mark your profile offline.',
     ],
     icon: Settings,

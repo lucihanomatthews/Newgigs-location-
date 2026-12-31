@@ -14,6 +14,16 @@ import {
 } from 'lucide-react';
 import { db, doc, setDoc } from '../lib/supabaseData';
 import type { GigApplicationRequest } from './GigRequestPopup';
+import { checkContentSafety } from '../lib/privacyAndSafety';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 interface LatLng {
   lat: number;
@@ -499,7 +509,7 @@ export function GigNavigationMap({
           icon: makeDivIcon('#059669', 'G'),
         })
           .bindPopup(
-            `<strong>${request.gigTitle}</strong><br/>${destinationText || 'GiG destination'}`
+            `<strong>${escapeHtml(request.gigTitle)}</strong><br/>${escapeHtml(destinationText || 'GiG destination')}`
           )
           .addTo(map);
       } else {
@@ -512,7 +522,11 @@ export function GigNavigationMap({
         seekerMarkerRef.current = L.marker([seekerCoords.lat, seekerCoords.lng], {
           icon: makeDivIcon('#2563eb', 'S', true),
         })
-          .bindPopup(role === 'seeker' ? 'Your live location' : `${request.applicantName} (moving)`)
+          .bindPopup(
+            role === 'seeker'
+              ? 'Your live location'
+              : `${escapeHtml(request.applicantName)} (moving)`
+          )
           .addTo(map);
       } else {
         seekerMarkerRef.current.setLatLng([seekerCoords.lat, seekerCoords.lng]);
@@ -651,6 +665,11 @@ export function GigNavigationMap({
 
   const handleSubmitRating = async (e: React.FormEvent) => {
     e.preventDefault();
+    const safety = checkContentSafety(ratingComment);
+    if (!safety.safe) {
+      setRatingError(safety.reason || 'Comment contains blocked or unsafe content.');
+      return;
+    }
     setSubmittingRating(true);
     setRatingError(null);
     try {
@@ -681,6 +700,11 @@ export function GigNavigationMap({
     const cleanReason = cancelReason.trim();
     if (!cleanReason) {
       setCancelError('Please enter a reason before cancelling navigation.');
+      return;
+    }
+    const safety = checkContentSafety(cleanReason);
+    if (!safety.safe) {
+      setCancelError(safety.reason || 'Reason contains blocked or unsafe content.');
       return;
     }
     setCancelling(true);

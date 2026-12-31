@@ -15,6 +15,11 @@ import {
   setDoc,
   type AppAuthUser,
 } from '../lib/supabaseData';
+import {
+  checkContentSafety,
+  isRecordSafe,
+  maskSensitivePrivateText,
+} from '../lib/privacyAndSafety';
 
 export interface DirectMessageRecord {
   id: string;
@@ -39,6 +44,7 @@ export function buildThreadId(seekerListingId: string, uidA: string, uidB: strin
 export function mapDocToDirectMessage(id: string, raw: any): DirectMessageRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.type !== 'direct_message') return null;
+  if (!isRecordSafe(raw)) return null;
   const body = typeof raw.body === 'string' ? raw.body.trim() : '';
   if (!body) return null;
   return {
@@ -195,6 +201,11 @@ export function SeekerInboxModal({
     e.preventDefault();
     const cleanBody = draft.trim();
     if (!cleanBody || !activePeerId) return;
+    const safetyCheck = checkContentSafety(cleanBody, subject);
+    if (!safetyCheck.safe) {
+      setErrorText(safetyCheck.reason || 'Message violates Casually safety guidelines.');
+      return;
+    }
     setSending(true);
     setErrorText(null);
     try {
@@ -340,7 +351,9 @@ export function SeekerInboxModal({
                           {msg.senderName}
                         </p>
                       )}
-                      <p className="break-words whitespace-pre-wrap">{msg.body}</p>
+                      <p className="break-words whitespace-pre-wrap">
+                        {maskSensitivePrivateText(msg.body)}
+                      </p>
                     </div>
                     <span className="mt-0.5 px-1 text-[10px] text-slate-400">
                       {formatMessageTime(msg.createdAt)}

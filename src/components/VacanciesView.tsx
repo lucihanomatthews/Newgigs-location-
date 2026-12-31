@@ -6,6 +6,7 @@ import {
   ChevronUp,
   ClipboardList,
   Clock,
+  Flag,
   Globe,
   Loader2,
   Mail,
@@ -14,6 +15,7 @@ import {
   Plus,
   Save,
   Send,
+  ShieldCheck,
   Trash2,
   X,
   XCircle,
@@ -41,6 +43,21 @@ import {
 import { LocationAutocompleteInput } from './LocationAutocompleteInput';
 import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
+import {
+  formatCurrencyText,
+  formatUserInputWithCurrency,
+} from '../lib/currency';
+import { useUserCurrency } from '../hooks/useUserCurrency';
+import {
+  checkContentSafety,
+  checkWebsiteSafety,
+  getReportedListingIds,
+  isRecordSafe,
+  maskSensitivePrivateText,
+  normalizeSafeWebsiteHref,
+} from '../lib/privacyAndSafety';
+import { ProtectedImage } from './ProtectedImage';
+import { SafetyReportModal } from './SafetyReportModal';
 
 export interface VacancyListing {
   id: string;
@@ -51,6 +68,7 @@ export interface VacancyListing {
   location: string;
   address: string;
   salary: string;
+  currencyCode?: string;
   employmentType: 'permanent';
   description: string;
   phone: string;
@@ -105,21 +123,6 @@ const EMPTY_FORM = (defaults?: Partial<VacancyFormState>): VacancyFormState => (
   logoUrl: defaults?.logoUrl || '',
 });
 
-function normalizeWebsiteHref(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 function compressLogo(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -127,7 +130,7 @@ function compressLogo(file: File): Promise<string> {
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       const img = new Image();
-      img.onerror = () => resolve(result);
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
         const maxSize = 640;
         let { width, height } = img;
@@ -145,7 +148,7 @@ function compressLogo(file: File): Promise<string> {
         canvas.height = Math.max(1, height);
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(result);
+          reject(new Error('Could not process the selected image.'));
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -161,6 +164,7 @@ function mapDocToPermanentVacancy(id: string, raw: any): VacancyListing | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.type !== 'vacancy') return null;
   if (String(raw.employmentType || '').toLowerCase() !== 'permanent') return null;
+  if (!isRecordSafe(raw)) return null;
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   const description = typeof raw.description === 'string' ? raw.description.trim() : '';
   if (!title && !description) return null;
@@ -173,6 +177,7 @@ function mapDocToPermanentVacancy(id: string, raw: any): VacancyListing | null {
     location: typeof raw.location === 'string' ? raw.location : '',
     address: typeof raw.address === 'string' ? raw.address : '',
     salary: typeof raw.salary === 'string' ? raw.salary : (typeof raw.pay === 'string' ? raw.pay : ''),
+    currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined,
     employmentType: 'permanent',
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
@@ -197,6 +202,7 @@ export function VacanciesView({
   onOpenCreateModal,
   onModalOpenChange,
 }: VacanciesViewProps) {
+  const userCurrency = useUserCurrency();
   const [vacancies, setVacancies] = useState<VacancyListing[]>([]);
   const [requests, setRequests] = useState<GigApplicationRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -218,6 +224,14 @@ export function VacanciesView({
     email: user.email,
   });
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [reportedIds, setReportedIds] = useState<Set<string>>(() =>
+    getReportedListingIds(user.uid)
+  );
+  const [reportTarget, setReportTarget] = useState<{
+    listingId: string;
+    listingType: 'vacancy';
+    listingTitle: string;
+  } | null>(null);
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
   const [fullScreenLogo, setFullScreenLogo] = useState<{ url: string; title: string } | null>(null);
   const [formLogoBroken, setFormLogoBroken] = useState(false);
@@ -226,6 +240,13 @@ export function VacanciesView({
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingVacancy !== null || applyingVacancy !== null;
+
+  useEffect(() => {
+    setReportedIds(getReportedListingIds(user.uid));
+    const onHiddenUpdated = () => setReportedIds(getReportedListingIds(user.uid));
+    window.addEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+    return () => window.removeEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+  }, [user.uid]);
 
   useEffect(() => {
     onModalOpenChange?.(modalVisible);
@@ -341,6 +362,7 @@ export function VacanciesView({
       : [];
 
     return vacancies.filter((v) => {
+      if (reportedIds.has(v.id)) return false;
       if (cat) {
         const haystack = [v.category, v.title, v.description].join(' ').toLowerCase();
         const matchesCategory =
@@ -357,7 +379,7 @@ export function VacanciesView({
         .toLowerCase()
         .includes(q);
     });
-  }, [vacancies, searchQuery, selectedCategory, locationFilter]);
+  }, [vacancies, searchQuery, selectedCategory, locationFilter, reportedIds]);
 
   const closeFormModal = () => {
     setEditingVacancy(null);
@@ -419,6 +441,26 @@ export function VacanciesView({
       setFormError('Please enter a job description.');
       return;
     }
+    const contentCheck = checkContentSafety(
+      cleanTitle,
+      cleanDescription,
+      form.companyName,
+      form.category,
+      form.location,
+      form.salary,
+      form.hours,
+      form.phone,
+      form.email
+    );
+    if (!contentCheck.safe) {
+      setFormError(contentCheck.reason || 'Content violates Casually safety guidelines.');
+      return;
+    }
+    const webCheck = checkWebsiteSafety(form.website);
+    if (!webCheck.safe) {
+      setFormError(webCheck.reason || 'Website link is not allowed.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -432,7 +474,8 @@ export function VacanciesView({
         category: form.category.trim(),
         location: form.location.trim(),
         address: form.address.trim(),
-        salary: form.salary.trim(),
+        salary: formatUserInputWithCurrency(form.salary, userCurrency),
+        currencyCode: userCurrency.currencyCode,
         description: cleanDescription,
         phone: form.phone.trim(),
         email: form.email.trim(),
@@ -497,6 +540,11 @@ export function VacanciesView({
     }
     if (!applyPhone.trim() && !applyEmail.trim()) {
       setApplyError('Please enter a phone number or email.');
+      return;
+    }
+    const applySafety = checkContentSafety(applyName, applyPhone, applyEmail, applyMessage);
+    if (!applySafety.safe) {
+      setApplyError(applySafety.reason || 'Application contains blocked or unsafe content.');
       return;
     }
     setApplyBusy(true);
@@ -623,7 +671,7 @@ export function VacanciesView({
             const isOnline = Boolean(vacancy.userId && onlineUsers[vacancy.userId]);
             const isExpanded = Boolean(expandedIds[vacancy.id]);
             const metaParts = ['Permanent', vacancy.companyName, vacancy.category, vacancy.location].filter(Boolean);
-            const safeWebsite = normalizeWebsiteHref(vacancy.website);
+            const safeWebsite = normalizeSafeWebsiteHref(vacancy.website);
             const vacancyRequests = requests.filter((r) => r.gigId === vacancy.id);
             const myRequest = vacancyRequests.find((r) => r.buyerId === user.uid) || null;
 
@@ -645,17 +693,15 @@ export function VacanciesView({
                             })
                           }
                           aria-label={`View ${vacancy.companyName || vacancy.title} logo full screen`}
-                          title="View logo"
+                          title="View protected logo"
                           className="h-10 w-10 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
                         >
-                          <img
+                          <ProtectedImage
                             src={vacancy.logoUrl}
                             alt={vacancy.companyName || vacancy.title}
-                            referrerPolicy="no-referrer"
                             onError={() =>
                               setBrokenLogoIds((prev) => ({ ...prev, [vacancy.id]: true }))
                             }
-                            className="h-full w-full object-cover"
                           />
                         </button>
                       ) : (
@@ -711,7 +757,7 @@ export function VacanciesView({
 
                 <div className="mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
                   <p className="min-w-0 flex-1 break-words text-xs font-semibold tabular-nums text-emerald-700">
-                    {vacancy.salary || '\u00A0'}
+                    {formatCurrencyText(vacancy.salary, userCurrency, vacancy.currencyCode) || '\u00A0'}
                   </p>
                   <button
                     type="button"
@@ -736,7 +782,7 @@ export function VacanciesView({
                 {isExpanded && (
                   <div className="mt-3 min-w-0 border-t border-slate-100 pt-3">
                     <p className="whitespace-pre-line break-words text-xs leading-relaxed text-slate-700">
-                      {vacancy.description}
+                      {maskSensitivePrivateText(vacancy.description)}
                     </p>
 
                     <div className="mt-3 min-w-0 space-y-2 border-t border-slate-100 pt-3 text-xs">
@@ -827,6 +873,20 @@ export function VacanciesView({
                             )}
                           </>
                         )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReportTarget({
+                              listingId: vacancy.id,
+                              listingType: 'vacancy',
+                              listingTitle: vacancy.title,
+                            })
+                          }
+                          className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 transition hover:text-rose-600"
+                        >
+                          <Flag className="h-3 w-3" />
+                          <span>Report</span>
+                        </button>
                       </div>
                     )}
 
@@ -997,7 +1057,7 @@ export function VacanciesView({
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-slate-900">Company picture logo</p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    Permanent job vacancy shown to all users.
+                    Metadata-stripped and protected against unauthorized saving.
                   </p>
                   <input
                     ref={logoInputRef}
@@ -1106,7 +1166,7 @@ export function VacanciesView({
                     type="text"
                     value={form.salary}
                     onChange={(e) => setForm((prev) => ({ ...prev, salary: e.target.value }))}
-                    placeholder="e.g. R18 000 / month"
+                    placeholder={`e.g. ${userCurrency.sampleSalary}`}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
@@ -1333,14 +1393,15 @@ export function VacanciesView({
         </div>
       )}
 
-      {/* Full-Screen Logo Viewer */}
+      {/* Full-Screen Protected Logo Viewer */}
       {fullScreenLogo && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`${fullScreenLogo.title} logo`}
           onClick={() => setFullScreenLogo(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
         >
           <button
             type="button"
@@ -1350,18 +1411,35 @@ export function VacanciesView({
           >
             <X className="h-5 w-5" />
           </button>
-          <img
+          <ProtectedImage
             src={fullScreenLogo.url}
             alt={fullScreenLogo.title}
-            referrerPolicy="no-referrer"
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
+            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
           />
           <p className="mt-3 max-w-[92vw] break-words text-center text-sm font-medium text-white/90 sm:max-w-md">
             {fullScreenLogo.title}
           </p>
+          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Protected photo · Unauthorized saving restricted</span>
+          </span>
         </div>
       )}
+
+      <SafetyReportModal
+        target={reportTarget}
+        reporterId={user.uid}
+        onClose={() => setReportTarget(null)}
+        onReported={(id) => {
+          setReportedIds((prev) => new Set(prev).add(id));
+          setPopupMessage({
+            title: 'Listing Removed',
+            text: 'Thank you. This listing has been reported and removed from your view.',
+          });
+        }}
+      />
     </div>
   );
 }

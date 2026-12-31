@@ -3,17 +3,23 @@ import {
   Building2,
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Flag,
   Globe,
   Loader2,
+  Lock,
   Mail,
   Pencil,
   Phone,
   Plus,
   Save,
   Send,
+  ShieldCheck,
   Star,
   Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -36,6 +42,18 @@ import {
 import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 import type { UserRatingsMap } from '../hooks/useUserRatings';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
+import { formatCurrencyText, formatUserInputWithCurrency } from '../lib/currency';
+import { useUserCurrency } from '../hooks/useUserCurrency';
+import {
+  checkContentSafety,
+  checkWebsiteSafety,
+  getReportedListingIds,
+  isRecordSafe,
+  maskSensitivePrivateText,
+  normalizeSafeWebsiteHref,
+} from '../lib/privacyAndSafety';
+import { ProtectedImage } from './ProtectedImage';
+import { SafetyReportModal } from './SafetyReportModal';
 
 export interface BusinessListing {
   id: string;
@@ -45,11 +63,13 @@ export interface BusinessListing {
   category: string;
   location: string;
   rate: string;
+  currencyCode?: string;
   description: string;
   phone: string;
   email: string;
   website: string;
   hours: string;
+  contactPrivate: boolean;
   logoUrl?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -66,6 +86,7 @@ interface BusinessFormState {
   email: string;
   website: string;
   hours: string;
+  contactPrivate: boolean;
   logoUrl: string;
 }
 
@@ -94,23 +115,9 @@ const EMPTY_FORM = (defaults?: Partial<BusinessFormState>): BusinessFormState =>
   email: defaults?.email || '',
   website: defaults?.website || '',
   hours: defaults?.hours || '',
+  contactPrivate: Boolean(defaults?.contactPrivate),
   logoUrl: defaults?.logoUrl || '',
 });
-
-function normalizeWebsiteHref(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 function compressBusinessLogo(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -119,7 +126,7 @@ function compressBusinessLogo(file: File): Promise<string> {
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       const img = new Image();
-      img.onerror = () => resolve(result);
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
         const maxSize = 640;
         let { width, height } = img;
@@ -137,7 +144,7 @@ function compressBusinessLogo(file: File): Promise<string> {
         canvas.height = Math.max(1, height);
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(result);
+          reject(new Error('Could not process the selected image.'));
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -153,6 +160,7 @@ function mapDocToBusiness(id: string, raw: any): BusinessListing | null {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.type !== 'business') return null;
   if (raw.status === 'draft' || raw.isPosted === false) return null;
+  if (!isRecordSafe(raw)) return null;
   const businessName = typeof raw.businessName === 'string' ? raw.businessName.trim() : '';
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
   const description = typeof raw.description === 'string' ? raw.description.trim() : '';
@@ -170,11 +178,13 @@ function mapDocToBusiness(id: string, raw: any): BusinessListing | null {
     category: typeof raw.category === 'string' ? raw.category : '',
     location: typeof raw.location === 'string' ? raw.location : '',
     rate: typeof raw.rate === 'string' ? raw.rate : '',
+    currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined,
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
     email: typeof raw.email === 'string' ? raw.email : '',
     website: typeof raw.website === 'string' ? raw.website : '',
     hours: typeof raw.hours === 'string' ? raw.hours : '',
+    contactPrivate: Boolean(raw.contactPrivate),
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
@@ -194,6 +204,7 @@ export function BusinessView({
   onlineUsers = {},
   userRatings = {},
 }: BusinessViewProps) {
+  const userCurrency = useUserCurrency();
   const [businesses, setBusinesses] = useState<BusinessListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -205,6 +216,15 @@ export function BusinessView({
     email: user.email,
   });
   const [brokenLogoIds, setBrokenLogoIds] = useState<Record<string, boolean>>({});
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [reportedIds, setReportedIds] = useState<Set<string>>(() =>
+    getReportedListingIds(user.uid)
+  );
+  const [reportTarget, setReportTarget] = useState<{
+    listingId: string;
+    listingType: 'business';
+    listingTitle: string;
+  } | null>(null);
   const [fullScreenLogo, setFullScreenLogo] = useState<{ url: string; title: string } | null>(null);
   const [formLogoBroken, setFormLogoBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -213,6 +233,13 @@ export function BusinessView({
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingBusiness !== null;
+
+  useEffect(() => {
+    setReportedIds(getReportedListingIds(user.uid));
+    const onHiddenUpdated = () => setReportedIds(getReportedListingIds(user.uid));
+    window.addEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+    return () => window.removeEventListener('casually:safety-hidden-updated', onHiddenUpdated);
+  }, [user.uid]);
 
   useEffect(() => {
     if (!fullScreenLogo) return;
@@ -272,6 +299,7 @@ export function BusinessView({
           email: typeof bp.contactEmail === 'string' && bp.contactEmail.trim() ? bp.contactEmail : user.email,
           website: typeof bp.website === 'string' ? bp.website : '',
           hours: typeof bp.hours === 'string' ? bp.hours : '',
+          contactPrivate: Boolean(bp.contactPrivate),
           logoUrl: typeof bp.logoUrl === 'string' ? bp.logoUrl : undefined,
         });
       })
@@ -305,6 +333,7 @@ export function BusinessView({
       : [];
 
     return businesses.filter((b) => {
+      if (reportedIds.has(b.id)) return false;
       if (cat) {
         const haystack = [b.category, b.title, b.businessName, b.description].join(' ').toLowerCase();
         const matchesCategory =
@@ -321,7 +350,7 @@ export function BusinessView({
         .toLowerCase()
         .includes(q);
     });
-  }, [businesses, searchQuery, selectedCategory, locationFilter]);
+  }, [businesses, searchQuery, selectedCategory, locationFilter, reportedIds]);
 
   const closeModal = () => {
     setEditingBusiness(null);
@@ -344,6 +373,7 @@ export function BusinessView({
       email: business.email,
       website: business.website,
       hours: business.hours,
+      contactPrivate: business.contactPrivate,
       logoUrl: business.logoUrl || '',
     });
   };
@@ -388,6 +418,25 @@ export function BusinessView({
       return;
     }
 
+    const safetyCheck = checkContentSafety(
+      cleanTitle,
+      cleanBusinessName,
+      form.category,
+      form.location,
+      form.rate,
+      cleanDescription,
+      form.hours
+    );
+    if (!safetyCheck.safe) {
+      setFormError(safetyCheck.reason || 'Content violates Casually safety guidelines.');
+      return;
+    }
+    const websiteCheck = checkWebsiteSafety(form.website);
+    if (!websiteCheck.safe) {
+      setFormError(websiteCheck.reason || 'Website link is not allowed.');
+      return;
+    }
+
     setSaving(true);
     setFormError(null);
     setFeedback(null);
@@ -400,12 +449,14 @@ export function BusinessView({
         businessName: cleanBusinessName || cleanTitle,
         category: form.category.trim(),
         location: form.location.trim(),
-        rate: form.rate.trim(),
+        rate: formatUserInputWithCurrency(form.rate, userCurrency),
+        currencyCode: userCurrency.currencyCode,
         description: cleanDescription,
         phone: form.phone.trim(),
         email: form.email.trim(),
         website: form.website.trim(),
         hours: form.hours.trim(),
+        contactPrivate: Boolean(form.contactPrivate),
         logoUrl: form.logoUrl.trim(),
         status: 'posted',
         isPosted: true,
@@ -535,8 +586,10 @@ export function BusinessView({
         <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filteredBusinesses.map((business) => {
             const isOwner = business.userId === user.uid;
+            const isExpanded = Boolean(expandedIds[business.id]);
+            const hideContactForViewer = !isOwner && business.contactPrivate;
             const metaParts = [business.businessName, business.category, business.location].filter(Boolean);
-            const safeWebsite = normalizeWebsiteHref(business.website);
+            const safeWebsite = normalizeSafeWebsiteHref(business.website);
             const hasContactDetails = Boolean(
               business.phone || business.email || business.hours || business.website
             );
@@ -559,17 +612,15 @@ export function BusinessView({
                             })
                           }
                           aria-label={`View ${business.businessName || business.title} logo full screen`}
-                          title="View logo"
+                          title="View protected logo"
                           className="h-10 w-10 overflow-hidden rounded-lg bg-slate-100 transition hover:opacity-90 active:scale-95"
                         >
-                          <img
+                          <ProtectedImage
                             src={business.logoUrl}
                             alt={business.businessName || business.title}
-                            referrerPolicy="no-referrer"
                             onError={() =>
                               setBrokenLogoIds((prev) => ({ ...prev, [business.id]: true }))
                             }
-                            className="h-full w-full object-cover"
                           />
                         </button>
                       ) : (
@@ -637,64 +688,130 @@ export function BusinessView({
                   )}
                 </div>
 
-                {business.rate && (
-                  <p className="mt-2.5 break-words text-xs font-semibold tabular-nums text-emerald-700">
-                    {business.rate}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <p className="min-w-0 flex-1 break-words text-xs font-semibold tabular-nums text-emerald-700">
+                    {business.rate
+                      ? formatCurrencyText(business.rate, userCurrency, business.currencyCode)
+                      : '\u00A0'}
                   </p>
-                )}
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedIds((prev) => ({
+                        ...prev,
+                        [business.id]: !prev[business.id],
+                      }))
+                    }
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-200 hover:text-slate-900"
+                  >
+                    <span>{isExpanded ? 'Hide' : 'Expand'}</span>
+                    {isExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
 
-                <div className="mt-3 border-t border-slate-100 pt-3">
-                  <p className="whitespace-pre-line break-words text-xs leading-relaxed text-slate-700">
-                    {business.description}
-                  </p>
+                {isExpanded && (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <p className="whitespace-pre-line break-words text-xs leading-relaxed text-slate-700">
+                      {maskSensitivePrivateText(business.description)}
+                    </p>
 
-                  {hasContactDetails && (
-                    <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs">
-                      <p className="font-semibold text-slate-900">Contact</p>
-                      {business.phone && (
-                        <a
-                          href={`tel:${business.phone.replace(/[^\d+]/g, '')}`}
-                          className="flex items-start gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
-                        >
-                          <Phone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="break-words">{business.phone}</span>
-                        </a>
-                      )}
-                      {business.email && (
-                        <a
-                          href={`mailto:${business.email}`}
-                          className="flex items-start gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
-                        >
-                          <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="break-all">{business.email}</span>
-                        </a>
-                      )}
-                      {business.hours && (
-                        <p className="flex items-start gap-2 tabular-nums text-slate-600">
-                          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="break-words">{business.hours}</span>
-                        </p>
-                      )}
-                      {business.website && (
-                        <div className="flex items-start gap-2">
-                          <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          {safeWebsite ? (
-                            <a
-                              href={safeWebsite}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="break-all text-emerald-700 hover:underline"
-                            >
-                              {business.website.replace(/^https?:\/\//i, '')}
-                            </a>
-                          ) : (
-                            <span className="break-all text-slate-600">{business.website}</span>
+                    {(hasContactDetails || hideContactForViewer) && (
+                      <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-slate-900">Contact</p>
+                          {isOwner && business.contactPrivate && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                              <Lock className="h-3 w-3" />
+                              <span>Private (hidden from others)</span>
+                            </span>
                           )}
                         </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+
+                        {hideContactForViewer ? (
+                          <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-600">
+                            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+                            <div>
+                              <p className="font-semibold text-slate-800">
+                                Contact information is private
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                                This business keeps its phone, email, hours, and website private.
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            {business.phone && (
+                              <a
+                                href={`tel:${business.phone.replace(/[^\d+]/g, '')}`}
+                                className="flex items-start gap-2 tabular-nums text-slate-700 hover:text-emerald-700 hover:underline"
+                              >
+                                <Phone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span className="break-words">{business.phone}</span>
+                              </a>
+                            )}
+                            {business.email && (
+                              <a
+                                href={`mailto:${business.email}`}
+                                className="flex items-start gap-2 text-slate-700 hover:text-emerald-700 hover:underline"
+                              >
+                                <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span className="break-all">{business.email}</span>
+                              </a>
+                            )}
+                            {business.hours && (
+                              <p className="flex items-start gap-2 tabular-nums text-slate-600">
+                                <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                <span className="break-words">{business.hours}</span>
+                              </p>
+                            )}
+                            {business.website && (
+                              <div className="flex items-start gap-2">
+                                <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                {safeWebsite ? (
+                                  <a
+                                    href={safeWebsite}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="break-all text-emerald-700 hover:underline"
+                                  >
+                                    {business.website.replace(/^https?:\/\//i, '')}
+                                  </a>
+                                ) : (
+                                  <span className="break-all text-slate-600">{business.website}</span>
+                                )}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {!isOwner && (
+                      <div className="mt-3 flex justify-end border-t border-slate-100 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReportTarget({
+                              listingId: business.id,
+                              listingType: 'business',
+                              listingTitle: business.businessName || business.title,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 transition hover:text-rose-600"
+                        >
+                          <Flag className="h-3 w-3" />
+                          <span>Report</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}
@@ -772,7 +889,7 @@ export function BusinessView({
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-slate-900">Business picture logo</p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    Shown on your business listing for all users.
+                    Metadata-stripped and protected against unauthorized download.
                   </p>
                   <input
                     ref={logoInputRef}
@@ -881,7 +998,7 @@ export function BusinessView({
                     type="text"
                     value={form.rate}
                     onChange={(e) => setForm((prev) => ({ ...prev, rate: e.target.value }))}
-                    placeholder="e.g. Free quotes or R350 / hr"
+                    placeholder={`e.g. Free quotes or ${userCurrency.sampleHourlyRate}`}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
@@ -902,7 +1019,39 @@ export function BusinessView({
               </div>
 
               <div className="border-t border-slate-100 pt-4">
-                <p className="mb-3 text-xs font-bold text-slate-900">Contact information</p>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900">Contact information</p>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.contactPrivate}
+                    onClick={() =>
+                      setForm((prev) => ({ ...prev, contactPrivate: !prev.contactPrivate }))
+                    }
+                    className={`inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition ${
+                      form.contactPrivate
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {form.contactPrivate ? (
+                      <>
+                        <Lock className="h-3 w-3" />
+                        <span>Private</span>
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="h-3 w-3" />
+                        <span>Public</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="mb-3 text-[11px] leading-snug text-slate-500">
+                  {form.contactPrivate
+                    ? 'Private is on: other users cannot view your phone, email, hours, or website.'
+                    : 'Public is on: other users can view your contact details.'}
+                </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">
@@ -1005,14 +1154,15 @@ export function BusinessView({
         </div>
       )}
 
-      {/* Full-Screen Business Logo Viewer */}
+      {/* Full-Screen Protected Business Logo Viewer */}
       {fullScreenLogo && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`${fullScreenLogo.title} logo`}
           onClick={() => setFullScreenLogo(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
         >
           <button
             type="button"
@@ -1022,18 +1172,35 @@ export function BusinessView({
           >
             <X className="h-5 w-5" />
           </button>
-          <img
+          <ProtectedImage
             src={fullScreenLogo.url}
             alt={fullScreenLogo.title}
-            referrerPolicy="no-referrer"
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
+            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
           />
-          <p className="mt-3 max-w-md truncate text-center text-sm font-medium text-white/90">
+          <p className="mt-3 max-w-md break-words text-center text-sm font-medium text-white/90">
             {fullScreenLogo.title}
           </p>
+          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Protected photo · Unauthorized saving restricted</span>
+          </span>
         </div>
       )}
+
+      <SafetyReportModal
+        target={reportTarget}
+        reporterId={user.uid}
+        onClose={() => setReportTarget(null)}
+        onReported={(id) => {
+          setReportedIds((prev) => new Set(prev).add(id));
+          setPopupMessage({
+            title: 'Listing Removed',
+            text: 'Thank you. This listing has been reported and removed from your view.',
+          });
+        }}
+      />
     </div>
   );
 }
