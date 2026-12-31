@@ -21,6 +21,7 @@ import {
   type AppAuthUser,
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
+import { BusinessProfileView } from './components/BusinessProfileView';
 
 type NavTab = 'seekers' | 'vacancies' | 'gigs' | 'services' | 'profile';
 
@@ -130,15 +131,13 @@ export default function App() {
         ? 'Search vacancies...'
         : activeTab === 'gigs'
           ? 'Search gigs...'
-          : activeTab === 'services'
-            ? 'Search services...'
-            : 'Search profile...';
+          : 'Search services...';
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
 
-      {user && activeTab !== null && (
+      {user && activeTab !== null && activeTab !== 'profile' && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-3 sm:px-5">
           <div className="pointer-events-auto relative w-full max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -164,7 +163,16 @@ export default function App() {
         </div>
       )}
 
-      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center p-4">
+      <main
+        className={`relative z-10 flex min-h-0 flex-1 ${
+          user && activeTab === 'profile'
+            ? 'items-start overflow-y-auto'
+            : 'items-center justify-center p-4'
+        }`}
+      >
+        {user && activeTab === 'profile' && (
+          <BusinessProfileView user={user} busy={busy} onSignOut={handleSignOut} />
+        )}
         {(!user || activeTab === null) &&
           (!user ? (
             <div className="w-full max-w-[300px] rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-md backdrop-blur-[2px]">
