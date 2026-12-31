@@ -1,0 +1,639 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Briefcase,
+  ClipboardList,
+  Loader2,
+  MapPin,
+  Sparkles,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  collection,
+  db,
+  doc,
+  getDoc,
+  onSnapshot,
+  type AppAuthUser,
+} from '../lib/supabaseData';
+
+interface VacancyHighlight {
+  id: string;
+  title: string;
+  companyName: string;
+  category: string;
+  location: string;
+  salary: string;
+  timestampMs: number;
+  createdAt?: string;
+  isNewSinceLastVisit: boolean;
+}
+
+interface HighPayGigHighlight {
+  id: string;
+  title: string;
+  posterName: string;
+  category: string;
+  location: string;
+  pay: string;
+  payAmount: number;
+  timestampMs: number;
+  createdAt?: string;
+  isNewSinceLastVisit: boolean;
+}
+
+interface WelcomeBackPopupProps {
+  user: AppAuthUser;
+  open: boolean;
+  onClose: () => void;
+  onNavigateTab: (tab: 'vacancies' | 'gigs') => void;
+}
+
+const LAST_VISIT_STORAGE_PREFIX = 'casually_last_visit_';
+
+export function recordLastVisitTimestamp(uid: string | undefined | null): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `${LAST_VISIT_STORAGE_PREFIX}${uid}`,
+      new Date().toISOString()
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readPreviousVisitMs(uid: string): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${LAST_VISIT_STORAGE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractNumericPay(payStr: string): number {
+  const cleaned = payStr.replace(/,/g, '').trim();
+  if (!cleaned) return 0;
+  const matches = cleaned.match(/\d+(?:\.\d+)?/g);
+  if (!matches || matches.length === 0) return 0;
+  const numbers = matches
+    .map((m) => parseFloat(m))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (numbers.length === 0) return 0;
+  // Use the highest figure if a range is listed (e.g. "$40 - $80/hr")
+  return Math.max(...numbers);
+}
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return 'Recent';
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return 'Recent';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays === 1) return '1d ago';
+  return `${diffDays}d ago`;
+}
+
+function getFallbackEmailName(email: string): string {
+  const local = email.split('@')[0] || '';
+  const cleaned = local.replace(/[._-]+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+export function WelcomeBackPopup({
+  user,
+  open,
+  onClose,
+  onNavigateTab,
+}: WelcomeBackPopupProps) {
+  const [loading, setLoading] = useState(true);
+  const [listingsDocs, setListingsDocs] = useState<Array<{ id: string; raw: any }>>([]);
+  const [ownServiceName, setOwnServiceName] = useState('');
+  const [ownUserDocName, setOwnUserDocName] = useState('');
+  const previousVisitMsRef = useRef<number | null>(null);
+  const capturedUidRef = useRef<string | null>(null);
+
+  // Capture the user's previous visit timestamp once per sign-in/open, then stamp now
+  useEffect(() => {
+    if (!user?.uid) {
+      capturedUidRef.current = null;
+      previousVisitMsRef.current = null;
+      return;
+    }
+    if (capturedUidRef.current !== user.uid) {
+      capturedUidRef.current = user.uid;
+      previousVisitMsRef.current = readPreviousVisitMs(user.uid);
+      recordLastVisitTimestamp(user.uid);
+    }
+  }, [user?.uid]);
+
+  // Keep last-visit timestamp up to date when the user leaves/hides the page
+  useEffect(() => {
+    if (!user?.uid) return;
+    const handleLeave = () => {
+      recordLastVisitTimestamp(user.uid);
+    };
+    window.addEventListener('pagehide', handleLeave);
+    window.addEventListener('beforeunload', handleLeave);
+    return () => {
+      window.removeEventListener('pagehide', handleLeave);
+      window.removeEventListener('beforeunload', handleLeave);
+    };
+  }, [user?.uid]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  // Load user's profile / service name + live marketListings while popup is open
+  useEffect(() => {
+    if (!open || !user?.uid) return;
+    let active = true;
+    setLoading(true);
+
+    getDoc(doc(db, 'users', user.uid))
+      .then((snap) => {
+        if (!active || !snap.exists()) return;
+        const data = snap.data();
+        const bpName =
+          typeof data?.businessProfile?.businessName === 'string'
+            ? data.businessProfile.businessName.trim()
+            : '';
+        const directName =
+          typeof data?.businessName === 'string'
+            ? data.businessName.trim()
+            : typeof data?.displayName === 'string'
+              ? data.displayName.trim()
+              : typeof data?.name === 'string'
+                ? data.name.trim()
+                : '';
+        setOwnUserDocName(bpName || directName);
+      })
+      .catch(() => {});
+
+    const unsubServices = onSnapshot(collection(db, 'services'), (snap) => {
+      if (!active) return;
+      let foundServiceName = '';
+      snap.docs.forEach((d) => {
+        if (foundServiceName) return;
+        const raw = d.data();
+        if (!raw || typeof raw !== 'object') return;
+        const ownerId =
+          typeof raw.userId === 'string'
+            ? raw.userId
+            : typeof raw.user_id === 'string'
+              ? raw.user_id
+              : '';
+        if (ownerId === user.uid) {
+          const sName =
+            typeof raw.serviceName === 'string' && raw.serviceName.trim()
+              ? raw.serviceName.trim()
+              : typeof raw.title === 'string' && raw.title.trim()
+                ? raw.title.trim()
+                : '';
+          if (sName) foundServiceName = sName;
+        }
+      });
+      setOwnServiceName(foundServiceName);
+    });
+
+    const unsubListings = onSnapshot(collection(db, 'marketListings'), (snap) => {
+      if (!active) return;
+      const docs: Array<{ id: string; raw: any }> = [];
+      snap.docs.forEach((d) => {
+        const raw = d.data();
+        if (raw && typeof raw === 'object') {
+          docs.push({ id: d.id, raw });
+        }
+      });
+      setListingsDocs(docs);
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+      unsubServices();
+      unsubListings();
+    };
+  }, [open, user?.uid]);
+
+  const { greetingName, recentVacancies, highPayGigs, totalNewVacancies, totalAvailableGigs } =
+    useMemo(() => {
+      const prevVisitMs = previousVisitMsRef.current;
+      const recentWindowMs = Date.now() - 48 * 60 * 60 * 1000;
+      const vacancies: VacancyHighlight[] = [];
+      const gigs: HighPayGigHighlight[] = [];
+      let ownListingName = '';
+
+      for (const { id, raw } of listingsDocs) {
+        const type = typeof raw.type === 'string' ? raw.type : '';
+        const ownerId =
+          typeof raw.userId === 'string'
+            ? raw.userId
+            : typeof raw.user_id === 'string'
+              ? raw.user_id
+              : '';
+
+        if (ownerId === user.uid && !ownListingName) {
+          if (type === 'business' && typeof raw.businessName === 'string' && raw.businessName.trim()) {
+            ownListingName = raw.businessName.trim();
+          } else if (type === 'seeker' && typeof raw.name === 'string' && raw.name.trim()) {
+            ownListingName = raw.name.trim();
+          } else if (typeof raw.posterName === 'string' && raw.posterName.trim()) {
+            ownListingName = raw.posterName.trim();
+          }
+        }
+
+        // Skip user's own listings
+        if (ownerId && ownerId === user.uid) continue;
+
+        // Explicitly exclude Businesses from "what you might have missed"
+        if (type === 'business') continue;
+
+        const iso =
+          typeof raw.updatedAt === 'string'
+            ? raw.updatedAt
+            : typeof raw.createdAt === 'string'
+              ? raw.createdAt
+              : '';
+        const parsedMs = iso ? new Date(iso).getTime() : 0;
+        const timestampMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+        const isNewSinceLastVisit =
+          prevVisitMs !== null
+            ? timestampMs > prevVisitMs
+            : timestampMs > recentWindowMs;
+
+        if (
+          type === 'vacancy' &&
+          String(raw.employmentType || '').toLowerCase() === 'permanent'
+        ) {
+          const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+          const description =
+            typeof raw.description === 'string' ? raw.description.trim() : '';
+          if (!title && !description) continue;
+
+          vacancies.push({
+            id,
+            title: title || 'Permanent Vacancy',
+            companyName:
+              typeof raw.companyName === 'string' && raw.companyName.trim()
+                ? raw.companyName.trim()
+                : typeof raw.posterName === 'string'
+                  ? raw.posterName.trim()
+                  : '',
+            category: typeof raw.category === 'string' ? raw.category.trim() : '',
+            location: typeof raw.location === 'string' ? raw.location.trim() : '',
+            salary:
+              typeof raw.salary === 'string' && raw.salary.trim()
+                ? raw.salary.trim()
+                : typeof raw.pay === 'string'
+                  ? raw.pay.trim()
+                  : '',
+            timestampMs,
+            createdAt: iso || undefined,
+            isNewSinceLastVisit,
+          });
+        } else if (type === 'gig') {
+          if (raw.completed === true || raw.hidden === true || raw.status === 'completed') {
+            continue;
+          }
+          const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+          const description =
+            typeof raw.description === 'string' ? raw.description.trim() : '';
+          if (!title && !description) continue;
+
+          const pay = typeof raw.pay === 'string' ? raw.pay.trim() : '';
+          gigs.push({
+            id,
+            title: title || 'GiG',
+            posterName: typeof raw.posterName === 'string' ? raw.posterName.trim() : '',
+            category: typeof raw.category === 'string' ? raw.category.trim() : '',
+            location: typeof raw.location === 'string' ? raw.location.trim() : '',
+            pay,
+            payAmount: extractNumericPay(pay),
+            timestampMs,
+            createdAt: iso || undefined,
+            isNewSinceLastVisit,
+          });
+        }
+      }
+
+      // Sort vacancies: newest first
+      vacancies.sort((a, b) => b.timestampMs - a.timestampMs);
+
+      // Sort gigs: highest pay first, then newest first
+      gigs.sort((a, b) => {
+        if (b.payAmount !== a.payAmount) return b.payAmount - a.payAmount;
+        if (Boolean(b.pay) !== Boolean(a.pay)) return b.pay ? 1 : -1;
+        return b.timestampMs - a.timestampMs;
+      });
+
+      const resolvedName =
+        (user.displayName && user.displayName.trim()) ||
+        ownUserDocName ||
+        ownServiceName ||
+        ownListingName ||
+        getFallbackEmailName(user.email || '');
+
+      const newVacancyCount = vacancies.filter((v) => v.isNewSinceLastVisit).length;
+
+      return {
+        greetingName: resolvedName,
+        recentVacancies: vacancies.slice(0, 3),
+        highPayGigs: gigs.slice(0, 3),
+        totalNewVacancies: newVacancyCount > 0 ? newVacancyCount : vacancies.length,
+        totalAvailableGigs: gigs.length,
+      };
+    }, [listingsDocs, ownServiceName, ownUserDocName, user.displayName, user.email, user.uid]);
+
+  if (!open) return null;
+
+  const hasVacancies = recentVacancies.length > 0;
+  const hasGigs = highPayGigs.length > 0;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="welcome-back-title"
+      onClick={onClose}
+      className="fixed inset-0 z-[45] flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      >
+        {/* Top Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-gradient-to-br from-emerald-50/90 via-white to-white px-5 py-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs">
+              <Sparkles className="h-5 w-5" strokeWidth={2.2} />
+            </div>
+            <div className="min-w-0">
+              <h2
+                id="welcome-back-title"
+                className="font-display truncate text-base font-bold text-slate-900"
+              >
+                {greetingName ? `Welcome back, ${greetingName}!` : 'Welcome back!'}
+              </h2>
+              <p className="mt-0.5 text-xs leading-snug text-slate-600">
+                Here&apos;s what you might have missed while you were away.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close welcome message"
+            title="Close"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+          {loading ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs text-slate-500">
+              <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+              <span>Checking recent vacancies &amp; high-pay GiGs...</span>
+            </div>
+          ) : !hasVacancies && !hasGigs ? (
+            <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-4 text-center">
+              <p className="text-sm font-semibold text-slate-900">
+                You&apos;re all caught up!
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                Explore available GiGs or browse permanent Vacancies whenever you&apos;re ready.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onNavigateTab('gigs');
+                  }}
+                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  <span>Browse GiGs</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onNavigateTab('vacancies');
+                  }}
+                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  <span>Vacancies</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* High-Pay GiGs Section */}
+              {hasGigs && (
+                <section aria-labelledby="welcome-gigs-heading">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Wrench className="h-3.5 w-3.5 text-emerald-700" strokeWidth={2.3} />
+                      <h3
+                        id="welcome-gigs-heading"
+                        className="font-display text-xs font-bold uppercase tracking-wide text-slate-800"
+                      >
+                        Available High-Pay GiGs ({totalAvailableGigs})
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigateTab('gigs');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      <span>View all</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {highPayGigs.map((gig) => (
+                      <button
+                        key={gig.id}
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onNavigateTab('gigs');
+                        }}
+                        className="flex w-full items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50/40"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-bold text-slate-900">
+                              {gig.title}
+                            </p>
+                            {gig.isNewSinceLastVisit && (
+                              <span className="shrink-0 text-[10px] font-bold text-emerald-700">
+                                New
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                            {gig.category && <span>{gig.category}</span>}
+                            {gig.location && (
+                              <span className="inline-flex items-center gap-0.5 truncate">
+                                <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
+                                <span className="truncate">{gig.location}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          {gig.pay ? (
+                            <p className="text-xs font-extrabold text-emerald-700">
+                              {gig.pay}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] font-semibold text-emerald-700">
+                              Open
+                            </p>
+                          )}
+                          <p className="mt-0.5 text-[10px] text-slate-400">
+                            {formatRelativeTime(gig.createdAt)}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* New Recent Vacancies Section */}
+              {hasVacancies && (
+                <section aria-labelledby="welcome-vacancies-heading">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <ClipboardList
+                        className="h-3.5 w-3.5 text-emerald-700"
+                        strokeWidth={2.3}
+                      />
+                      <h3
+                        id="welcome-vacancies-heading"
+                        className="font-display text-xs font-bold uppercase tracking-wide text-slate-800"
+                      >
+                        New Recent Vacancies ({totalNewVacancies})
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigateTab('vacancies');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      <span>View all</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {recentVacancies.map((vac) => (
+                      <button
+                        key={vac.id}
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onNavigateTab('vacancies');
+                        }}
+                        className="flex w-full items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50/40"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-bold text-slate-900">
+                              {vac.title}
+                            </p>
+                            {vac.isNewSinceLastVisit && (
+                              <span className="shrink-0 text-[10px] font-bold text-emerald-700">
+                                New
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                            {vac.companyName && (
+                              <span className="inline-flex items-center gap-1 truncate">
+                                <Briefcase className="h-3 w-3 shrink-0 text-slate-400" />
+                                <span className="truncate">{vac.companyName}</span>
+                              </span>
+                            )}
+                            {vac.location && (
+                              <span className="inline-flex items-center gap-0.5 truncate">
+                                <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
+                                <span className="truncate">{vac.location}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          {vac.salary ? (
+                            <p className="text-xs font-bold text-emerald-700">
+                              {vac.salary}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] font-semibold text-slate-600">
+                              Permanent
+                            </p>
+                          )}
+                          <p className="mt-0.5 text-[10px] text-slate-400">
+                            {formatRelativeTime(vac.createdAt)}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Footer with clear Close action */}
+        <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-[38px] w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 active:scale-[0.99]"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

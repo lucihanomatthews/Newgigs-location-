@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -41,6 +41,10 @@ import {
 } from './components/LocationFilterDropdown';
 import { FeatureInfoButton } from './components/FeatureInfoButton';
 import { WelcomeSlideshow } from './components/WelcomeSlideshow';
+import {
+  recordLastVisitTimestamp,
+  WelcomeBackPopup,
+} from './components/WelcomeBackPopup';
 import {
   NotificationBellButton,
   NotificationPopover,
@@ -121,6 +125,9 @@ export default function App() {
   } | null>(null);
   const [showIntro, setShowIntro] = useState(true);
   const [introClosing, setIntroClosing] = useState(false);
+  const [welcomeBackOpen, setWelcomeBackOpen] = useState(false);
+  const welcomeShownForUidRef = useRef<string | null>(null);
+  const justSignedUpRef = useRef(false);
   const anyModalOpen =
     serviceModalOpen ||
     businessModalOpen ||
@@ -192,26 +199,43 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!user || showIntro || anyModalOpen) return;
+    if (welcomeShownForUidRef.current === user.uid) return;
+    welcomeShownForUidRef.current = user.uid;
+    if (justSignedUpRef.current) {
+      justSignedUpRef.current = false;
+      recordLastVisitTimestamp(user.uid);
+      return;
+    }
+    setWelcomeBackOpen(true);
+  }, [user, showIntro, anyModalOpen]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setNotice(null);
     try {
       if (mode === 'signup') {
+        justSignedUpRef.current = true;
         const res = await signUpWithEmailPassword(null, email, password);
         if (res.alreadyRegistered) {
+          justSignedUpRef.current = false;
           setNotice({ type: 'err', text: 'Email already registered. Sign in instead.' });
         } else if (res.needsEmailConfirmation) {
+          justSignedUpRef.current = false;
           setPassword('');
           setNotice({ type: 'ok', text: 'Check your email to confirm your account.' });
         } else {
           setPassword('');
         }
       } else {
+        justSignedUpRef.current = false;
         await signInWithEmailPassword(null, email, password);
         setPassword('');
       }
     } catch (err: any) {
+      justSignedUpRef.current = false;
       setNotice({ type: 'err', text: err?.message || 'Authentication failed.' });
     } finally {
       setBusy(false);
@@ -234,8 +258,12 @@ export default function App() {
     setBusy(true);
     setNotice(null);
     try {
+      recordLastVisitTimestamp(user?.uid);
       await markUserOffline(user?.uid);
       await signOutUser(null);
+      welcomeShownForUidRef.current = null;
+      justSignedUpRef.current = false;
+      setWelcomeBackOpen(false);
       setEmail('');
       setPassword('');
       setAgreedToTerms(false);
@@ -884,6 +912,15 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {user && (
+        <WelcomeBackPopup
+          user={user}
+          open={welcomeBackOpen}
+          onClose={() => setWelcomeBackOpen(false)}
+          onNavigateTab={(tab) => setActiveTab(tab)}
+        />
       )}
 
       {user && <GigRequestPopup user={user} />}
