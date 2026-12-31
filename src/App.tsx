@@ -742,10 +742,19 @@ export default function App() {
                   aria-label={item.label}
                   className="flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-black transition active:scale-95"
                 >
-                  <Icon
-                    className={isGigs ? 'h-7 w-7 shrink-0 text-black' : 'h-5 w-5 shrink-0 text-black'}
-                    strokeWidth={active ? 2.6 : 2}
-                  />
+                  {isGigs ? (
+                    <span className="gig-circle-glow flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-emerald-500 bg-white">
+                      <Icon
+                        className="h-5 w-5 shrink-0 text-black"
+                        strokeWidth={active ? 2.6 : 2.2}
+                      />
+                    </span>
+                  ) : (
+                    <Icon
+                      className="h-5 w-5 shrink-0 text-black"
+                      strokeWidth={active ? 2.6 : 2}
+                    />
+                  )}
                   <span
                     className={`max-w-full text-center text-[10px] leading-tight text-black ${
                       active ? 'font-bold' : 'font-medium'
