@@ -681,7 +681,9 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
+                  disabled={active}
                   onClick={() => {
+                    if (active) return;
                     setShowAddServiceModal(false);
                     setServiceModalOpen(false);
                     setShowAddBusinessModal(false);
@@ -693,11 +695,13 @@ export default function App() {
                     setShowAddSeekerModal(false);
                     setSeekerModalOpen(false);
                     setNotificationsOpen(false);
-                    setActiveTab((prev) => (prev === item.id ? null : item.id));
+                    setActiveTab(item.id);
                   }}
                   aria-current={active ? 'page' : undefined}
                   aria-label={item.label}
-                  className="flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-black transition active:scale-95"
+                  className={`flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-black transition ${
+                    active ? 'cursor-default' : 'cursor-pointer active:scale-95'
+                  }`}
                 >
                   {isGigs ? (
                     <span className="gig-circle-glow flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-emerald-500 bg-white">
