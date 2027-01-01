@@ -524,13 +524,7 @@ export function HireServicesView({
         </div>
       )}
 
-      <div className="mb-5">
-        <UserProfitBalanceCard
-          userId={user.uid}
-          roleContext="service"
-          userDisplayName={user.displayName || user.email}
-        />
-      </div>
+
 
       {loading ? (
         <div className="flex justify-center pt-10">

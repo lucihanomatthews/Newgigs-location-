@@ -44,6 +44,7 @@ import {
   type AppAuthUser,
 } from '../lib/supabaseData';
 import { useUserCurrency } from '../hooks/useUserCurrency';
+import { ToolsWallpaper } from './ToolsWallpaper';
 
 interface AdminDashboardProps {
   open: boolean;
@@ -384,6 +385,8 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
       aria-label="Admin Dashboard"
       className="fixed inset-0 z-[100] flex flex-col bg-slate-950 text-slate-100 antialiased overflow-hidden animate-in fade-in duration-150"
     >
+      <ToolsWallpaper />
+      <div className="relative z-10 flex flex-col h-full w-full min-h-0">
       {/* Top Admin Executive Bar - spans full viewport width */}
       <header className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 sm:px-6 backdrop-blur-md">
         <div className="flex items-center gap-3 min-w-0">
@@ -1275,6 +1278,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -49,6 +49,7 @@ import { ShareAppModal } from './components/ShareAppModal';
 import { NewUserOnboardingModal } from './components/NewUserOnboardingModal';
 import { LogoutShareReminderModal } from './components/LogoutShareReminderModal';
 import { AdminDashboard } from './components/AdminDashboard';
+import { SmallProfitButton } from './components/SmallProfitButton';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
@@ -616,6 +617,9 @@ export default function App() {
                 resetKey={activeTab}
               />
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {(activeTab === 'seekers' || activeTab === 'services') && user && (
+                  <SmallProfitButton userId={user.uid} roleContext={activeTab === 'seekers' ? 'seeker' : 'service'} />
+                )}
                 <FeatureInfoButton featureId={activeTab} />
                 {isAdmin && (
                   <button

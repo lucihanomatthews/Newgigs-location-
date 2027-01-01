@@ -579,13 +579,7 @@ export function SeekersView({
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden px-3 pt-28 pb-8 sm:px-5">
-      <div className="mb-5">
-        <UserProfitBalanceCard
-          userId={user.uid}
-          roleContext="seeker"
-          userDisplayName={user.displayName || user.email}
-        />
-      </div>
+
 
       {loading ? (
         <div className="flex justify-center pt-10">
