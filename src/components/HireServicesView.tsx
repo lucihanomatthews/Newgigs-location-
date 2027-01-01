@@ -40,11 +40,6 @@ import {
 import type { UserRatingsMap } from '../hooks/useUserRatings';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 import {
-  formatCurrencyText,
-  formatUserInputWithCurrency,
-} from '../lib/currency';
-import { useUserCurrency } from '../hooks/useUserCurrency';
-import {
   checkContentSafety,
   checkWebsiteSafety,
   getReportedListingIds,
@@ -54,7 +49,6 @@ import {
 } from '../lib/privacyAndSafety';
 import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
-import { UserProfitBalanceCard } from './UserProfitBalanceCard';
 
 export interface HireServiceListing {
   id: string;
@@ -63,8 +57,6 @@ export interface HireServiceListing {
   businessName: string;
   category: string;
   location: string;
-  rate: string;
-  currencyCode?: string;
   description: string;
   phone: string;
   email: string;
@@ -82,7 +74,6 @@ interface ServiceFormState {
   businessName: string;
   category: string;
   location: string;
-  rate: string;
   description: string;
   phone: string;
   email: string;
@@ -104,6 +95,7 @@ interface HireServicesViewProps {
   onModalOpenChange?: (open: boolean) => void;
   onlineUsers?: Record<string, boolean>;
   userRatings?: UserRatingsMap;
+  canCreateService?: boolean;
 }
 
 const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => ({
@@ -111,7 +103,6 @@ const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => (
   businessName: defaults?.businessName || '',
   category: defaults?.category || '',
   location: defaults?.location || '',
-  rate: defaults?.rate || '',
   description: defaults?.description || '',
   phone: defaults?.phone || '',
   email: defaults?.email || '',
@@ -172,8 +163,6 @@ function mapDocToService(id: string, raw: any): HireServiceListing | null {
     businessName: typeof raw.businessName === 'string' ? raw.businessName : '',
     category: typeof raw.category === 'string' ? raw.category : '',
     location: typeof raw.location === 'string' ? raw.location : '',
-    rate: typeof raw.rate === 'string' ? raw.rate : '',
-    currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined,
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
     email: typeof raw.email === 'string' ? raw.email : '',
@@ -199,9 +188,10 @@ export function HireServicesView({
   onModalOpenChange,
   onlineUsers = {},
   userRatings = {},
+  canCreateService = true,
 }: HireServicesViewProps) {
-  const userCurrency = useUserCurrency();
   const [services, setServices] = useState<HireServiceListing[]>([]);
+  const [userProfileType, setUserProfileType] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -228,7 +218,24 @@ export function HireServicesView({
   const [formError, setFormError] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const modalVisible = createModalOpen || editingService !== null;
+  const canCreate =
+    canCreateService &&
+    userProfileType !== 'seeker' &&
+    userProfileType !== 'business';
+  const modalVisible = (createModalOpen && canCreate) || editingService !== null;
+
+  useEffect(() => {
+    if (createModalOpen && !canCreate) {
+      onCloseCreateModal();
+      setPopupMessage({
+        title: 'Hire Service Post Restricted',
+        text:
+          userProfileType === 'business'
+            ? 'Business accounts cannot create a Hire Service post. You can create Vacancies and GiG posts instead.'
+            : 'Seeker accounts cannot create a Hire Service post. You can post casual GiGs in the GiGs tab.',
+      });
+    }
+  }, [createModalOpen, canCreate, userProfileType, onCloseCreateModal]);
 
   useEffect(() => {
     setReportedIds(getReportedListingIds(user.uid));
@@ -286,6 +293,11 @@ export function HireServicesView({
       .then((snap) => {
         if (!active) return;
         const data = snap.exists() ? snap.data() : null;
+        const pt =
+          typeof data?.profileType === 'string'
+            ? data.profileType.trim().toLowerCase()
+            : '';
+        setUserProfileType(pt);
         const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
         setProfileDefaults({
           businessName: typeof bp.businessName === 'string' ? bp.businessName : '',
@@ -336,7 +348,7 @@ export function HireServicesView({
         return false;
       }
       if (!q) return true;
-      return [s.title, s.businessName, s.category, s.location, s.address, s.description, s.rate]
+      return [s.title, s.businessName, s.category, s.location, s.address, s.description]
         .join(' ')
         .toLowerCase()
         .includes(q);
@@ -358,7 +370,6 @@ export function HireServicesView({
       businessName: service.businessName,
       category: service.category,
       location: service.location,
-      rate: service.rate,
       description: service.description,
       phone: service.phone,
       email: service.email,
@@ -393,6 +404,14 @@ export function HireServicesView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingService && !canCreate) {
+      setFormError(
+        userProfileType === 'business'
+          ? 'Business accounts cannot create a Hire Service post. You can create Vacancies and GiG posts instead.'
+          : 'Seeker accounts cannot create a Hire Service post. Only casual GiG posts are allowed.'
+      );
+      return;
+    }
     const cleanTitle = form.title.trim();
     const cleanDescription = form.description.trim();
     if (!cleanTitle) {
@@ -413,7 +432,6 @@ export function HireServicesView({
       form.businessName,
       form.category,
       form.location,
-      form.rate,
       form.hours,
       form.phone,
       form.email
@@ -439,8 +457,7 @@ export function HireServicesView({
         businessName: form.businessName.trim(),
         category: form.category.trim(),
         location: form.location.trim(),
-        rate: formatUserInputWithCurrency(form.rate, userCurrency),
-        currencyCode: userCurrency.currencyCode,
+        rate: '',
         description: cleanDescription,
         phone: form.phone.trim(),
         email: form.email.trim(),
@@ -549,19 +566,25 @@ export function HireServicesView({
             {searchQuery.trim()
               ? 'Try a different search term or clear the search bar.'
               : selectedCategory !== 'All'
-                ? `Be the first to list a ${selectedCategory} service, or view all trades.`
-                : 'Use the + icon inside the search bar to list a service ready to be hired.'}
+                ? canCreate
+                  ? `Be the first to list a ${selectedCategory} service, or view all trades.`
+                  : `No ${selectedCategory} services listed yet.`
+                : canCreate
+                  ? 'Use the + icon inside the search bar to list a service ready to be hired.'
+                  : 'Only Hire Service accounts can post listings here.'}
           </p>
-          {!searchQuery.trim() && (
+          {!searchQuery.trim() && (canCreate || (selectedCategory !== 'All' && onClearCategory)) && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenCreateModal}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add service</span>
-              </button>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={onOpenCreateModal}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add service</span>
+                </button>
+              )}
               {selectedCategory !== 'All' && onClearCategory && (
                 <button
                   type="button"
@@ -692,10 +715,7 @@ export function HireServicesView({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <p className="min-w-0 truncate text-xs font-semibold tabular-nums text-emerald-700">
-                    {formatCurrencyText(service.rate, userCurrency, service.currencyCode) || '\u00A0'}
-                  </p>
+                <div className="mt-2.5 flex items-center justify-end">
                   <button
                     type="button"
                     aria-expanded={isExpanded}
@@ -946,31 +966,17 @@ export function HireServicesView({
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Location / area
-                  </label>
-                  <LocationAutocompleteInput
-                    mode="area"
-                    value={form.location}
-                    onChange={(val) => setForm((prev) => ({ ...prev, location: val }))}
-                    placeholder="e.g. Cape Town"
-                    ariaLabel="Location / area"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Rate / pricing
-                  </label>
-                  <input
-                    type="text"
-                    value={form.rate}
-                    onChange={(e) => setForm((prev) => ({ ...prev, rate: e.target.value }))}
-                    placeholder={`e.g. ${userCurrency.sampleHourlyRate} or Free quote`}
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-                  />
-                </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Location / area
+                </label>
+                <LocationAutocompleteInput
+                  mode="area"
+                  value={form.location}
+                  onChange={(val) => setForm((prev) => ({ ...prev, location: val }))}
+                  placeholder="e.g. Cape Town"
+                  ariaLabel="Location / area"
+                />
               </div>
 
               <div>

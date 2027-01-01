@@ -119,6 +119,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab | null>(null);
+  const [userProfileType, setUserProfileType] = useState<string>('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
@@ -246,14 +247,22 @@ export default function App() {
           .then((snap) => {
             if (!active) return;
             const data = snap.exists() ? snap.data() : null;
+            const pt =
+              typeof data?.profileType === 'string'
+                ? data.profileType.trim().toLowerCase()
+                : '';
+            setUserProfileType(pt);
             if (!data?.onboardingCompleted) {
               setShowOnboardingModal(true);
             }
           })
           .catch(() => {
             if (!active) return;
+            setUserProfileType('');
             setShowOnboardingModal(true);
           });
+      } else {
+        setUserProfileType('');
       }
     });
     return () => {
@@ -472,6 +481,7 @@ export default function App() {
       setAgreedToTerms(false);
       setMode('signup');
       setActiveTab(null);
+      setUserProfileType('');
       setSettingsOpen(false);
       setHelpAboutOpen(false);
       setShareModalOpen(false);
@@ -531,6 +541,22 @@ export default function App() {
             ? 'Search businesses...'
             : 'Search hire services...';
 
+  const canCreateForTab = (tab: NavTab | null): boolean => {
+    if (!tab) return false;
+    if (tab === 'services') {
+      return userProfileType !== 'seeker' && userProfileType !== 'business';
+    }
+    if (tab === 'vacancies') {
+      return userProfileType !== 'seeker';
+    }
+    if (tab === 'business') {
+      return userProfileType !== 'seeker';
+    }
+    return true;
+  };
+
+  const canCreateOnActiveTab = canCreateForTab(activeTab);
+
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
       <ToolsWallpaper />
@@ -546,7 +572,13 @@ export default function App() {
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
               className={`h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 ${
-                searchQuery ? 'pr-[76px]' : 'pr-[48px]'
+                canCreateOnActiveTab
+                  ? searchQuery
+                    ? 'pr-[76px]'
+                    : 'pr-[48px]'
+                  : searchQuery
+                    ? 'pr-[44px]'
+                    : 'pr-4'
               }`}
             />
             {searchQuery && (
@@ -554,47 +586,51 @@ export default function App() {
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-12 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className={`absolute top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 ${
+                  canCreateOnActiveTab ? 'right-12' : 'right-3'
+                }`}
               >
                 <X className="h-4 w-4" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setNotificationsOpen(false);
-                if (activeTab === 'services') setShowAddServiceModal(true);
-                else if (activeTab === 'business') setShowAddBusinessModal(true);
-                else if (activeTab === 'gigs') setShowAddGigModal(true);
-                else if (activeTab === 'vacancies') setShowAddVacancyModal(true);
-                else if (activeTab === 'seekers') setShowAddSeekerModal(true);
-              }}
-              aria-label={
-                activeTab === 'services'
-                  ? 'Add service'
-                  : activeTab === 'business'
-                    ? 'Add business'
-                    : activeTab === 'gigs'
-                      ? 'Add GiG'
-                      : activeTab === 'vacancies'
-                        ? 'Add permanent vacancy'
-                        : 'Add seeker profile'
-              }
-              title={
-                activeTab === 'services'
-                  ? 'Add service'
-                  : activeTab === 'business'
-                    ? 'Add business'
-                    : activeTab === 'gigs'
-                      ? 'Add GiG'
-                      : activeTab === 'vacancies'
-                        ? 'Add permanent vacancy'
-                        : 'Add seeker profile'
-              }
-              className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.5} />
-            </button>
+            {canCreateOnActiveTab && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  if (activeTab === 'services') setShowAddServiceModal(true);
+                  else if (activeTab === 'business') setShowAddBusinessModal(true);
+                  else if (activeTab === 'gigs') setShowAddGigModal(true);
+                  else if (activeTab === 'vacancies') setShowAddVacancyModal(true);
+                  else if (activeTab === 'seekers') setShowAddSeekerModal(true);
+                }}
+                aria-label={
+                  activeTab === 'services'
+                    ? 'Add service'
+                    : activeTab === 'business'
+                      ? 'Add business'
+                      : activeTab === 'gigs'
+                        ? 'Add GiG'
+                        : activeTab === 'vacancies'
+                          ? 'Add permanent vacancy'
+                          : 'Add seeker profile'
+                }
+                title={
+                  activeTab === 'services'
+                    ? 'Add service'
+                    : activeTab === 'business'
+                      ? 'Add business'
+                      : activeTab === 'gigs'
+                        ? 'Add GiG'
+                        : activeTab === 'vacancies'
+                          ? 'Add permanent vacancy'
+                          : 'Add seeker profile'
+                }
+                className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.5} />
+              </button>
+            )}
           </div>
           <NotificationPopover
             notifications={notifications}
@@ -750,6 +786,7 @@ export default function App() {
             onOpenCreateModal={() => setShowAddVacancyModal(true)}
             onModalOpenChange={setVacancyModalOpen}
             onlineUsers={onlineUsers}
+            canCreateVacancy={canCreateForTab('vacancies')}
           />
         )}
         {user && activeTab === 'services' && (
@@ -767,6 +804,7 @@ export default function App() {
             onModalOpenChange={setServiceModalOpen}
             onlineUsers={onlineUsers}
             userRatings={userRatings}
+            canCreateService={canCreateForTab('services')}
           />
         )}
         {user && activeTab === 'business' && (
@@ -786,6 +824,7 @@ export default function App() {
             userRatings={userRatings}
             onCreateVacancy={handleDirectCreateVacancy}
             onCreateGig={handleDirectCreateGig}
+            canCreateBusiness={canCreateForTab('business')}
           />
         )}
         {user && activeTab === 'gigs' && (
@@ -1441,6 +1480,7 @@ export default function App() {
           open={showOnboardingModal}
           user={user}
           onComplete={(profileType, selectedTrade) => {
+            setUserProfileType(profileType);
             setShowOnboardingModal(false);
             if (profileType === 'seeker') {
               setActiveTab('seekers');

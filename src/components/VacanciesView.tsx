@@ -108,6 +108,7 @@ interface VacanciesViewProps {
   onCloseCreateModal: () => void;
   onOpenCreateModal: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  canCreateVacancy?: boolean;
 }
 
 const EMPTY_FORM = (defaults?: Partial<VacancyFormState>): VacancyFormState => ({
@@ -203,9 +204,11 @@ export function VacanciesView({
   onCloseCreateModal,
   onOpenCreateModal,
   onModalOpenChange,
+  canCreateVacancy = true,
 }: VacanciesViewProps) {
   const userCurrency = useUserCurrency();
   const [vacancies, setVacancies] = useState<VacancyListing[]>([]);
+  const [userProfileType, setUserProfileType] = useState('');
   const [requests, setRequests] = useState<GigApplicationRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -241,7 +244,18 @@ export function VacanciesView({
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const modalVisible = createModalOpen || editingVacancy !== null || applyingVacancy !== null;
+  const canCreate = canCreateVacancy && userProfileType !== 'seeker';
+  const modalVisible = (createModalOpen && canCreate) || editingVacancy !== null || applyingVacancy !== null;
+
+  useEffect(() => {
+    if (createModalOpen && !canCreate) {
+      onCloseCreateModal();
+      setPopupMessage({
+        title: 'Vacancy Post Restricted',
+        text: 'Seeker accounts can only create casual GiG posts and seeker listings.',
+      });
+    }
+  }, [createModalOpen, canCreate, onCloseCreateModal]);
 
   useEffect(() => {
     setReportedIds(getReportedListingIds(user.uid));
@@ -337,6 +351,11 @@ export function VacanciesView({
       .then(([snap, ownBiz]) => {
         if (!active) return;
         const data = snap.exists() ? snap.data() : null;
+        const pt =
+          typeof data?.profileType === 'string'
+            ? data.profileType.trim().toLowerCase()
+            : '';
+        setUserProfileType(pt);
         const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
         const pick = (bpVal: unknown, bizVal: unknown, fallback = '') =>
           typeof bpVal === 'string' && bpVal.trim()
@@ -459,6 +478,10 @@ export function VacanciesView({
 
   const handleSubmitVacancy = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingVacancy && !canCreate) {
+      setFormError('Seeker accounts can only create casual GiG posts.');
+      return;
+    }
     const cleanTitle = form.title.trim();
     const cleanDescription = form.description.trim();
     if (!cleanTitle) {
@@ -667,19 +690,25 @@ export function VacanciesView({
             {searchQuery.trim()
               ? 'Try a different search term or clear the search bar.'
               : selectedCategory !== 'All'
-                ? `Be the first to post a permanent ${selectedCategory} vacancy, or view all trades.`
-                : 'Use the + icon inside the search bar to post a permanent job vacancy.'}
+                ? canCreate
+                  ? `Be the first to post a permanent ${selectedCategory} vacancy, or view all trades.`
+                  : `No permanent ${selectedCategory} vacancies yet.`
+                : canCreate
+                  ? 'Use the + icon inside the search bar to post a permanent job vacancy.'
+                  : 'Browse permanent vacancies and apply when you see a good fit.'}
           </p>
-          {!searchQuery.trim() && (
+          {!searchQuery.trim() && (canCreate || (selectedCategory !== 'All' && onClearCategory)) && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenCreateModal}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add permanent vacancy</span>
-              </button>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={onOpenCreateModal}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add permanent vacancy</span>
+                </button>
+              )}
               {selectedCategory !== 'All' && onClearCategory && (
                 <button
                   type="button"
@@ -1012,7 +1041,7 @@ export function VacanciesView({
       )}
 
       {/* Create / Edit Permanent Vacancy Modal */}
-      {(createModalOpen || editingVacancy !== null) && (
+      {((createModalOpen && canCreate) || editingVacancy !== null) && (
         <div
           role="dialog"
           aria-modal="true"

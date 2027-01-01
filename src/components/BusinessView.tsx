@@ -44,8 +44,6 @@ import {
 import { BUSINESS_WORK_TRADES } from '../data/casualGigTypes';
 import type { UserRatingsMap } from '../hooks/useUserRatings';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
-import { formatCurrencyText, formatUserInputWithCurrency } from '../lib/currency';
-import { useUserCurrency } from '../hooks/useUserCurrency';
 import {
   checkContentSafety,
   checkWebsiteSafety,
@@ -64,8 +62,6 @@ export interface BusinessListing {
   businessName: string;
   category: string;
   location: string;
-  rate: string;
-  currencyCode?: string;
   description: string;
   phone: string;
   email: string;
@@ -82,7 +78,6 @@ interface BusinessFormState {
   businessName: string;
   category: string;
   location: string;
-  rate: string;
   description: string;
   phone: string;
   email: string;
@@ -106,6 +101,7 @@ interface BusinessViewProps {
   userRatings?: UserRatingsMap;
   onCreateVacancy?: () => void;
   onCreateGig?: () => void;
+  canCreateBusiness?: boolean;
 }
 
 const EMPTY_FORM = (defaults?: Partial<BusinessFormState>): BusinessFormState => ({
@@ -113,7 +109,6 @@ const EMPTY_FORM = (defaults?: Partial<BusinessFormState>): BusinessFormState =>
   businessName: defaults?.businessName || '',
   category: defaults?.category || '',
   location: defaults?.location || '',
-  rate: defaults?.rate || '',
   description: defaults?.description || '',
   phone: defaults?.phone || '',
   email: defaults?.email || '',
@@ -181,8 +176,6 @@ function mapDocToBusiness(id: string, raw: any): BusinessListing | null {
     businessName,
     category: typeof raw.category === 'string' ? raw.category : '',
     location: typeof raw.location === 'string' ? raw.location : '',
-    rate: typeof raw.rate === 'string' ? raw.rate : '',
-    currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : undefined,
     description,
     phone: typeof raw.phone === 'string' ? raw.phone : '',
     email: typeof raw.email === 'string' ? raw.email : '',
@@ -209,8 +202,8 @@ export function BusinessView({
   userRatings = {},
   onCreateVacancy,
   onCreateGig,
+  canCreateBusiness = true,
 }: BusinessViewProps) {
-  const userCurrency = useUserCurrency();
   const [businesses, setBusinesses] = useState<BusinessListing[]>([]);
   const [userProfileType, setUserProfileType] = useState('');
   const [loading, setLoading] = useState(true);
@@ -242,7 +235,18 @@ export function BusinessView({
   const CUSTOM_TRADE_VALUE = '__custom__';
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const modalVisible = createModalOpen || editingBusiness !== null;
+  const canCreate = canCreateBusiness && userProfileType !== 'seeker';
+  const modalVisible = (createModalOpen && canCreate) || editingBusiness !== null;
+
+  useEffect(() => {
+    if (createModalOpen && !canCreate) {
+      onCloseCreateModal();
+      setPopupMessage({
+        title: 'Not Available for Seekers',
+        text: 'Seeker accounts can only create casual GiG posts and seeker listings.',
+      });
+    }
+  }, [createModalOpen, canCreate, onCloseCreateModal]);
 
   useEffect(() => {
     setReportedIds(getReportedListingIds(user.uid));
@@ -369,7 +373,7 @@ export function BusinessView({
         return false;
       }
       if (!q) return true;
-      return [b.title, b.businessName, b.category, b.location, b.description, b.rate]
+      return [b.title, b.businessName, b.category, b.location, b.description]
         .join(' ')
         .toLowerCase()
         .includes(q);
@@ -392,7 +396,6 @@ export function BusinessView({
       businessName: business.businessName,
       category: business.category,
       location: business.location,
-      rate: business.rate,
       description: business.description,
       phone: business.phone,
       email: business.email,
@@ -427,6 +430,10 @@ export function BusinessView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingBusiness && !canCreate) {
+      setFormError('Seeker accounts can only create casual GiG posts.');
+      return;
+    }
     const cleanTitle = form.title.trim();
     const cleanBusinessName = form.businessName.trim();
     const cleanDescription = form.description.trim();
@@ -448,7 +455,6 @@ export function BusinessView({
       cleanBusinessName,
       form.category,
       form.location,
-      form.rate,
       cleanDescription,
       form.hours
     );
@@ -474,8 +480,7 @@ export function BusinessView({
         businessName: cleanBusinessName || cleanTitle,
         category: form.category.trim(),
         location: form.location.trim(),
-        rate: formatUserInputWithCurrency(form.rate, userCurrency),
-        currencyCode: userCurrency.currencyCode,
+        rate: '',
         description: cleanDescription,
         phone: form.phone.trim(),
         email: form.email.trim(),
@@ -620,19 +625,25 @@ export function BusinessView({
             {searchQuery.trim()
               ? 'Try a different search term or clear the search bar.'
               : selectedCategory !== 'All'
-                ? `Be the first to list a ${selectedCategory} business, or view all trades.`
-                : 'Use the + icon inside the search bar to list your business.'}
+                ? canCreate
+                  ? `Be the first to list a ${selectedCategory} business, or view all trades.`
+                  : `No ${selectedCategory} businesses listed yet.`
+                : canCreate
+                  ? 'Use the + icon inside the search bar to list your business.'
+                  : 'Browse listed businesses here once they are posted.'}
           </p>
-          {!searchQuery.trim() && (
+          {!searchQuery.trim() && (canCreate || (selectedCategory !== 'All' && onClearCategory)) && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenCreateModal}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add business</span>
-              </button>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={onOpenCreateModal}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add business</span>
+                </button>
+              )}
               {selectedCategory !== 'All' && onClearCategory && (
                 <button
                   type="button"
@@ -767,12 +778,7 @@ export function BusinessView({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <p className="min-w-0 flex-1 break-words text-xs font-semibold tabular-nums text-emerald-700">
-                    {business.rate
-                      ? formatCurrencyText(business.rate, userCurrency, business.currencyCode)
-                      : '\u00A0'}
-                  </p>
+                <div className="mt-2.5 flex items-center justify-end">
                   <button
                     type="button"
                     aria-expanded={isExpanded}
@@ -1081,31 +1087,17 @@ export function BusinessView({
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Location / area
-                  </label>
-                  <LocationAutocompleteInput
-                    mode="area"
-                    value={form.location}
-                    onChange={(val) => setForm((prev) => ({ ...prev, location: val }))}
-                    placeholder="e.g. Cape Town"
-                    ariaLabel="Location / area"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Rate / pricing
-                  </label>
-                  <input
-                    type="text"
-                    value={form.rate}
-                    onChange={(e) => setForm((prev) => ({ ...prev, rate: e.target.value }))}
-                    placeholder={`e.g. Free quotes or ${userCurrency.sampleHourlyRate}`}
-                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-                  />
-                </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Location / area
+                </label>
+                <LocationAutocompleteInput
+                  mode="area"
+                  value={form.location}
+                  onChange={(val) => setForm((prev) => ({ ...prev, location: val }))}
+                  placeholder="e.g. Cape Town"
+                  ariaLabel="Location / area"
+                />
               </div>
 
               <div>
