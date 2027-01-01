@@ -18,6 +18,7 @@ import {
   Share2,
   ShieldAlert,
   ShieldCheck,
+  User,
   Users,
   Volume2,
   VolumeX,
@@ -49,6 +50,7 @@ import { ShareAppModal } from './components/ShareAppModal';
 import { NewUserOnboardingModal } from './components/NewUserOnboardingModal';
 import { LogoutShareReminderModal } from './components/LogoutShareReminderModal';
 import { AdminDashboard } from './components/AdminDashboard';
+import { UserProfileModal } from './components/UserProfileModal';
 import { SmallProfitButton } from './components/SmallProfitButton';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
@@ -168,6 +170,7 @@ export default function App() {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [logoutReminderOpen, setLogoutReminderOpen] = useState(false);
   const [adminDashboardOpen, setAdminDashboardOpen] = useState(false);
+  const [userProfileOpen, setUserProfileOpen] = useState(false);
   const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
   const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
@@ -182,7 +185,8 @@ export default function App() {
     vacancyModalOpen ||
     seekerModalOpen ||
     settingsOpen ||
-    adminDashboardOpen;
+    adminDashboardOpen ||
+    userProfileOpen;
 
   usePresenceHeartbeat(user);
   const onlineUsers = useOnlineUsersMap(Boolean(user));
@@ -518,7 +522,7 @@ export default function App() {
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
               className={`h-12 w-full rounded-full border border-slate-200/90 bg-white/95 pl-11 text-sm text-slate-900 placeholder:text-slate-400 shadow-lg backdrop-blur-md outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20 ${
-                searchQuery ? 'pr-[112px]' : 'pr-[84px]'
+                searchQuery ? 'pr-[140px]' : 'pr-[100px]'
               }`}
             />
             {searchQuery && (
@@ -526,22 +530,23 @@ export default function App() {
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                className="absolute top-1/2 right-24 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
-            <NotificationBellButton
-              unreadCount={unreadCount}
-              open={notificationsOpen}
-              onToggle={() => {
-                setNotificationsOpen((prev) => {
-                  const next = !prev;
-                  if (next) markAllRead();
-                  return next;
-                });
+            <button
+              type="button"
+              onClick={() => {
+                setNotificationsOpen(false);
+                setUserProfileOpen(true);
               }}
-            />
+              aria-label="User Profile"
+              title="User & Service Profile"
+              className="absolute top-1/2 right-12 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-slate-100 text-slate-700 shadow-sm transition hover:bg-slate-200 hover:text-slate-900 active:scale-95"
+            >
+              <User className="h-4 w-4" strokeWidth={2.2} />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -616,9 +621,6 @@ export default function App() {
                 }
                 resetKey={activeTab}
               />
-              {(activeTab === 'seekers' || activeTab === 'services') && user && (
-                <SmallProfitButton userId={user.uid} roleContext={activeTab === 'seekers' ? 'seeker' : 'service'} />
-              )}
               <FeatureInfoButton featureId={activeTab} />
               {isAdmin && (
                 <button
@@ -634,6 +636,18 @@ export default function App() {
                   <ShieldAlert className="h-3.5 w-3.5" strokeWidth={2.2} />
                 </button>
               )}
+              <NotificationBellButton
+                unreadCount={unreadCount}
+                open={notificationsOpen}
+                onToggle={() => {
+                  setNotificationsOpen((prev) => {
+                    const next = !prev;
+                    if (next) markAllRead();
+                    return next;
+                  });
+                }}
+                className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-sm backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95 relative"
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -1390,6 +1404,15 @@ export default function App() {
           open={adminDashboardOpen}
           onClose={() => setAdminDashboardOpen(false)}
           adminUser={user}
+        />
+      )}
+
+      {user && (
+        <UserProfileModal
+          user={user}
+          open={userProfileOpen}
+          onClose={() => setUserProfileOpen(false)}
+          isBusinessProfile={activeTab === 'business'}
         />
       )}
 

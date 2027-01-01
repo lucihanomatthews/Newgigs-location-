@@ -76,8 +76,11 @@ export function NotificationBellButton({
   unreadCount,
   open,
   onToggle,
-}: Pick<NotificationBellProps, 'unreadCount' | 'open' | 'onToggle'>) {
+  className,
+}: Pick<NotificationBellProps, 'unreadCount' | 'open' | 'onToggle'> & { className?: string }) {
   const hasUnread = unreadCount > 0;
+  const defaultClass =
+    'absolute top-1/2 right-11 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full transition active:scale-95';
   return (
     <button
       type="button"
@@ -89,7 +92,7 @@ export function NotificationBellButton({
       }
       aria-expanded={open}
       title="Notifications"
-      className={`absolute top-1/2 right-11 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full transition active:scale-95 ${
+      className={`${className || defaultClass} ${
         open
           ? 'bg-emerald-50 text-emerald-700'
           : hasUnread
