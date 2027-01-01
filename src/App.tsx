@@ -616,10 +616,10 @@ export default function App() {
                 }
                 resetKey={activeTab}
               />
+              {(activeTab === 'seekers' || activeTab === 'services') && user && (
+                <SmallProfitButton userId={user.uid} roleContext={activeTab === 'seekers' ? 'seeker' : 'service'} />
+              )}
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                {(activeTab === 'seekers' || activeTab === 'services') && user && (
-                  <SmallProfitButton userId={user.uid} roleContext={activeTab === 'seekers' ? 'seeker' : 'service'} />
-                )}
                 <FeatureInfoButton featureId={activeTab} />
                 {isAdmin && (
                   <button
