@@ -51,7 +51,6 @@ import { NewUserOnboardingModal } from './components/NewUserOnboardingModal';
 import { LogoutShareReminderModal } from './components/LogoutShareReminderModal';
 import { AdminDashboard } from './components/AdminDashboard';
 import { UserProfileModal } from './components/UserProfileModal';
-import { SmallProfitButton } from './components/SmallProfitButton';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
 import {
@@ -449,6 +448,7 @@ export default function App() {
       setMode('signup');
       setActiveTab(null);
       setSettingsOpen(false);
+      setUserProfileOpen(false);
       setHelpAboutOpen(false);
       setShareModalOpen(false);
       setSearchQuery('');

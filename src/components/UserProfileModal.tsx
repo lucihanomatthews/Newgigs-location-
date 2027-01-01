@@ -39,6 +39,15 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
   const [businessListings, setBusinessListings] = useState<any[]>([]);
 
   useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
     if (!open || !user?.uid) return;
     setActiveSection('overview');
     let active = true;
