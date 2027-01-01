@@ -41,7 +41,9 @@ import {
   type GigApplicationRequest,
 } from './GigRequestPopup';
 import { LocationAutocompleteInput } from './LocationAutocompleteInput';
-import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
+import { BUSINESS_WORK_TRADES, CASUAL_GIG_TYPES } from '../data/casualGigTypes';
+
+const VACANCY_TRADE_OPTIONS = Array.from(new Set([...BUSINESS_WORK_TRADES, ...CASUAL_GIG_TYPES]));
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 import {
   formatCurrencyText,
@@ -309,27 +311,53 @@ export function VacanciesView({
 
   useEffect(() => {
     let active = true;
-    getDoc(doc(db, 'users', user.uid))
-      .then((snap) => {
+    Promise.all([
+      getDoc(doc(db, 'users', user.uid)),
+      new Promise<any | null>((resolve) => {
+        const unsub = onSnapshot(collection(db, 'marketListings'), (snap) => {
+          unsub();
+          let ownBiz: any | null = null;
+          snap.docs.forEach((d) => {
+            if (ownBiz) return;
+            const raw = d.data();
+            const ownerId =
+              typeof raw?.userId === 'string'
+                ? raw.userId
+                : typeof raw?.user_id === 'string'
+                  ? raw.user_id
+                  : '';
+            if (raw?.type === 'business' && ownerId === user.uid) {
+              ownBiz = raw;
+            }
+          });
+          resolve(ownBiz);
+        });
+      }),
+    ])
+      .then(([snap, ownBiz]) => {
         if (!active) return;
         const data = snap.exists() ? snap.data() : null;
         const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
+        const pick = (bpVal: unknown, bizVal: unknown, fallback = '') =>
+          typeof bpVal === 'string' && bpVal.trim()
+            ? bpVal
+            : typeof bizVal === 'string' && bizVal.trim()
+              ? bizVal
+              : fallback;
         setDefaults({
-          companyName:
-            typeof bp.businessName === 'string' && bp.businessName.trim()
-              ? bp.businessName
-              : user.displayName || '',
-          category: typeof bp.category === 'string' ? bp.category : '',
-          location: typeof bp.location === 'string' ? bp.location : '',
+          companyName: pick(bp.businessName, ownBiz?.businessName || ownBiz?.title, user.displayName || ''),
+          category: pick(
+            bp.category,
+            ownBiz?.category,
+            typeof data?.primaryTrade === 'string' ? data.primaryTrade : ''
+          ),
+          location: pick(bp.location, ownBiz?.location),
           address: typeof bp.address === 'string' ? bp.address : '',
-          phone: typeof bp.phone === 'string' ? bp.phone : '',
-          email:
-            typeof bp.contactEmail === 'string' && bp.contactEmail.trim()
-              ? bp.contactEmail
-              : user.email,
-          hours: typeof bp.hours === 'string' ? bp.hours : '',
-          website: typeof bp.website === 'string' ? bp.website : '',
-          logoUrl: typeof bp.logoUrl === 'string' ? bp.logoUrl : '',
+          phone: pick(bp.phone, ownBiz?.phone),
+          email: pick(bp.contactEmail, ownBiz?.email, user.email),
+          hours: pick(bp.hours, ownBiz?.hours),
+          website: pick(bp.website, ownBiz?.website),
+          logoUrl: pick(bp.logoUrl, ownBiz?.logoUrl),
         });
       })
       .catch(() => {});
@@ -1138,7 +1166,7 @@ export function VacanciesView({
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                   <datalist id="vacancy-trade-types">
-                    {CASUAL_GIG_TYPES.map((type) => (
+                    {VACANCY_TRADE_OPTIONS.map((type) => (
                       <option key={type} value={type} />
                     ))}
                   </datalist>

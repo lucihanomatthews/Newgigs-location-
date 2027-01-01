@@ -123,7 +123,7 @@ const HELP_TOPICS: HelpTopic[] = [
     details: [
       'Tap the bell icon inside the top search bar to see alerts for direct inbox messages, GiG requests, new vacancies, seekers, and businesses.',
       'Tap any notification to jump directly to that inbox chat or tab. You can clear selected notifications or clear all at once.',
-      'When returning to Casually, signed-up users and services receive a Welcome Back summary with a 3D bell alert showing recent vacancies and high-pay GiGs you may have missed (business accounts are excluded from this popup).',
+      'When returning to Casually, seekers and services receive a Welcome Back summary with a 3D bell alert showing recent vacancies and high-pay GiGs you may have missed, while business accounts are welcomed back and asked if they want to create a Vacancy or GiG post.',
     ],
   },
   {

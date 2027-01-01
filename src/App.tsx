@@ -344,7 +344,7 @@ export default function App() {
   }, [user?.uid, user?.email]);
 
   useEffect(() => {
-    if (!user || showIntro || anyModalOpen || termsRequiredForUser) return;
+    if (!user || showIntro || anyModalOpen || termsRequiredForUser || showOnboardingModal) return;
     if (welcomeShownForUidRef.current === user.uid) return;
     welcomeShownForUidRef.current = user.uid;
     if (justSignedUpRef.current) {
@@ -353,7 +353,35 @@ export default function App() {
       return;
     }
     setWelcomeBackOpen(true);
-  }, [user, showIntro, anyModalOpen, termsRequiredForUser]);
+  }, [user, showIntro, anyModalOpen, termsRequiredForUser, showOnboardingModal]);
+
+  useEffect(() => {
+    if (showOnboardingModal) {
+      setWelcomeBackOpen(false);
+    }
+  }, [showOnboardingModal]);
+
+  const handleDirectCreateVacancy = () => {
+    setWelcomeBackOpen(false);
+    setShowAddGigModal(false);
+    setShowAddBusinessModal(false);
+    setShowAddServiceModal(false);
+    setShowAddSeekerModal(false);
+    setNotificationsOpen(false);
+    setActiveTab('vacancies');
+    setShowAddVacancyModal(true);
+  };
+
+  const handleDirectCreateGig = () => {
+    setWelcomeBackOpen(false);
+    setShowAddVacancyModal(false);
+    setShowAddBusinessModal(false);
+    setShowAddServiceModal(false);
+    setShowAddSeekerModal(false);
+    setNotificationsOpen(false);
+    setActiveTab('gigs');
+    setShowAddGigModal(true);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -756,6 +784,8 @@ export default function App() {
             onModalOpenChange={setBusinessModalOpen}
             onlineUsers={onlineUsers}
             userRatings={userRatings}
+            onCreateVacancy={handleDirectCreateVacancy}
+            onCreateGig={handleDirectCreateGig}
           />
         )}
         {user && activeTab === 'gigs' && (
@@ -1324,6 +1354,8 @@ export default function App() {
           open={welcomeBackOpen}
           onClose={() => setWelcomeBackOpen(false)}
           onNavigateTab={(tab) => setActiveTab(tab)}
+          onCreateVacancy={handleDirectCreateVacancy}
+          onCreateGig={handleDirectCreateGig}
         />
       )}
 

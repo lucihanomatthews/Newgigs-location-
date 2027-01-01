@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   Clock,
   Flag,
   Globe,
@@ -20,6 +21,7 @@ import {
   Star,
   Trash2,
   Unlock,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -102,6 +104,8 @@ interface BusinessViewProps {
   onModalOpenChange?: (open: boolean) => void;
   onlineUsers?: Record<string, boolean>;
   userRatings?: UserRatingsMap;
+  onCreateVacancy?: () => void;
+  onCreateGig?: () => void;
 }
 
 const EMPTY_FORM = (defaults?: Partial<BusinessFormState>): BusinessFormState => ({
@@ -203,9 +207,12 @@ export function BusinessView({
   onModalOpenChange,
   onlineUsers = {},
   userRatings = {},
+  onCreateVacancy,
+  onCreateGig,
 }: BusinessViewProps) {
   const userCurrency = useUserCurrency();
   const [businesses, setBusinesses] = useState<BusinessListing[]>([]);
+  const [userProfileType, setUserProfileType] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -293,6 +300,11 @@ export function BusinessView({
       .then((snap) => {
         if (!active) return;
         const data = snap.exists() ? snap.data() : null;
+        const pt =
+          typeof data?.profileType === 'string'
+            ? data.profileType.trim().toLowerCase()
+            : '';
+        setUserProfileType(pt);
         const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
         const fallbackCategory =
           typeof bp.category === 'string' && bp.category.trim()
@@ -522,8 +534,46 @@ export function BusinessView({
     }
   };
 
+  const hasOwnBusinessListing = businesses.some((b) => b.userId === user.uid);
+  const isBusinessAccount =
+    userProfileType === 'business' ||
+    (userProfileType !== 'seeker' && userProfileType !== 'service' && hasOwnBusinessListing);
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden px-3 pt-28 pb-8 sm:px-5">
+      {isBusinessAccount && (onCreateVacancy || onCreateGig) && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-3.5 py-2.5 shadow-sm backdrop-blur-md">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-900">Hire staff or workers</p>
+            <p className="text-[11px] text-slate-500">
+              Vacancy and GiG posts appear in the Vacancies and GiGs features.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {onCreateVacancy && (
+              <button
+                type="button"
+                onClick={onCreateVacancy}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 active:scale-95"
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+                <span>Create Vacancy</span>
+              </button>
+            )}
+            {onCreateGig && (
+              <button
+                type="button"
+                onClick={onCreateGig}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs transition hover:bg-slate-50 active:scale-95"
+              >
+                <Wrench className="h-3.5 w-3.5 text-emerald-700" />
+                <span>Create GiG</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`mb-4 flex items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs font-medium shadow-sm backdrop-blur-md ${

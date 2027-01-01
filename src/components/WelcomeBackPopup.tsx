@@ -3,10 +3,12 @@ import {
   ArrowRight,
   BellRing,
   Briefcase,
+  Building2,
   ChevronRight,
   ClipboardList,
   Loader2,
   MapPin,
+  Plus,
   Wrench,
   X,
 } from 'lucide-react';
@@ -55,6 +57,8 @@ interface WelcomeBackPopupProps {
   open: boolean;
   onClose: () => void;
   onNavigateTab: (tab: 'vacancies' | 'gigs') => void;
+  onCreateVacancy?: () => void;
+  onCreateGig?: () => void;
 }
 
 const LAST_VISIT_STORAGE_PREFIX = 'casually_last_visit_';
@@ -114,15 +118,21 @@ export function WelcomeBackPopup({
   open,
   onClose,
   onNavigateTab,
+  onCreateVacancy,
+  onCreateGig,
 }: WelcomeBackPopupProps) {
   const userCurrency = useUserCurrency();
-  const [loading, setLoading] = useState(true);
+  const [userDocLoaded, setUserDocLoaded] = useState(false);
+  const [listingsLoaded, setListingsLoaded] = useState(false);
+  const [userProfileType, setUserProfileType] = useState('');
   const [listingsDocs, setListingsDocs] = useState<Array<{ id: string; raw: any }>>([]);
   const [ownServiceName, setOwnServiceName] = useState('');
   const [ownUserDocName, setOwnUserDocName] = useState('');
   const previousVisitMsRef = useRef<number | null>(null);
   const capturedUidRef = useRef<string | null>(null);
   const chimedForOpenRef = useRef(false);
+
+  const loading = !userDocLoaded || !listingsLoaded;
 
   // Play 3D bell sound whenever the welcome pop-up opens
   useEffect(() => {
@@ -175,29 +185,48 @@ export function WelcomeBackPopup({
 
   // Load user's profile / service name + live marketListings while popup is open
   useEffect(() => {
-    if (!open || !user?.uid) return;
+    if (!open || !user?.uid) {
+      setUserProfileType('');
+      setOwnUserDocName('');
+      return;
+    }
     let active = true;
-    setLoading(true);
+    setUserDocLoaded(false);
+    setListingsLoaded(false);
 
     getDoc(doc(db, 'users', user.uid))
       .then((snap) => {
-        if (!active || !snap.exists()) return;
-        const data = snap.data();
-        const bpName =
-          typeof data?.businessProfile?.businessName === 'string'
-            ? data.businessProfile.businessName.trim()
-            : '';
-        const directName =
-          typeof data?.businessName === 'string'
-            ? data.businessName.trim()
-            : typeof data?.displayName === 'string'
-              ? data.displayName.trim()
-              : typeof data?.name === 'string'
-                ? data.name.trim()
-                : '';
-        setOwnUserDocName(bpName || directName);
+        if (!active) return;
+        if (snap.exists()) {
+          const data = snap.data();
+          const pt =
+            typeof data?.profileType === 'string'
+              ? data.profileType.trim().toLowerCase()
+              : '';
+          setUserProfileType(pt);
+          const bpName =
+            typeof data?.businessProfile?.businessName === 'string'
+              ? data.businessProfile.businessName.trim()
+              : '';
+          const directName =
+            typeof data?.businessName === 'string'
+              ? data.businessName.trim()
+              : typeof data?.displayName === 'string'
+                ? data.displayName.trim()
+                : typeof data?.name === 'string'
+                  ? data.name.trim()
+                  : '';
+          setOwnUserDocName(bpName || directName);
+        } else {
+          setUserProfileType('');
+          setOwnUserDocName('');
+        }
+        setUserDocLoaded(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!active) return;
+        setUserDocLoaded(true);
+      });
 
     const unsubServices = onSnapshot(collection(db, 'services'), (snap) => {
       if (!active) return;
@@ -235,7 +264,7 @@ export function WelcomeBackPopup({
         }
       });
       setListingsDocs(docs);
-      setLoading(false);
+      setListingsLoaded(true);
     });
 
     return () => {
@@ -252,12 +281,14 @@ export function WelcomeBackPopup({
     totalNewVacancies,
     totalAvailableGigs,
     topGigPayLabel,
+    hasOwnBusinessListing,
   } = useMemo(() => {
     const prevVisitMs = previousVisitMsRef.current;
     const recentWindowMs = Date.now() - 48 * 60 * 60 * 1000;
     const vacancies: VacancyHighlight[] = [];
     const gigs: HighPayGigHighlight[] = [];
     let ownListingName = '';
+    let ownsBusinessListing = false;
 
     for (const { id, raw } of listingsDocs) {
       if (!isRecordSafe(raw)) continue;
@@ -269,13 +300,18 @@ export function WelcomeBackPopup({
             ? raw.user_id
             : '';
 
-      if (ownerId === user.uid && !ownListingName) {
-        if (type === 'business' && typeof raw.businessName === 'string' && raw.businessName.trim()) {
-          ownListingName = raw.businessName.trim();
-        } else if (type === 'seeker' && typeof raw.name === 'string' && raw.name.trim()) {
-          ownListingName = raw.name.trim();
-        } else if (typeof raw.posterName === 'string' && raw.posterName.trim()) {
-          ownListingName = raw.posterName.trim();
+      if (ownerId === user.uid) {
+        if (type === 'business') {
+          ownsBusinessListing = true;
+        }
+        if (!ownListingName) {
+          if (type === 'business' && typeof raw.businessName === 'string' && raw.businessName.trim()) {
+            ownListingName = raw.businessName.trim();
+          } else if (type === 'seeker' && typeof raw.name === 'string' && raw.name.trim()) {
+            ownListingName = raw.name.trim();
+          } else if (typeof raw.posterName === 'string' && raw.posterName.trim()) {
+            ownListingName = raw.posterName.trim();
+          }
         }
       }
 
@@ -384,11 +420,15 @@ export function WelcomeBackPopup({
       topGigPayLabel: topGig?.pay
         ? formatCurrencyText(topGig.pay, userCurrency, topGig.currencyCode)
         : '',
+      hasOwnBusinessListing: ownsBusinessListing,
     };
   }, [listingsDocs, ownServiceName, ownUserDocName, user.displayName, user.email, user.uid, userCurrency]);
 
   if (!open) return null;
 
+  const isBusinessUser =
+    userProfileType === 'business' ||
+    (userProfileType !== 'seeker' && userProfileType !== 'service' && hasOwnBusinessListing);
   const hasVacancies = recentVacancies.length > 0;
   const hasGigs = highPayGigs.length > 0;
 
@@ -409,20 +449,32 @@ export function WelcomeBackPopup({
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300 shadow-inner">
-                <BellRing className="h-5 w-5" strokeWidth={2.1} />
+                {!loading && isBusinessUser ? (
+                  <Building2 className="h-5 w-5" strokeWidth={2.1} />
+                ) : (
+                  <BellRing className="h-5 w-5" strokeWidth={2.1} />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold tracking-[0.14em] text-emerald-300/90 uppercase">
-                  Casually · Activity Briefing
+                  {loading
+                    ? 'Casually'
+                    : isBusinessUser
+                      ? 'Casually · Business Welcome'
+                      : 'Casually · Activity Briefing'}
                 </p>
                 <h2
                   id="welcome-back-title"
                   className="font-display mt-0.5 break-words text-lg font-bold leading-snug tracking-tight text-white"
                 >
-                  {greetingName ? `Welcome back, ${greetingName}` : 'Welcome back'}
+                  {greetingName ? `Welcome back, ${greetingName}` : 'Welcome back to Casually'}
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                  Catch up on new recent vacancies and available high-pay GiGs while you were away.
+                  {loading
+                    ? 'Preparing your welcome...'
+                    : isBusinessUser
+                      ? 'Welcome back to the app! Would you like to create a Vacancy or GiG post today?'
+                      : 'Catch up on new recent vacancies and available high-pay GiGs while you were away.'}
                 </p>
               </div>
             </div>
@@ -438,7 +490,7 @@ export function WelcomeBackPopup({
             </button>
           </div>
 
-          {!loading && (hasGigs || hasVacancies) && (
+          {!loading && !isBusinessUser && (hasGigs || hasVacancies) && (
             <div className="mt-4 grid grid-cols-2 divide-x divide-white/10 rounded-xl border border-white/10 bg-white/5 px-1 py-2.5">
               <div className="px-3">
                 <p className="text-[10px] font-medium tracking-wide text-slate-300 uppercase">
@@ -473,7 +525,75 @@ export function WelcomeBackPopup({
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs font-medium text-slate-500">
               <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
-              <span>Preparing your latest opportunities...</span>
+              <span>Loading your workspace...</span>
+            </div>
+          ) : isBusinessUser ? (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onCreateVacancy) {
+                    onCreateVacancy();
+                  } else {
+                    onNavigateTab('vacancies');
+                  }
+                }}
+                className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm active:scale-[0.99]"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+                    <ClipboardList className="h-5 w-5" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="font-display text-sm font-bold text-slate-900">
+                        Create a Vacancy
+                      </p>
+                      <Plus className="h-3.5 w-3.5 text-emerald-600" strokeWidth={2.5} />
+                    </div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                      Post a permanent job opening. It will appear in the Vacancies feature for applicants.
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onCreateGig) {
+                    onCreateGig();
+                  } else {
+                    onNavigateTab('gigs');
+                  }
+                }}
+                className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-4 text-left shadow-xs transition hover:border-emerald-500 hover:shadow-sm active:scale-[0.99]"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-xs">
+                    <Wrench className="h-5 w-5" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="font-display text-sm font-bold text-slate-900">
+                        Create a GiG Post
+                      </p>
+                      <Plus className="h-3.5 w-3.5 text-emerald-600" strokeWidth={2.5} />
+                    </div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                      Post a casual or contract job. It will appear in the GiGs feature right away.
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />
+              </button>
+
+              <p className="px-1 pt-1 text-center text-[11px] leading-relaxed text-slate-500">
+                Or close this pop-up to browse Casually and post anytime from the Vacancies or GiGs tabs.
+              </p>
             </div>
           ) : !hasVacancies && !hasGigs ? (
             <div className="rounded-xl border border-slate-200 bg-white p-5 text-center shadow-xs">
