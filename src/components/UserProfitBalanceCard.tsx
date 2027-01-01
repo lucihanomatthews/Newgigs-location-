@@ -1,15 +1,10 @@
 import React, { useState } from 'react';
 import {
   Banknote,
-  CheckCircle2,
-  Clock,
-  DollarSign,
-  Plus,
-  Sparkles,
   TrendingUp,
   X,
 } from 'lucide-react';
-import { useUserProfitBalance, type ProfitEntry } from '../hooks/useUserProfitBalance';
+import { useUserProfitBalance } from '../hooks/useUserProfitBalance';
 import { useUserCurrency } from '../hooks/useUserCurrency';
 
 interface UserProfitBalanceCardProps {
@@ -21,7 +16,6 @@ interface UserProfitBalanceCardProps {
 export function UserProfitBalanceCard({
   userId,
   roleContext,
-  userDisplayName,
 }: UserProfitBalanceCardProps) {
   const userCurrency = useUserCurrency();
   const {
@@ -31,48 +25,15 @@ export function UserProfitBalanceCard({
     averageProfit,
     entries,
     loading,
-    addProfitEntry,
   } = useUserProfitBalance(userId, roleContext);
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [addingPayout, setAddingPayout] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
-  const [newAmount, setNewAmount] = useState('');
-  const [newClient, setNewClient] = useState('');
-  const [newNote, setNewNote] = useState('');
-  const [saving, setSaving] = useState(false);
 
   const formatMoney = (amount: number) => {
     return `${userCurrency.symbol}${amount.toLocaleString(undefined, {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })}`;
-  };
-
-  const handleSavePayout = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = parseFloat(newAmount.replace(/[^0-9.]/g, ''));
-    if (!newTitle.trim() || !Number.isFinite(val) || val <= 0) return;
-
-    setSaving(true);
-    try {
-      await addProfitEntry({
-        title: newTitle.trim(),
-        amount: val,
-        clientName: newClient.trim() || 'Client',
-        note: newNote.trim(),
-        type: roleContext === 'seeker' ? 'gig' : 'service',
-      });
-      setNewTitle('');
-      setNewAmount('');
-      setNewClient('');
-      setNewNote('');
-      setAddingPayout(false);
-    } catch {
-      // Ignored
-    } finally {
-      setSaving(false);
-    }
   };
 
   return (
@@ -109,17 +70,6 @@ export function UserProfitBalanceCard({
             >
               <Banknote className="h-4 w-4" />
               <span>View Profit Breakdown</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAddingPayout(true);
-                setModalOpen(true);
-              }}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 text-xs font-semibold text-slate-100 transition hover:bg-white/20 active:scale-95"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Log Job Payout</span>
             </button>
           </div>
         </div>
@@ -195,105 +145,6 @@ export function UserProfitBalanceCard({
 
             {/* Modal Body */}
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50/70 p-4 sm:p-5 text-xs text-slate-700">
-              {/* Add Payout Accordion */}
-              {addingPayout ? (
-                <form
-                  onSubmit={handleSavePayout}
-                  className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-semibold text-slate-900 text-xs">
-                      Log Completed Job Payout
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setAddingPayout(false)}
-                      className="text-slate-500 hover:text-slate-800 text-[11px]"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  <div className="space-y-2">
-                    <div>
-                      <label className="block text-[10px] font-semibold text-slate-600 uppercase">
-                        Job or GiG Title *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Garden Landscaping, Tile Installation"
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                        className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 uppercase">
-                          Amount ({userCurrency.symbol}) *
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          required
-                          placeholder="e.g. 250"
-                          value={newAmount}
-                          onChange={(e) => setNewAmount(e.target.value)}
-                          className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 uppercase">
-                          Client / Business Name
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="e.g. Acme Corp"
-                          value={newClient}
-                          onChange={(e) => setNewClient(e.target.value)}
-                          className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-semibold text-slate-600 uppercase">
-                        Optional Note / Feedback
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Direct cash payment upon completion"
-                        value={newNote}
-                        onChange={(e) => setNewNote(e.target.value)}
-                        className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                    >
-                      {saving ? 'Saving...' : 'Add to Profit Balance'}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingPayout(true)}
-                  className="flex w-full items-center justify-between rounded-xl border border-dashed border-emerald-300 bg-emerald-50/40 p-3 text-emerald-800 transition hover:bg-emerald-50"
-                >
-                  <span className="flex items-center gap-2 font-semibold">
-                    <Plus className="h-4 w-4 text-emerald-600" />
-                    <span>Record additional completed payout</span>
-                  </span>
-                  <span className="text-[11px] font-medium text-emerald-700">
-                    Add Payout
-                  </span>
-                </button>
-              )}
-
               {/* Profit Ledger List */}
               <div className="space-y-2">
                 <p className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
