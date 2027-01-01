@@ -39,7 +39,7 @@ import {
   matchesLocationFilter,
   type LocationFilterValue,
 } from './LocationFilterDropdown';
-import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
+import { BUSINESS_WORK_TRADES } from '../data/casualGigTypes';
 import type { UserRatingsMap } from '../hooks/useUserRatings';
 import { play3DBellSound, unlockAudioContext } from '../lib/sounds';
 import { formatCurrencyText, formatUserInputWithCurrency } from '../lib/currency';
@@ -230,6 +230,9 @@ export function BusinessView({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [popupMessage, setPopupMessage] = useState<{ title: string; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isCustomTrade, setIsCustomTrade] = useState(false);
+
+  const CUSTOM_TRADE_VALUE = '__custom__';
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const modalVisible = createModalOpen || editingBusiness !== null;
@@ -291,9 +294,15 @@ export function BusinessView({
         if (!active) return;
         const data = snap.exists() ? snap.data() : null;
         const bp = data?.businessProfile && typeof data.businessProfile === 'object' ? data.businessProfile : {};
+        const fallbackCategory =
+          typeof bp.category === 'string' && bp.category.trim()
+            ? bp.category
+            : typeof data?.primaryTrade === 'string'
+              ? data.primaryTrade
+              : '';
         setProfileDefaults({
           businessName: typeof bp.businessName === 'string' ? bp.businessName : '',
-          category: typeof bp.category === 'string' ? bp.category : '',
+          category: fallbackCategory,
           location: typeof bp.location === 'string' ? bp.location : '',
           phone: typeof bp.phone === 'string' ? bp.phone : '',
           email: typeof bp.contactEmail === 'string' && bp.contactEmail.trim() ? bp.contactEmail : user.email,
@@ -311,12 +320,15 @@ export function BusinessView({
 
   useEffect(() => {
     if (createModalOpen && !editingBusiness) {
+      const initialCategory =
+        selectedCategory !== 'All' ? selectedCategory : profileDefaults.category || '';
       setForm(
         EMPTY_FORM({
           ...profileDefaults,
-          category: selectedCategory !== 'All' ? selectedCategory : profileDefaults.category || '',
+          category: initialCategory,
         })
       );
+      setIsCustomTrade(Boolean(initialCategory && !BUSINESS_WORK_TRADES.includes(initialCategory)));
       setFormLogoBroken(false);
       setFormError(null);
     }
@@ -362,6 +374,7 @@ export function BusinessView({
     setEditingBusiness(business);
     setFormLogoBroken(false);
     setFormError(null);
+    setIsCustomTrade(Boolean(business.category && !BUSINESS_WORK_TRADES.includes(business.category)));
     setForm({
       title: business.title,
       businessName: business.businessName,
@@ -558,7 +571,7 @@ export function BusinessView({
               ? 'Try a different search term or clear the search bar.'
               : selectedCategory !== 'All'
                 ? `Be the first to list a ${selectedCategory} business, or view all trades.`
-                : 'Use the + icon inside the search bar to list your business profile.'}
+                : 'Use the + icon inside the search bar to list your business.'}
           </p>
           {!searchQuery.trim() && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -974,22 +987,47 @@ export function BusinessView({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Trade / category
+                  <label
+                    htmlFor="business-work-trade-select"
+                    className="mb-1 block text-xs font-medium text-slate-700"
+                  >
+                    Business work trade
                   </label>
-                  <input
-                    type="text"
-                    list="business-trade-types"
-                    value={form.category}
-                    onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
-                    placeholder="e.g. Plumbing"
+                  <select
+                    id="business-work-trade-select"
+                    value={isCustomTrade ? CUSTOM_TRADE_VALUE : form.category}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === CUSTOM_TRADE_VALUE) {
+                        setIsCustomTrade(true);
+                        setForm((prev) => ({
+                          ...prev,
+                          category: BUSINESS_WORK_TRADES.includes(prev.category) ? '' : prev.category,
+                        }));
+                      } else {
+                        setIsCustomTrade(false);
+                        setForm((prev) => ({ ...prev, category: val }));
+                      }
+                    }}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
-                  />
-                  <datalist id="business-trade-types">
-                    {CASUAL_GIG_TYPES.map((type) => (
-                      <option key={type} value={type} />
+                  >
+                    <option value="">Select a business work trade...</option>
+                    {BUSINESS_WORK_TRADES.map((trade) => (
+                      <option key={trade} value={trade}>
+                        {trade}
+                      </option>
                     ))}
-                  </datalist>
+                    <option value={CUSTOM_TRADE_VALUE}>Other / Custom business trade</option>
+                  </select>
+                  {isCustomTrade && (
+                    <input
+                      type="text"
+                      value={form.category}
+                      onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
+                      placeholder="Enter your business work trade"
+                      className="mt-2 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  )}
                 </div>
               </div>
 

@@ -6,9 +6,21 @@ interface TradeFilterDropdownProps {
   value: string;
   onChange: (value: string) => void;
   resetKey?: string;
+  trades?: string[];
+  allLabel?: string;
+  buttonLabel?: string;
+  ariaLabel?: string;
 }
 
-export function TradeFilterDropdown({ value, onChange, resetKey }: TradeFilterDropdownProps) {
+export function TradeFilterDropdown({
+  value,
+  onChange,
+  resetKey,
+  trades = CASUAL_GIG_TYPES,
+  allLabel = 'All trades',
+  buttonLabel = 'Trades',
+  ariaLabel = 'Work trades',
+}: TradeFilterDropdownProps) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
 
@@ -50,7 +62,7 @@ export function TradeFilterDropdown({ value, onChange, resetKey }: TradeFilterDr
         >
           <SlidersHorizontal className="h-2.5 w-2.5 shrink-0" strokeWidth={2.2} />
           <span className="truncate text-left leading-tight">
-            {hasFilter ? value : 'Trades'}
+            {hasFilter ? value : buttonLabel}
           </span>
           <ChevronDown
             className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${
@@ -77,7 +89,7 @@ export function TradeFilterDropdown({ value, onChange, resetKey }: TradeFilterDr
       {open && (
         <div
           role="listbox"
-          aria-label="Work trades"
+          aria-label={ariaLabel}
           className="absolute top-full left-0 z-50 mt-1.5 max-h-[55dvh] w-[min(18rem,calc(100vw-1.5rem))] overflow-y-auto overflow-x-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
         >
           <button
@@ -94,13 +106,13 @@ export function TradeFilterDropdown({ value, onChange, resetKey }: TradeFilterDr
                 : 'text-slate-700 hover:bg-slate-50'
             }`}
           >
-            <span className="min-w-0 break-words">All trades</span>
+            <span className="min-w-0 break-words">{allLabel}</span>
             {!hasFilter && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
           </button>
 
           <div className="my-1 border-t border-slate-100" />
 
-          {CASUAL_GIG_TYPES.map((trade) => {
+          {trades.map((trade) => {
             const active = value === trade;
             return (
               <button

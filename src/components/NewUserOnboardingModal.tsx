@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Briefcase, Building2, Check, FileText, Loader2, Upload, Users, Wrench, X } from 'lucide-react';
-import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
+import { Briefcase, Building2, Check, FileText, Loader2, Upload, Users } from 'lucide-react';
+import { BUSINESS_WORK_TRADES, CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 import { db, doc, setDoc, type AppAuthUser } from '../lib/supabaseData';
 
 interface NewUserOnboardingModalProps {
@@ -23,6 +23,14 @@ export function NewUserOnboardingModal({
   const [selectedTrade, setSelectedTrade] = useState<string>(CASUAL_GIG_TYPES[0] || 'General Work');
   const [docFileName, setDocFileName] = useState<string>('');
   const [saving, setSaving] = useState(false);
+
+  const handleSelectProfileType = (nextType: 'seeker' | 'service' | 'business') => {
+    setProfileType(nextType);
+    const availableTrades = nextType === 'business' ? BUSINESS_WORK_TRADES : CASUAL_GIG_TYPES;
+    if (!availableTrades.includes(selectedTrade)) {
+      setSelectedTrade(availableTrades[0] || 'General Work');
+    }
+  };
 
   if (!open) return null;
 
@@ -80,14 +88,18 @@ export function NewUserOnboardingModal({
             {step === 1
               ? 'Choose your profile type'
               : step === 2
-                ? 'Select your primary work trade'
+                ? profileType === 'business'
+                  ? 'Select your business work trade'
+                  : 'Select your primary work trade'
                 : 'Upload supporting business documents'}
           </h2>
           <p className="mt-1 text-xs text-slate-300">
             {step === 1
               ? 'Select how you want to be known on Casually.'
               : step === 2
-                ? 'Choose the work trade or category matching your skills.'
+                ? profileType === 'business'
+                  ? 'Choose the industry or work trade your business operates in.'
+                  : 'Choose the work trade or category matching your skills.'
                 : 'Upload business registration or supporting credentials from your device for 24-hour verification.'}
           </p>
         </div>
@@ -97,7 +109,7 @@ export function NewUserOnboardingModal({
             <div className="space-y-3">
               <button
                 type="button"
-                onClick={() => setProfileType('seeker')}
+                onClick={() => handleSelectProfileType('seeker')}
                 className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${
                   profileType === 'seeker'
                     ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-600/20'
@@ -123,7 +135,7 @@ export function NewUserOnboardingModal({
 
               <button
                 type="button"
-                onClick={() => setProfileType('service')}
+                onClick={() => handleSelectProfileType('service')}
                 className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${
                   profileType === 'service'
                     ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-600/20'
@@ -149,7 +161,7 @@ export function NewUserOnboardingModal({
 
               <button
                 type="button"
-                onClick={() => setProfileType('business')}
+                onClick={() => handleSelectProfileType('business')}
                 className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${
                   profileType === 'business'
                     ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-600/20'
@@ -186,7 +198,7 @@ export function NewUserOnboardingModal({
           {step === 2 && (
             <div className="space-y-4">
               <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
-                {CASUAL_GIG_TYPES.map((trade) => {
+                {(profileType === 'business' ? BUSINESS_WORK_TRADES : CASUAL_GIG_TYPES).map((trade) => {
                   const selected = selectedTrade === trade;
                   return (
                     <button

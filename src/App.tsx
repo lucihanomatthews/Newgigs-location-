@@ -51,6 +51,7 @@ import { LogoutShareReminderModal } from './components/LogoutShareReminderModal'
 import { AdminDashboard } from './components/AdminDashboard';
 import { useUserCurrency } from './hooks/useUserCurrency';
 import { TradeFilterDropdown } from './components/TradeFilterDropdown';
+import { BUSINESS_WORK_TRADES } from './data/casualGigTypes';
 import {
   EMPTY_LOCATION_FILTER,
   LocationFilterDropdown,
@@ -596,6 +597,9 @@ export default function App() {
                   setSelectedTrades((prev) => ({ ...prev, [activeTab]: trade }))
                 }
                 resetKey={activeTab}
+                trades={activeTab === 'business' ? BUSINESS_WORK_TRADES : undefined}
+                allLabel={activeTab === 'business' ? 'All business trades' : 'All trades'}
+                ariaLabel={activeTab === 'business' ? 'Business work trades' : 'Work trades'}
               />
               <LocationFilterDropdown
                 value={selectedLocations[activeTab]}
