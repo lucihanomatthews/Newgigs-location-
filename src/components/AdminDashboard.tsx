@@ -884,7 +884,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
           <div className="space-y-4">
             <div>
               <h2 className="text-sm sm:text-base font-bold text-white">
-                Business Profile Approvals &amp; Documentation Reviews
+                Business Page Approvals &amp; Documentation Reviews
               </h2>
               <p className="text-xs text-slate-400">
                 Review submitted business registrations, inspect supporting corporate documents, and approve or reject listings.

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Briefcase,
   Building2,
   Camera,
@@ -496,7 +497,7 @@ export function UserProfileModal({
   const isSeeker = resolvedProfileRole === 'seeker';
 
   const roleBadgeLabel = isBusiness
-    ? 'Business Profile'
+    ? 'Business Page'
     : isService
       ? 'Service Profile'
       : 'Seeker Profile';
@@ -570,16 +571,59 @@ export function UserProfileModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="user-profile-modal-title"
-      onClick={onClose}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+      onClick={isBusiness ? undefined : onClose}
+      className={
+        isBusiness
+          ? 'fixed inset-0 z-[70] flex flex-col bg-[#f0f2f5] overflow-hidden animate-in fade-in duration-200'
+          : 'fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200'
+      }
     >
+      {isBusiness && (
+        <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-2.5 shadow-2xs">
+          <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-200"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Back</span>
+              </button>
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                  <Building2 className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold tracking-wider text-emerald-700 uppercase">
+                    Business Page
+                  </p>
+                  <p className="truncate text-xs font-bold text-slate-900">{displayName}</p>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Business Page"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 transition hover:bg-slate-200"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+      )}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-dvh sm:h-auto sm:max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden sm:rounded-2xl border-0 sm:border sm:border-slate-200 bg-[#f0f2f5] shadow-2xl"
+        className={
+          isBusiness
+            ? 'mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden bg-[#f0f2f5]'
+            : 'flex h-dvh sm:h-auto sm:max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden sm:rounded-2xl border-0 sm:border sm:border-slate-200 bg-[#f0f2f5] shadow-2xl'
+        }
       >
-        {/* Top Scrollable Container (Facebook Profile Flow) */}
+        {/* Top Scrollable Container (Facebook Profile / Page Flow) */}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* White Top Profile Card (Cover + Avatar + Name + Tabs) */}
+          {/* White Top Profile / Page Card (Cover + Avatar + Name + Tabs) */}
           <div className="bg-white shadow-xs border-b border-slate-200">
             {/* Cover Photo Area */}
             <div className="relative h-36 sm:h-48 w-full overflow-hidden bg-gradient-to-r from-slate-900 via-emerald-900 to-teal-800">
@@ -698,7 +742,15 @@ export function UserProfileModal({
                     }`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
-                    <span>{activeSection === 'edit' ? 'View Profile' : 'Edit Profile'}</span>
+                    <span>
+                      {activeSection === 'edit'
+                        ? isBusiness
+                          ? 'View Page'
+                          : 'View Profile'
+                        : isBusiness
+                          ? 'Edit Page'
+                          : 'Edit Profile'}
+                    </span>
                   </button>
                   {phone && (
                     <a
@@ -794,7 +846,7 @@ export function UserProfileModal({
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  Edit Profile
+                  {isBusiness ? 'Edit Page' : 'Edit Profile'}
                   {activeSection === 'edit' && (
                     <span className="absolute right-2 bottom-0 left-2 h-[3px] rounded-t-full bg-emerald-600" />
                   )}
@@ -860,7 +912,7 @@ export function UserProfileModal({
                         ) : (
                           <p className="text-xs text-slate-500 italic border-b border-slate-100 pb-3">
                             {isBusiness
-                              ? 'Verified Casually Business Profile'
+                              ? 'Verified Casually Business Page'
                               : isService
                                 ? 'Verified Casually Service Provider'
                                 : 'Verified Casually Seeker'}
@@ -955,7 +1007,7 @@ export function UserProfileModal({
                             <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
                             <span className="text-slate-600">
                               {isBusiness
-                                ? 'Verified Business Account'
+                                ? 'Verified Business Page'
                                 : isService
                                   ? 'Verified Service Account'
                                   : 'Verified Seeker Account'}
@@ -1179,7 +1231,7 @@ export function UserProfileModal({
                     {roleScopedListings.length === 0 ? (
                       <p className="py-8 text-center text-xs text-slate-500">
                         {isBusiness
-                          ? 'No business listings found for this business profile yet.'
+                          ? 'No business listings found for this business page yet.'
                           : isService
                             ? 'No service listings found for this service profile yet.'
                             : 'No seeker listings found for this seeker profile yet.'}
@@ -1261,13 +1313,13 @@ export function UserProfileModal({
                         <h3 className="font-display text-sm font-bold text-slate-900">
                           Edit &amp; Update{' '}
                           {editForm.role === 'business'
-                            ? 'Business Profile'
+                            ? 'Business Page'
                             : editForm.role === 'service'
                               ? 'Service Profile'
                               : 'Seeker Profile'}
                         </h3>
                         <p className="text-[11px] text-slate-500">
-                          Seekers, services, and businesses can edit and update profile details anytime.
+                          Seekers, services, and businesses can edit and update details anytime.
                         </p>
                       </div>
                       <button
@@ -1282,14 +1334,14 @@ export function UserProfileModal({
                     {/* Profile Role Selector */}
                     <div>
                       <label className="block text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1.5">
-                        Account Profile Type
+                        Account Type
                       </label>
                       <div className="grid grid-cols-3 gap-2">
                         {(
                           [
                             { id: 'seeker', label: 'Seeker', icon: Users },
                             { id: 'service', label: 'Hire Service', icon: Briefcase },
-                            { id: 'business', label: 'Business', icon: Building2 },
+                            { id: 'business', label: 'Business Page', icon: Building2 },
                           ] as const
                         ).map((opt) => {
                           const Icon = opt.icon;
@@ -1650,7 +1702,13 @@ export function UserProfileModal({
                         ) : (
                           <Check className="h-3.5 w-3.5" />
                         )}
-                        <span>{saving ? 'Saving...' : 'Save Profile'}</span>
+                        <span>
+                          {saving
+                            ? 'Saving...'
+                            : editForm.role === 'business'
+                              ? 'Save Page'
+                              : 'Save Profile'}
+                        </span>
                       </button>
                     </div>
                   </form>

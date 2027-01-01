@@ -554,7 +554,7 @@ export default function App() {
               }}
               aria-label={
                 userProfileType === 'business'
-                  ? 'Business Profile'
+                  ? 'Business Page'
                   : userProfileType === 'service'
                     ? 'Service Profile'
                     : userProfileType === 'seeker'
@@ -563,7 +563,7 @@ export default function App() {
               }
               title={
                 userProfileType === 'business'
-                  ? 'Business Profile'
+                  ? 'Business Page'
                   : userProfileType === 'service'
                     ? 'Service Profile'
                     : userProfileType === 'seeker'

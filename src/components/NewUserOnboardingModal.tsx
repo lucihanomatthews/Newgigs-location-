@@ -166,7 +166,7 @@ export function NewUserOnboardingModal({
                   <Building2 className="h-5 w-5" strokeWidth={2.2} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-slate-900">Business Profile</p>
+                  <p className="text-xs font-bold text-slate-900">Business Page</p>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
                     Directs you to Business feature with document review (&le; 24 hrs).
                   </p>
