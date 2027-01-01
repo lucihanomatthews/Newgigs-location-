@@ -635,7 +635,10 @@ export default function App() {
           <NotificationPopover
             notifications={notifications}
             open={notificationsOpen}
-            onClose={() => setNotificationsOpen(false)}
+            onClose={() => {
+              setNotificationsOpen(false);
+              markAllRead();
+            }}
             onClearAll={clearAll}
             onClearSelected={clearSelected}
             onSelectNotification={(item) => {
@@ -693,11 +696,11 @@ export default function App() {
                 onToggle={() => {
                   setNotificationsOpen((prev) => {
                     const next = !prev;
-                    if (next) markAllRead();
+                    if (!next) markAllRead();
                     return next;
                   });
                 }}
-                className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-sm backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95 relative"
+                className="relative inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-sm backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
               />
               <button
                 type="button"
@@ -717,27 +720,75 @@ export default function App() {
       )}
 
       {user && activeTab === null && !anyModalOpen && (
-        <div className="pointer-events-none fixed top-4 right-4 z-40 flex items-center gap-1.5">
-          {isAdmin && (
+        <div className="pointer-events-none fixed top-4 right-4 z-40 flex flex-col items-end gap-2">
+          <div className="flex items-center gap-1.5">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  setAdminDashboardOpen(true);
+                }}
+                aria-label="Admin Dashboard"
+                title="Platform Admin Dashboard (Lucihanomatthews@gmail.com)"
+                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-amber-300 bg-amber-50 text-amber-700 shadow-md backdrop-blur-md transition hover:border-amber-400 hover:bg-amber-100 hover:text-amber-800 active:scale-95"
+              >
+                <ShieldAlert className="h-4 w-4" strokeWidth={2.2} />
+              </button>
+            )}
+            <NotificationBellButton
+              unreadCount={unreadCount}
+              open={notificationsOpen}
+              onToggle={() => {
+                setNotificationsOpen((prev) => {
+                  const next = !prev;
+                  if (!next) markAllRead();
+                  return next;
+                });
+              }}
+              className="pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-md backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
+            />
             <button
               type="button"
-              onClick={() => setAdminDashboardOpen(true)}
-              aria-label="Admin Dashboard"
-              title="Platform Admin Dashboard (Lucihanomatthews@gmail.com)"
-              className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-amber-300 bg-amber-50 text-amber-700 shadow-md backdrop-blur-md transition hover:border-amber-400 hover:bg-amber-100 hover:text-amber-800 active:scale-95"
+              onClick={() => {
+                setNotificationsOpen(false);
+                setSettingsOpen(true);
+              }}
+              aria-label="Settings"
+              title="Settings"
+              className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-md backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
             >
-              <ShieldAlert className="h-4 w-4" strokeWidth={2.2} />
+              <Settings className="h-4 w-4" strokeWidth={2.2} />
             </button>
+          </div>
+          {notificationsOpen && (
+            <div className="w-[min(22rem,calc(100vw-2rem))]">
+              <NotificationPopover
+                notifications={notifications}
+                open={notificationsOpen}
+                onClose={() => {
+                  setNotificationsOpen(false);
+                  markAllRead();
+                }}
+                onClearAll={clearAll}
+                onClearSelected={clearSelected}
+                onSelectNotification={(item) => {
+                  markAllRead();
+                  setNotificationsOpen(false);
+                  if (item.kind === 'message' && item.seekerListingId) {
+                    setPendingInboxOpen({
+                      seekerListingId: item.seekerListingId,
+                      peerId: item.peerId,
+                      peerName: item.peerName,
+                    });
+                    setActiveTab('seekers');
+                    return;
+                  }
+                  setActiveTab(item.targetTab);
+                }}
+              />
+            </div>
           )}
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Settings"
-            title="Settings"
-            className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-md backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
-          >
-            <Settings className="h-4 w-4" strokeWidth={2.2} />
-          </button>
         </div>
       )}
 

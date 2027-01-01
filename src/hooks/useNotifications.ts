@@ -72,18 +72,21 @@ export function useNotifications(user: AppAuthUser | null) {
   const seenRequestStatesRef = useRef<Map<string, string>>(new Map());
   const clearedIdsRef = useRef<Set<string>>(new Set());
   const lastUserIdRef = useRef<string | null>(null);
+  const knownItemIdsRef = useRef<Set<string>>(new Set());
 
   const pushNotifications = useCallback(
     (incoming: AppNotificationItem[], playSound = true) => {
       if (incoming.length === 0) return;
-      let addedCount = 0;
+      const freshForSound = incoming.filter(
+        (n) => !knownItemIdsRef.current.has(n.id) && !clearedIdsRef.current.has(n.id)
+      );
+      if (freshForSound.length === 0) return;
+      freshForSound.forEach((n) => knownItemIdsRef.current.add(n.id));
+
       setItems((prev) => {
         const existingIds = new Set(prev.map((n) => n.id));
-        const fresh = incoming.filter(
-          (n) => !existingIds.has(n.id) && !clearedIdsRef.current.has(n.id)
-        );
+        const fresh = freshForSound.filter((n) => !existingIds.has(n.id));
         if (fresh.length === 0) return prev;
-        addedCount = fresh.length;
         return [...fresh, ...prev]
           .sort(
             (a, b) =>
@@ -91,7 +94,7 @@ export function useNotifications(user: AppAuthUser | null) {
           )
           .slice(0, MAX_NOTIFICATIONS);
       });
-      if (playSound && addedCount > 0) {
+      if (playSound && freshForSound.length > 0) {
         playBellSound();
       }
     },
@@ -106,6 +109,7 @@ export function useNotifications(user: AppAuthUser | null) {
       seenListingIdsRef.current = new Set();
       requestsInitRef.current = false;
       seenRequestStatesRef.current = new Map();
+      knownItemIdsRef.current = new Set();
       clearedIdsRef.current = uid ? loadClearedIds(uid) : new Set();
       setItems([]);
     }

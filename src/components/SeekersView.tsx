@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  ExternalLink,
   Flag,
   Globe,
   Loader2,
@@ -60,6 +61,15 @@ import {
 import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
 import { UserProfitBalanceCard } from './UserProfitBalanceCard';
+import {
+  cleanSocialLinksPayload,
+  EMPTY_SOCIAL_LINKS,
+  extractSocialLinks,
+  normalizeSocialHref,
+  SOCIAL_PLATFORMS,
+  validateSocialLinks,
+  type SocialLinksMap,
+} from '../lib/socialLinks';
 
 export type SeekerGoal = 'gigs' | 'employment' | 'both';
 
@@ -79,6 +89,7 @@ export interface SeekerListing {
   email: string;
   hours: string;
   website: string;
+  socialLinks?: SocialLinksMap;
   logoUrl?: string;
   photoPrivate?: boolean;
   createdAt?: string;
@@ -98,6 +109,7 @@ interface SeekerFormState {
   email: string;
   hours: string;
   website: string;
+  socialLinks: SocialLinksMap;
   logoUrl: string;
   photoPrivate: boolean;
 }
@@ -135,6 +147,7 @@ const EMPTY_FORM = (defaults?: Partial<SeekerFormState>): SeekerFormState => ({
   email: defaults?.email || '',
   hours: defaults?.hours || '',
   website: defaults?.website || '',
+  socialLinks: { ...EMPTY_SOCIAL_LINKS, ...(defaults?.socialLinks || {}) },
   logoUrl: defaults?.logoUrl || '',
   photoPrivate: Boolean(defaults?.photoPrivate),
 });
@@ -207,6 +220,7 @@ function mapDocToSeeker(id: string, raw: any): SeekerListing | null {
     email: typeof raw.email === 'string' ? raw.email : '',
     hours: typeof raw.hours === 'string' ? raw.hours : '',
     website: typeof raw.website === 'string' ? raw.website : '',
+    socialLinks: extractSocialLinks(raw.socialLinks),
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
     photoPrivate: Boolean(raw.photoPrivate),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
@@ -456,6 +470,7 @@ export function SeekersView({
       email: seeker.email,
       hours: seeker.hours,
       website: seeker.website,
+      socialLinks: { ...EMPTY_SOCIAL_LINKS, ...(seeker.socialLinks || {}) },
       logoUrl: seeker.logoUrl || '',
       photoPrivate: Boolean(seeker.photoPrivate),
     });
@@ -515,10 +530,16 @@ export function SeekersView({
       setFormError(webCheck.reason || 'Website link is not allowed.');
       return;
     }
+    const socialCheck = validateSocialLinks(form.socialLinks);
+    if (!socialCheck.safe) {
+      setFormError(socialCheck.reason || 'Social media link is not allowed.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
       const now = new Date().toISOString();
+      const cleanedSocial = cleanSocialLinksPayload(form.socialLinks);
       const payload = {
         type: 'seeker',
         lookingFor: form.lookingFor,
@@ -535,6 +556,7 @@ export function SeekersView({
         email: form.email.trim(),
         hours: form.hours.trim(),
         website: form.website.trim(),
+        socialLinks: cleanedSocial,
         logoUrl: form.logoUrl.trim(),
         photoPrivate: Boolean(form.photoPrivate),
         updatedAt: now,
@@ -874,6 +896,39 @@ export function SeekersView({
                           )}
                         </div>
                       )}
+                      {seeker.socialLinks &&
+                        SOCIAL_PLATFORMS.some((p) => Boolean(seeker.socialLinks?.[p.key])) && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {SOCIAL_PLATFORMS.map((platform) => {
+                              const rawSocial = seeker.socialLinks?.[platform.key];
+                              if (!rawSocial) return null;
+                              const href = normalizeSocialHref(platform.key, rawSocial);
+                              if (!href) {
+                                return (
+                                  <span
+                                    key={platform.key}
+                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600"
+                                  >
+                                    <span>{platform.label}:</span>
+                                    <span className="max-w-[140px] truncate">{rawSocial}</span>
+                                  </span>
+                                );
+                              }
+                              return (
+                                <a
+                                  key={platform.key}
+                                  href={href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                                >
+                                  <span>{platform.label}</span>
+                                  <ExternalLink className="h-2.5 w-2.5" />
+                                </a>
+                              );
+                            })}
+                          </div>
+                        )}
                     </div>
 
                     {!isOwner && (
@@ -1222,6 +1277,36 @@ export function SeekersView({
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
+
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <p className="mb-2 text-xs font-bold text-slate-900">
+                    Social media links <span className="font-normal text-slate-500">(optional)</span>
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {SOCIAL_PLATFORMS.map((platform) => (
+                      <div key={platform.key} className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                          {platform.label}
+                        </label>
+                        <input
+                          type="text"
+                          value={form.socialLinks[platform.key] || ''}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              socialLinks: {
+                                ...prev.socialLinks,
+                                [platform.key]: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder={platform.placeholder}
+                          className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             </form>
           </div>
@@ -1272,7 +1357,7 @@ export function SeekersView({
           aria-label={`${fullScreenLogo.title} photo`}
           onClick={() => setFullScreenLogo(null)}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
         >
           <button
             type="button"
@@ -1286,16 +1371,9 @@ export function SeekersView({
             src={fullScreenLogo.url}
             alt={fullScreenLogo.title}
             onClick={(e) => e.stopPropagation()}
-            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
+            containerClassName="relative flex max-h-[86dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
+            className="max-h-[86dvh] max-w-[92vw] rounded-2xl object-contain"
           />
-          <p className="mt-3 max-w-[92vw] break-words text-center text-sm font-medium text-white/90 sm:max-w-md">
-            {fullScreenLogo.title}
-          </p>
-          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Protected photo · Unauthorized saving restricted</span>
-          </span>
         </div>
       )}
       {/* Direct Service-to-Seeker Inbox Modal */}

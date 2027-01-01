@@ -94,20 +94,20 @@ export function NotificationBellButton({
       title="Notifications"
       className={`${className || defaultClass} ${
         open
-          ? 'bg-emerald-50 text-emerald-700'
+          ? '!border-emerald-400 !bg-emerald-50 !text-emerald-700'
           : hasUnread
-            ? 'text-emerald-700 hover:bg-emerald-50'
+            ? '!border-emerald-400 !bg-emerald-50 !text-emerald-700 ring-2 ring-emerald-400/50 hover:!bg-emerald-100'
             : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
       }`}
     >
       <Bell
-        className={`h-[18px] w-[18px] ${hasUnread ? 'bell-dance' : ''}`}
+        className={`h-[18px] w-[18px] ${hasUnread ? 'bell-dance text-emerald-700' : ''}`}
         strokeWidth={2.2}
       />
       {hasUnread && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-0.5 right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white"
+          className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white"
         >
           {unreadCount > 9 ? '9+' : unreadCount}
         </span>
@@ -324,8 +324,14 @@ export function NotificationPopover({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[10px] font-semibold text-emerald-700">
-                        {kindLabel(item.kind)}
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-700">
+                        {item.unread && (
+                          <span
+                            aria-hidden="true"
+                            className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                          />
+                        )}
+                        <span>{kindLabel(item.kind)}</span>
                       </span>
                       <span className="shrink-0 text-[10px] text-slate-400">
                         {formatTimeAgo(item.createdAt)}

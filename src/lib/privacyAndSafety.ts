@@ -215,6 +215,15 @@ export function isRecordSafe(raw: Record<string, any> | null | undefined): boole
     if (!webResult.safe) return false;
   }
 
+  if (raw.socialLinks && typeof raw.socialLinks === 'object') {
+    for (const val of Object.values(raw.socialLinks as Record<string, unknown>)) {
+      if (typeof val === 'string' && val.trim()) {
+        if (!checkContentSafety(val).safe) return false;
+        if (!val.trim().startsWith('@') && !checkWebsiteSafety(val).safe) return false;
+      }
+    }
+  }
+
   return true;
 }
 

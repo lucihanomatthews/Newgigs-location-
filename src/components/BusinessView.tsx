@@ -17,7 +17,6 @@ import {
   Plus,
   Save,
   Send,
-  ShieldCheck,
   Star,
   Trash2,
   Unlock,
@@ -1258,7 +1257,7 @@ export function BusinessView({
           aria-label={`${fullScreenLogo.title} logo`}
           onClick={() => setFullScreenLogo(null)}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
         >
           <button
             type="button"
@@ -1272,16 +1271,9 @@ export function BusinessView({
             src={fullScreenLogo.url}
             alt={fullScreenLogo.title}
             onClick={(e) => e.stopPropagation()}
-            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
+            containerClassName="relative flex max-h-[86dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
+            className="max-h-[86dvh] max-w-[92vw] rounded-2xl object-contain"
           />
-          <p className="mt-3 max-w-md break-words text-center text-sm font-medium text-white/90">
-            {fullScreenLogo.title}
-          </p>
-          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Protected photo · Unauthorized saving restricted</span>
-          </span>
         </div>
       )}
 

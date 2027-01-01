@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  ExternalLink,
   Flag,
   Globe,
   Loader2,
@@ -15,7 +16,6 @@ import {
   Plus,
   Save,
   Send,
-  ShieldCheck,
   Star,
   Trash2,
   X,
@@ -49,6 +49,15 @@ import {
 } from '../lib/privacyAndSafety';
 import { ProtectedImage } from './ProtectedImage';
 import { SafetyReportModal } from './SafetyReportModal';
+import {
+  cleanSocialLinksPayload,
+  EMPTY_SOCIAL_LINKS,
+  extractSocialLinks,
+  normalizeSocialHref,
+  SOCIAL_PLATFORMS,
+  validateSocialLinks,
+  type SocialLinksMap,
+} from '../lib/socialLinks';
 
 export interface HireServiceListing {
   id: string;
@@ -62,6 +71,7 @@ export interface HireServiceListing {
   email: string;
   address: string;
   website: string;
+  socialLinks?: SocialLinksMap;
   hours: string;
   logoUrl?: string;
   status?: string;
@@ -79,6 +89,7 @@ interface ServiceFormState {
   email: string;
   address: string;
   website: string;
+  socialLinks: SocialLinksMap;
   hours: string;
   logoUrl: string;
 }
@@ -108,6 +119,7 @@ const EMPTY_FORM = (defaults?: Partial<ServiceFormState>): ServiceFormState => (
   email: defaults?.email || '',
   address: defaults?.address || '',
   website: defaults?.website || '',
+  socialLinks: { ...EMPTY_SOCIAL_LINKS, ...(defaults?.socialLinks || {}) },
   hours: defaults?.hours || '',
   logoUrl: defaults?.logoUrl || '',
 });
@@ -168,6 +180,7 @@ function mapDocToService(id: string, raw: any): HireServiceListing | null {
     email: typeof raw.email === 'string' ? raw.email : '',
     address: typeof raw.address === 'string' ? raw.address : '',
     website: typeof raw.website === 'string' ? raw.website : '',
+    socialLinks: extractSocialLinks(raw.socialLinks),
     hours: typeof raw.hours === 'string' ? raw.hours : '',
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
     status: typeof raw.status === 'string' ? raw.status : undefined,
@@ -375,6 +388,7 @@ export function HireServicesView({
       email: service.email,
       address: service.address,
       website: service.website,
+      socialLinks: { ...EMPTY_SOCIAL_LINKS, ...(service.socialLinks || {}) },
       hours: service.hours,
       logoUrl: service.logoUrl || '',
     });
@@ -445,12 +459,18 @@ export function HireServicesView({
       setFormError(webCheck.reason || 'Website link is not allowed.');
       return;
     }
+    const socialCheck = validateSocialLinks(form.socialLinks);
+    if (!socialCheck.safe) {
+      setFormError(socialCheck.reason || 'Social media link is not allowed.');
+      return;
+    }
 
     setSaving(true);
     setFormError(null);
     setFeedback(null);
     try {
       const now = new Date().toISOString();
+      const cleanedSocial = cleanSocialLinksPayload(form.socialLinks);
       const payload = {
         userId: user.uid,
         title: cleanTitle,
@@ -463,6 +483,7 @@ export function HireServicesView({
         email: form.email.trim(),
         address: form.address.trim(),
         website: form.website.trim(),
+        socialLinks: cleanedSocial,
         hours: form.hours.trim(),
         logoUrl: form.logoUrl.trim(),
         status: 'posted',
@@ -785,6 +806,39 @@ export function HireServicesView({
                           )}
                         </div>
                       )}
+                      {service.socialLinks &&
+                        SOCIAL_PLATFORMS.some((p) => Boolean(service.socialLinks?.[p.key])) && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {SOCIAL_PLATFORMS.map((platform) => {
+                              const rawSocial = service.socialLinks?.[platform.key];
+                              if (!rawSocial) return null;
+                              const href = normalizeSocialHref(platform.key, rawSocial);
+                              if (!href) {
+                                return (
+                                  <span
+                                    key={platform.key}
+                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600"
+                                  >
+                                    <span>{platform.label}:</span>
+                                    <span className="max-w-[140px] truncate">{rawSocial}</span>
+                                  </span>
+                                );
+                              }
+                              return (
+                                <a
+                                  key={platform.key}
+                                  href={href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                                >
+                                  <span>{platform.label}</span>
+                                  <ExternalLink className="h-2.5 w-2.5" />
+                                </a>
+                              );
+                            })}
+                          </div>
+                        )}
                     </div>
 
                     {!isOwner && (
@@ -1047,6 +1101,36 @@ export function HireServicesView({
                     className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>
+
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <p className="mb-2 text-xs font-bold text-slate-900">
+                    Social media links <span className="font-normal text-slate-500">(optional)</span>
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {SOCIAL_PLATFORMS.map((platform) => (
+                      <div key={platform.key} className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                          {platform.label}
+                        </label>
+                        <input
+                          type="text"
+                          value={form.socialLinks[platform.key] || ''}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              socialLinks: {
+                                ...prev.socialLinks,
+                                [platform.key]: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder={platform.placeholder}
+                          className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/15"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
 
             </form>
@@ -1106,7 +1190,7 @@ export function HireServicesView({
           aria-label={`${fullScreenLogo.title} logo`}
           onClick={() => setFullScreenLogo(null)}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
         >
           <button
             type="button"
@@ -1120,16 +1204,9 @@ export function HireServicesView({
             src={fullScreenLogo.url}
             alt={fullScreenLogo.title}
             onClick={(e) => e.stopPropagation()}
-            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
+            containerClassName="relative flex max-h-[86dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
+            className="max-h-[86dvh] max-w-[92vw] rounded-2xl object-contain"
           />
-          <p className="mt-3 max-w-md truncate text-center text-sm font-medium text-white/90">
-            {fullScreenLogo.title}
-          </p>
-          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Protected photo · Unauthorized saving restricted</span>
-          </span>
         </div>
       )}
 
