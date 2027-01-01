@@ -19,6 +19,7 @@ import {
   Trash2,
   TrendingUp,
   User,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -39,15 +40,18 @@ import { LocationAutocompleteInput } from './LocationAutocompleteInput';
 import { CASUAL_GIG_TYPES } from '../data/casualGigTypes';
 import { normalizeSafeWebsiteHref } from '../lib/privacyAndSafety';
 
+export type EditableRole = 'seeker' | 'service' | 'business';
+
 interface UserProfileModalProps {
   user: AppAuthUser;
   open: boolean;
   onClose: () => void;
+  profileType?: EditableRole | null;
+  onProfileTypeChange?: (next: EditableRole) => void;
   isBusinessProfile: boolean;
 }
 
 type ProfileSectionTab = 'overview' | 'about' | 'listings' | 'earnings' | 'edit';
-type EditableRole = 'seeker' | 'service' | 'business';
 
 interface ProfileEditFormState {
   role: EditableRole;
@@ -102,12 +106,21 @@ function compressProfileImage(file: File, maxSize = 720): Promise<string> {
   });
 }
 
-export function UserProfileModal({ user, open, onClose, isBusinessProfile }: UserProfileModalProps) {
+export function UserProfileModal({
+  user,
+  open,
+  onClose,
+  profileType,
+  onProfileTypeChange,
+  isBusinessProfile,
+}: UserProfileModalProps) {
   const [loading, setLoading] = useState(true);
   const [activeSection, setActiveSection] = useState<ProfileSectionTab>('overview');
   const [userDocData, setUserDocData] = useState<any>(null);
-  const [userListings, setUserListings] = useState<any[]>([]);
+  const [seekerListings, setSeekerListings] = useState<any[]>([]);
+  const [serviceListings, setServiceListings] = useState<any[]>([]);
   const [businessListings, setBusinessListings] = useState<any[]>([]);
+  const [vacancyListings, setVacancyListings] = useState<any[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -117,7 +130,7 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
   const coverInputRef = useRef<HTMLInputElement | null>(null);
 
   const [editForm, setEditForm] = useState<ProfileEditFormState>({
-    role: isBusinessProfile ? 'business' : 'seeker',
+    role: profileType || (isBusinessProfile ? 'business' : 'seeker'),
     displayName: '',
     businessName: '',
     category: '',
@@ -168,8 +181,10 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
         else vacancies.push({ ...item, _resolvedKind: 'vacancy' });
       });
 
-      setUserListings([...seekers, ...services, ...vacancies]);
+      setSeekerListings(seekers);
+      setServiceListings(services);
       setBusinessListings(businesses);
+      setVacancyListings(vacancies);
     } catch (err) {
       console.error('Failed to load user profile data:', err);
     } finally {
@@ -189,33 +204,62 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
     };
   }, [open, user?.uid, user?.email]);
 
-  const primaryBusiness = useMemo(() => businessListings[0] || null, [businessListings]);
-  const primaryUserListing = useMemo(() => userListings[0] || null, [userListings]);
-  const activeSource = isBusinessProfile
-    ? primaryBusiness || primaryUserListing
-    : primaryUserListing || primaryBusiness;
-
-  const detectedRole: EditableRole = useMemo(() => {
-    if (isBusinessProfile) return 'business';
-    const rawRole = String(userDocData?.profileType || '').toLowerCase();
-    if (rawRole === 'business' || rawRole === 'service' || rawRole === 'seeker') {
-      return rawRole as EditableRole;
+  const resolvedProfileRole: EditableRole = useMemo(() => {
+    const docRole = String(userDocData?.profileType || '').toLowerCase();
+    if (docRole === 'seeker' || docRole === 'service' || docRole === 'business') {
+      return docRole as EditableRole;
     }
-    if (primaryUserListing?._resolvedKind === 'service') return 'service';
-    if (primaryBusiness && !primaryUserListing) return 'business';
+    if (profileType === 'seeker' || profileType === 'service' || profileType === 'business') {
+      return profileType;
+    }
+    if (isBusinessProfile) return 'business';
+    if (serviceListings.length > 0 && seekerListings.length === 0) return 'service';
+    if (businessListings.length > 0 && seekerListings.length === 0 && serviceListings.length === 0) {
+      return 'business';
+    }
     return 'seeker';
-  }, [isBusinessProfile, userDocData?.profileType, primaryUserListing, primaryBusiness]);
+  }, [
+    userDocData?.profileType,
+    profileType,
+    isBusinessProfile,
+    serviceListings.length,
+    seekerListings.length,
+    businessListings.length,
+  ]);
+
+  const primarySeeker = seekerListings[0] || null;
+  const primaryService = serviceListings[0] || null;
+  const primaryBusiness = businessListings[0] || null;
+
+  const activeSource =
+    resolvedProfileRole === 'business'
+      ? primaryBusiness
+      : resolvedProfileRole === 'service'
+        ? primaryService
+        : primarySeeker;
+
+  const roleScopedListings = useMemo(() => {
+    if (resolvedProfileRole === 'business') {
+      return [...businessListings, ...vacancyListings];
+    }
+    if (resolvedProfileRole === 'service') {
+      return serviceListings;
+    }
+    return seekerListings;
+  }, [resolvedProfileRole, businessListings, vacancyListings, serviceListings, seekerListings]);
 
   const openEditMode = (roleOverride?: EditableRole) => {
     const bp =
       userDocData?.businessProfile && typeof userDocData.businessProfile === 'object'
         ? userDocData.businessProfile
         : {};
-    const targetRole = roleOverride || detectedRole;
+    const targetRole = roleOverride || resolvedProfileRole;
     const roleListing =
       targetRole === 'business'
         ? primaryBusiness
-        : userListings.find((l) => l._resolvedKind === targetRole) || primaryUserListing;
+        : targetRole === 'service'
+          ? primaryService
+          : primarySeeker;
 
     setEditForm({
       role: targetRole,
@@ -226,57 +270,56 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
         user.email?.split('@')[0] ||
         '',
       businessName:
-        bp.businessName ||
-        roleListing?.businessName ||
-        userDocData?.businessName ||
-        '',
+        (targetRole === 'business' || targetRole === 'service'
+          ? roleListing?.businessName || bp.businessName || userDocData?.businessName
+          : '') || '',
       category:
-        (targetRole === 'business' ? bp.category : '') ||
         roleListing?.category ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.category : '') ||
         userDocData?.primaryTrade ||
         CASUAL_GIG_TYPES[0] ||
         '',
       phone:
-        (targetRole === 'business' ? bp.phone : '') ||
+        roleListing?.phone ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.phone : '') ||
         userDocData?.phone ||
         userDocData?.contactPhone ||
-        roleListing?.phone ||
         '',
       email:
-        (targetRole === 'business' ? bp.contactEmail : '') ||
+        roleListing?.email ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.contactEmail : '') ||
         userDocData?.contactEmail ||
         userDocData?.email ||
-        roleListing?.email ||
         user.email ||
         '',
       location:
-        (targetRole === 'business' ? bp.location : '') ||
+        roleListing?.location ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.location : '') ||
         userDocData?.location ||
         userDocData?.city ||
-        roleListing?.location ||
         '',
       hours:
-        (targetRole === 'business' ? bp.hours : '') ||
-        userDocData?.hours ||
         roleListing?.hours ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.hours : '') ||
+        userDocData?.hours ||
         '',
       website:
-        (targetRole === 'business' ? bp.website : '') ||
-        userDocData?.website ||
         roleListing?.website ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.website : '') ||
+        userDocData?.website ||
         '',
       bio:
-        (targetRole === 'business' ? bp.description : '') ||
+        roleListing?.description ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.description : '') ||
         userDocData?.bio ||
         userDocData?.description ||
-        roleListing?.description ||
         '',
       logoUrl:
-        (targetRole === 'business' ? bp.logoUrl : '') ||
+        roleListing?.logoUrl ||
+        (targetRole === 'business' || targetRole === 'service' ? bp.logoUrl : '') ||
         userDocData?.logoUrl ||
         userDocData?.avatarUrl ||
         userDocData?.photoUrl ||
-        roleListing?.logoUrl ||
         '',
       coverUrl:
         userDocData?.coverUrl ||
@@ -284,8 +327,10 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
         '',
       contactPrivate: Boolean(
         targetRole === 'business'
-          ? bp.contactPrivate ?? roleListing?.contactPrivate
-          : userDocData?.contactPrivate ?? roleListing?.contactPrivate ?? roleListing?.photoPrivate
+          ? roleListing?.contactPrivate ?? bp.contactPrivate ?? userDocData?.contactPrivate
+          : targetRole === 'seeker'
+            ? roleListing?.photoPrivate ?? userDocData?.contactPrivate
+            : roleListing?.contactPrivate ?? bp.contactPrivate ?? userDocData?.contactPrivate
       ),
       syncListings: true,
     });
@@ -367,7 +412,10 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
         email: user.email,
         displayName: cleanName || cleanBusName,
         fullName: cleanName || cleanBusName,
-        businessName: cleanBusName || existingBp.businessName || '',
+        businessName:
+          editForm.role === 'seeker'
+            ? existingBp.businessName || ''
+            : cleanBusName || cleanName,
         profileType: editForm.role,
         primaryTrade: editForm.category.trim(),
         phone: editForm.phone.trim(),
@@ -386,13 +434,15 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
       };
 
       await setDoc(doc(db, 'users', user.uid), userPayload, { merge: true });
+      onProfileTypeChange?.(editForm.role);
 
-      // Sync updated profile info to active listings owned by this user if requested
       if (editForm.syncListings) {
         const targetListings =
           editForm.role === 'business'
             ? businessListings
-            : userListings.filter((l) => l._resolvedKind === editForm.role);
+            : editForm.role === 'service'
+              ? serviceListings
+              : seekerListings;
 
         await Promise.all(
           targetListings.map((listing) => {
@@ -414,6 +464,7 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
               listingPatch.contactPrivate = editForm.contactPrivate;
             } else if (editForm.role === 'service') {
               listingPatch.businessName = cleanBusName || cleanName;
+              listingPatch.contactPrivate = editForm.contactPrivate;
             } else {
               listingPatch.fullName = cleanName || cleanBusName;
               listingPatch.photoPrivate = editForm.contactPrivate;
@@ -440,74 +491,79 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
       ? userDocData.businessProfile
       : null;
 
+  const isBusiness = resolvedProfileRole === 'business';
+  const isService = resolvedProfileRole === 'service';
+  const isSeeker = resolvedProfileRole === 'seeker';
+
+  const roleBadgeLabel = isBusiness
+    ? 'Business Profile'
+    : isService
+      ? 'Service Profile'
+      : 'Seeker Profile';
+
   const displayName =
-    (isBusinessProfile ? primaryBusiness?.businessName || primaryBusiness?.title || bp?.businessName : null) ||
+    (isBusiness
+      ? primaryBusiness?.businessName || primaryBusiness?.title || bp?.businessName
+      : isService
+        ? primaryService?.businessName || primaryService?.title || bp?.businessName
+        : primarySeeker?.fullName) ||
     userDocData?.displayName ||
     userDocData?.fullName ||
-    activeSource?.fullName ||
-    activeSource?.businessName ||
     user.email?.split('@')[0] ||
-    'User';
+    (isBusiness ? 'Business' : isService ? 'Service Provider' : 'Seeker');
 
   const headline =
-    (isBusinessProfile
-      ? primaryBusiness?.category || bp?.category || 'Business Profile'
-      : userDocData?.primaryTrade ||
-        primaryUserListing?.title ||
-        primaryUserListing?.category ||
-        (detectedRole === 'service' ? 'Service Provider' : 'Seeker Profile'));
+    (isBusiness
+      ? primaryBusiness?.category || bp?.category || userDocData?.primaryTrade || 'Business'
+      : isService
+        ? primaryService?.category || bp?.category || userDocData?.primaryTrade || 'Service Provider'
+        : primarySeeker?.title || primarySeeker?.category || userDocData?.primaryTrade || 'Job & GiG Seeker');
 
   const phone =
-    (isBusinessProfile ? primaryBusiness?.phone || bp?.phone : null) ||
-    userDocData?.phone ||
-    userDocData?.contactPhone ||
     activeSource?.phone ||
-    activeSource?.contactPhone;
+    (isBusiness || isService ? bp?.phone : null) ||
+    userDocData?.phone ||
+    userDocData?.contactPhone;
 
   const email =
-    (isBusinessProfile ? primaryBusiness?.email || bp?.contactEmail : null) ||
+    activeSource?.email ||
+    (isBusiness || isService ? bp?.contactEmail : null) ||
     userDocData?.contactEmail ||
     userDocData?.email ||
-    activeSource?.email ||
     user.email;
 
   const logoUrl =
-    (isBusinessProfile ? primaryBusiness?.logoUrl || bp?.logoUrl : null) ||
+    activeSource?.logoUrl ||
+    (isBusiness || isService ? bp?.logoUrl : null) ||
     userDocData?.logoUrl ||
     userDocData?.avatarUrl ||
-    userDocData?.photoUrl ||
-    activeSource?.logoUrl;
+    userDocData?.photoUrl;
 
   const coverUrl =
     userDocData?.coverUrl ||
-    (isBusinessProfile ? primaryBusiness?.coverUrl || primaryBusiness?.logoUrl : null) ||
-    primaryBusiness?.logoUrl;
+    (isBusiness ? primaryBusiness?.coverUrl || primaryBusiness?.logoUrl : null);
 
   const location =
-    (isBusinessProfile ? primaryBusiness?.location || bp?.location : null) ||
+    activeSource?.location ||
+    (isBusiness || isService ? bp?.location : null) ||
     userDocData?.location ||
-    userDocData?.city ||
-    activeSource?.location;
+    userDocData?.city;
 
   const website =
-    (isBusinessProfile ? primaryBusiness?.website || bp?.website : null) ||
-    userDocData?.website ||
-    activeSource?.website;
+    activeSource?.website ||
+    (isBusiness || isService ? bp?.website : null) ||
+    userDocData?.website;
 
   const bio =
-    (isBusinessProfile ? primaryBusiness?.description || bp?.description : null) ||
+    activeSource?.description ||
+    (isBusiness || isService ? bp?.description : null) ||
     userDocData?.bio ||
-    userDocData?.description ||
-    activeSource?.description;
+    userDocData?.description;
 
   const hours =
-    (isBusinessProfile ? primaryBusiness?.hours || bp?.hours : null) ||
-    userDocData?.hours ||
-    activeSource?.hours;
-
-  const allListings = isBusinessProfile
-    ? businessListings
-    : [...userListings, ...businessListings];
+    activeSource?.hours ||
+    (isBusiness || isService ? bp?.hours : null) ||
+    userDocData?.hours;
 
   return (
     <div
@@ -543,12 +599,14 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
               {/* Cover Top Actions */}
               <div className="absolute top-3 right-3 left-3 flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-md border border-white/15">
-                  {isBusinessProfile ? (
+                  {isBusiness ? (
                     <Building2 className="h-3.5 w-3.5 text-emerald-300" />
+                  ) : isService ? (
+                    <Briefcase className="h-3.5 w-3.5 text-emerald-300" />
                   ) : (
-                    <User className="h-3.5 w-3.5 text-emerald-300" />
+                    <Users className="h-3.5 w-3.5 text-emerald-300" />
                   )}
-                  <span>{isBusinessProfile ? 'Business Profile' : 'User & Service Profile'}</span>
+                  <span>{roleBadgeLabel}</span>
                 </span>
                 <button
                   type="button"
@@ -576,10 +634,12 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-emerald-50 to-slate-100 text-emerald-700">
-                          {isBusinessProfile ? (
+                          {isBusiness ? (
                             <Building2 className="h-12 w-12" strokeWidth={1.8} />
+                          ) : isService ? (
+                            <Briefcase className="h-12 w-12" strokeWidth={1.8} />
                           ) : (
-                            <User className="h-12 w-12" strokeWidth={1.8} />
+                            <Users className="h-12 w-12" strokeWidth={1.8} />
                           )}
                         </div>
                       )}
@@ -610,10 +670,18 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                       {location ? ` · ${location}` : ''}
                     </p>
                     <p className="mt-1 text-xs text-slate-500 font-medium">
-                      {allListings.length} active {allListings.length === 1 ? 'listing' : 'listings'}
-                      {businessListings.length > 0 && !isBusinessProfile
-                        ? ` · ${businessListings.length} business ${businessListings.length === 1 ? 'profile' : 'profiles'}`
-                        : ''}
+                      {roleScopedListings.length} active{' '}
+                      {isBusiness
+                        ? roleScopedListings.length === 1
+                          ? 'business listing'
+                          : 'business listings'
+                        : isService
+                          ? roleScopedListings.length === 1
+                            ? 'service listing'
+                            : 'service listings'
+                          : roleScopedListings.length === 1
+                            ? 'seeker listing'
+                            : 'seeker listings'}
                     </p>
                   </div>
                 </div>
@@ -692,12 +760,16 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  Listings ({allListings.length})
+                  {isBusiness
+                    ? `Business Listings (${roleScopedListings.length})`
+                    : isService
+                      ? `Service Listings (${roleScopedListings.length})`
+                      : `Seeker Listings (${roleScopedListings.length})`}
                   {activeSection === 'listings' && (
                     <span className="absolute right-2 bottom-0 left-2 h-[3px] rounded-t-full bg-emerald-600" />
                   )}
                 </button>
-                {!isBusinessProfile && (
+                {!isBusiness && (
                   <button
                     type="button"
                     onClick={() => setActiveSection('earnings')}
@@ -787,13 +859,52 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                           </p>
                         ) : (
                           <p className="text-xs text-slate-500 italic border-b border-slate-100 pb-3">
-                            {isBusinessProfile
+                            {isBusiness
                               ? 'Verified Casually Business Profile'
-                              : 'Verified Casually Member & Service Provider'}
+                              : isService
+                                ? 'Verified Casually Service Provider'
+                                : 'Verified Casually Seeker'}
                           </p>
                         )}
 
                         <div className="space-y-2.5 text-xs text-slate-700">
+                          {isSeeker && primarySeeker?.lookingFor && (
+                            <div className="flex items-center gap-2.5">
+                              <Users className="h-4 w-4 shrink-0 text-emerald-600" />
+                              <span>
+                                Looking for{' '}
+                                <strong className="font-semibold text-slate-900">
+                                  {primarySeeker.lookingFor === 'gigs'
+                                    ? 'Casual GiGs'
+                                    : primarySeeker.lookingFor === 'employment'
+                                      ? 'Permanent Jobs'
+                                      : 'GiGs & Employment'}
+                                </strong>
+                              </span>
+                            </div>
+                          )}
+                          {isSeeker && primarySeeker?.expectedRate && (
+                            <div className="flex items-center gap-2.5">
+                              <TrendingUp className="h-4 w-4 shrink-0 text-emerald-600" />
+                              <span>
+                                Expected Rate:{' '}
+                                <strong className="font-semibold text-slate-900">
+                                  {primarySeeker.expectedRate}
+                                </strong>
+                              </span>
+                            </div>
+                          )}
+                          {isService && primaryService?.rate && (
+                            <div className="flex items-center gap-2.5">
+                              <TrendingUp className="h-4 w-4 shrink-0 text-emerald-600" />
+                              <span>
+                                Service Rate:{' '}
+                                <strong className="font-semibold text-slate-900">
+                                  {primaryService.rate}
+                                </strong>
+                              </span>
+                            </div>
+                          )}
                           {location && (
                             <div className="flex items-center gap-2.5">
                               <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
@@ -805,7 +916,9 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                           {hours && (
                             <div className="flex items-center gap-2.5">
                               <Clock className="h-4 w-4 shrink-0 text-slate-400" />
-                              <span>Hours: {hours}</span>
+                              <span>
+                                {isSeeker ? 'Availability:' : 'Hours:'} {hours}
+                              </span>
                             </div>
                           )}
                           {phone && (
@@ -840,46 +953,70 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                           )}
                           <div className="flex items-center gap-2.5">
                             <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-                            <span className="text-slate-600">Casually Verified Profile</span>
+                            <span className="text-slate-600">
+                              {isBusiness
+                                ? 'Verified Business Account'
+                                : isService
+                                  ? 'Verified Service Account'
+                                  : 'Verified Seeker Account'}
+                            </span>
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    {/* Right Main Column (Profit Balance + Active Posts/Listings Feed) */}
+                    {/* Right Main Column (Profit Balance + Role-Scoped Posts/Listings Feed) */}
                     <div className="md:col-span-7 space-y-4">
-                      {!isBusinessProfile && (
+                      {!isBusiness && (
                         <div className="rounded-xl border border-emerald-200/80 bg-white overflow-hidden shadow-xs">
                           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 bg-emerald-50/50">
                             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                               <TrendingUp className="h-4 w-4 text-emerald-600" />
-                              <span>Profit Balance &amp; Earnings</span>
+                              <span>
+                                {isSeeker
+                                  ? 'Seeker Profit Balance & Earnings'
+                                  : 'Service Profit Balance & Earnings'}
+                              </span>
                             </div>
                           </div>
-                          <UserProfitBalanceCard userId={user.uid} roleContext="service" />
+                          <UserProfitBalanceCard
+                            userId={user.uid}
+                            roleContext={isSeeker ? 'seeker' : 'service'}
+                          />
                         </div>
                       )}
 
                       <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs space-y-3">
                         <div className="flex items-center justify-between">
                           <h3 className="font-display text-sm font-bold text-slate-900">
-                            {isBusinessProfile ? 'Business Posts & Showcase' : 'Active Profiles & Listings'}
+                            {isBusiness
+                              ? 'Business Listings & Showcase'
+                              : isService
+                                ? 'My Hire Service Listings'
+                                : 'My Seeker Profiles & Listings'}
                           </h3>
                           <span className="text-[11px] font-semibold text-slate-500">
-                            {allListings.length} total
+                            {roleScopedListings.length} total
                           </span>
                         </div>
 
-                        {allListings.length === 0 ? (
+                        {roleScopedListings.length === 0 ? (
                           <div className="rounded-lg bg-slate-50 p-6 text-center text-xs text-slate-500 border border-slate-100">
                             <Sparkles className="mx-auto mb-1.5 h-5 w-5 text-slate-400" />
-                            No active listings posted yet.
+                            {isBusiness
+                              ? 'No business listings posted yet.'
+                              : isService
+                                ? 'No hire service listings posted yet.'
+                                : 'No seeker listings posted yet.'}
                           </div>
                         ) : (
                           <div className="space-y-2.5">
-                            {allListings.map((item) => {
-                              const isBus = item._resolvedKind === 'business' || Boolean(item.businessName && !item.rate && !item.lookingFor);
-                              const isSeeker = item._resolvedKind === 'seeker' || Boolean(item.lookingFor);
+                            {roleScopedListings.map((item) => {
+                              const itemIsBus =
+                                item._resolvedKind === 'business' ||
+                                Boolean(item.businessName && !item.rate && !item.lookingFor);
+                              const itemIsSeeker =
+                                item._resolvedKind === 'seeker' || Boolean(item.lookingFor);
                               return (
                                 <div
                                   key={item.id}
@@ -894,17 +1031,17 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                                   ) : (
                                     <div
                                       className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-lg ${
-                                        isBus
+                                        itemIsBus
                                           ? 'bg-blue-100 text-blue-700'
-                                          : isSeeker
+                                          : itemIsSeeker
                                             ? 'bg-emerald-100 text-emerald-700'
                                             : 'bg-amber-100 text-amber-700'
                                       }`}
                                     >
-                                      {isBus ? (
+                                      {itemIsBus ? (
                                         <Building2 className="h-5 w-5" />
-                                      ) : isSeeker ? (
-                                        <User className="h-5 w-5" />
+                                      ) : itemIsSeeker ? (
+                                        <Users className="h-5 w-5" />
                                       ) : (
                                         <Wrench className="h-5 w-5" />
                                       )}
@@ -917,20 +1054,26 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                                       </p>
                                       <span
                                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                          isBus
+                                          itemIsBus
                                             ? 'bg-blue-100 text-blue-800'
-                                            : isSeeker
+                                            : itemIsSeeker
                                               ? 'bg-emerald-100 text-emerald-800'
                                               : 'bg-slate-200 text-slate-800'
                                         }`}
                                       >
-                                        {isBus ? 'Business' : isSeeker ? 'Seeker' : 'Service'}
+                                        {itemIsBus
+                                          ? 'Business'
+                                          : itemIsSeeker
+                                            ? 'Seeker'
+                                            : 'Service'}
                                       </span>
                                     </div>
                                     <p className="mt-0.5 text-[11px] text-slate-600 truncate">
                                       {item.category || 'General'}
                                       {item.location ? ` · ${item.location}` : ''}
-                                      {item.rate || item.expectedRate ? ` · ${item.rate || item.expectedRate}` : ''}
+                                      {item.rate || item.expectedRate
+                                        ? ` · ${item.rate || item.expectedRate}`
+                                        : ''}
                                     </p>
                                     {item.description && (
                                       <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-500">
@@ -1010,7 +1153,11 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                     {bio && (
                       <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                          Bio / Description
+                          {isBusiness
+                            ? 'Business Description'
+                            : isService
+                              ? 'Service Overview'
+                              : 'Seeker Bio & Experience'}
                         </p>
                         <p className="whitespace-pre-line text-xs leading-relaxed text-slate-700">
                           {bio}
@@ -1023,17 +1170,28 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                 {activeSection === 'listings' && (
                   <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs space-y-3">
                     <h3 className="font-display text-sm font-bold text-slate-900">
-                      {isBusinessProfile ? 'Business Profiles' : 'All User, Service & Business Profiles'}
+                      {isBusiness
+                        ? 'My Business Listings'
+                        : isService
+                          ? 'My Hire Service Listings'
+                          : 'My Seeker Listings'}
                     </h3>
-                    {allListings.length === 0 ? (
+                    {roleScopedListings.length === 0 ? (
                       <p className="py-8 text-center text-xs text-slate-500">
-                        No listings found for this account yet.
+                        {isBusiness
+                          ? 'No business listings found for this business profile yet.'
+                          : isService
+                            ? 'No service listings found for this service profile yet.'
+                            : 'No seeker listings found for this seeker profile yet.'}
                       </p>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {allListings.map((item) => {
-                          const isBus = item._resolvedKind === 'business' || Boolean(item.businessName && !item.rate && !item.lookingFor);
-                          const isSeeker = item._resolvedKind === 'seeker' || Boolean(item.lookingFor);
+                        {roleScopedListings.map((item) => {
+                          const itemIsBus =
+                            item._resolvedKind === 'business' ||
+                            Boolean(item.businessName && !item.rate && !item.lookingFor);
+                          const itemIsSeeker =
+                            item._resolvedKind === 'seeker' || Boolean(item.lookingFor);
                           return (
                             <div
                               key={item.id}
@@ -1048,7 +1206,13 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                                   />
                                 ) : (
                                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
-                                    {isBus ? <Building2 className="h-6 w-6" /> : <Briefcase className="h-6 w-6" />}
+                                    {itemIsBus ? (
+                                      <Building2 className="h-6 w-6" />
+                                    ) : itemIsSeeker ? (
+                                      <Users className="h-6 w-6" />
+                                    ) : (
+                                      <Briefcase className="h-6 w-6" />
+                                    )}
                                   </div>
                                 )}
                                 <div className="min-w-0">
@@ -1056,7 +1220,11 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                                     {item.businessName || item.title || 'Listing'}
                                   </p>
                                   <p className="text-[11px] text-slate-500 truncate">
-                                    {isBus ? 'Business' : isSeeker ? 'Seeker' : 'Hire Service'}
+                                    {itemIsBus
+                                      ? 'Business'
+                                      : itemIsSeeker
+                                        ? 'Seeker'
+                                        : 'Hire Service'}
                                     {item.category ? ` · ${item.category}` : ''}
                                   </p>
                                 </div>
@@ -1074,9 +1242,12 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                   </div>
                 )}
 
-                {activeSection === 'earnings' && !isBusinessProfile && (
+                {activeSection === 'earnings' && !isBusiness && (
                   <div className="rounded-xl border border-emerald-200 bg-white overflow-hidden shadow-xs">
-                    <UserProfitBalanceCard userId={user.uid} roleContext="service" />
+                    <UserProfitBalanceCard
+                      userId={user.uid}
+                      roleContext={isSeeker ? 'seeker' : 'service'}
+                    />
                   </div>
                 )}
 
@@ -1088,10 +1259,15 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                     <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                       <div>
                         <h3 className="font-display text-sm font-bold text-slate-900">
-                          Edit &amp; Update Profile
+                          Edit &amp; Update{' '}
+                          {editForm.role === 'business'
+                            ? 'Business Profile'
+                            : editForm.role === 'service'
+                              ? 'Service Profile'
+                              : 'Seeker Profile'}
                         </h3>
                         <p className="text-[11px] text-slate-500">
-                          Seekers, services, and businesses can update profile details anytime.
+                          Seekers, services, and businesses can edit and update profile details anytime.
                         </p>
                       </div>
                       <button
@@ -1106,12 +1282,12 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                     {/* Profile Role Selector */}
                     <div>
                       <label className="block text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1.5">
-                        Profile Type
+                        Account Profile Type
                       </label>
                       <div className="grid grid-cols-3 gap-2">
                         {(
                           [
-                            { id: 'seeker', label: 'Seeker', icon: User },
+                            { id: 'seeker', label: 'Seeker', icon: Users },
                             { id: 'service', label: 'Hire Service', icon: Briefcase },
                             { id: 'business', label: 'Business', icon: Building2 },
                           ] as const
@@ -1146,7 +1322,7 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                               ? 'Business Logo'
                               : editForm.role === 'service'
                                 ? 'Service Logo / Photo'
-                                : 'Profile Photo'}
+                                : 'Seeker Profile Photo'}
                           </span>
                           {editForm.logoUrl && (
                             <button
@@ -1290,7 +1466,11 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
 
                       <div>
                         <label className="block text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1">
-                          Trade / Category
+                          {editForm.role === 'business'
+                            ? 'Business Industry / Category'
+                            : editForm.role === 'service'
+                              ? 'Service Trade / Category'
+                              : 'Primary Trade / Skill'}
                         </label>
                         <select
                           value={editForm.category}
@@ -1355,7 +1535,7 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
 
                       <div>
                         <label className="block text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1">
-                          Operating Hours / Availability
+                          {editForm.role === 'seeker' ? 'Availability' : 'Operating Hours'}
                         </label>
                         <input
                           type="text"
@@ -1386,7 +1566,11 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
 
                     <div>
                       <label className="block text-[10px] font-semibold tracking-wider text-slate-500 uppercase mb-1">
-                        Bio / Overview / Description
+                        {editForm.role === 'business'
+                          ? 'Business Description'
+                          : editForm.role === 'service'
+                            ? 'Service Overview'
+                            : 'Seeker Bio & Experience'}
                       </label>
                       <textarea
                         rows={3}
@@ -1394,7 +1578,13 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                         onChange={(e) =>
                           setEditForm((prev) => ({ ...prev, bio: e.target.value }))
                         }
-                        placeholder="Describe your skills, services, or business..."
+                        placeholder={
+                          editForm.role === 'business'
+                            ? 'Describe your business and services...'
+                            : editForm.role === 'service'
+                              ? 'Describe your services and experience...'
+                              : 'Describe your skills, work experience, and availability...'
+                        }
                         className="w-full rounded-lg border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
                     </div>
@@ -1413,8 +1603,10 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                         <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
                         <span>
                           {editForm.role === 'seeker'
-                            ? 'Keep my profile photo private on listings'
-                            : 'Keep contact details private on listings'}
+                            ? 'Keep my profile photo private on seeker listings'
+                            : editForm.role === 'service'
+                              ? 'Keep contact details private on service listings'
+                              : 'Keep contact details private on business listings'}
                         </span>
                       </label>
 
@@ -1429,7 +1621,13 @@ export function UserProfileModal({ user, open, onClose, isBusinessProfile }: Use
                         />
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                         <span>
-                          Sync updated details to my active {editForm.role === 'business' ? 'business' : editForm.role === 'service' ? 'service' : 'seeker'} listings
+                          Sync updated details to my active{' '}
+                          {editForm.role === 'business'
+                            ? 'business'
+                            : editForm.role === 'service'
+                              ? 'service'
+                              : 'seeker'}{' '}
+                          listings
                         </span>
                       </label>
                     </div>

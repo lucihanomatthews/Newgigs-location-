@@ -170,6 +170,7 @@ export default function App() {
   const [logoutReminderOpen, setLogoutReminderOpen] = useState(false);
   const [adminDashboardOpen, setAdminDashboardOpen] = useState(false);
   const [userProfileOpen, setUserProfileOpen] = useState(false);
+  const [userProfileType, setUserProfileType] = useState<'seeker' | 'service' | 'business' | null>(null);
   const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
   const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
@@ -249,6 +250,13 @@ export default function App() {
           .then((snap) => {
             if (!active) return;
             const data = snap.exists() ? snap.data() : null;
+            if (
+              data?.profileType === 'seeker' ||
+              data?.profileType === 'service' ||
+              data?.profileType === 'business'
+            ) {
+              setUserProfileType(data.profileType);
+            }
             if (!data?.onboardingCompleted) {
               setShowOnboardingModal(true);
             }
@@ -257,6 +265,8 @@ export default function App() {
             if (!active) return;
             setShowOnboardingModal(true);
           });
+      } else {
+        setUserProfileType(null);
       }
     });
     return () => {
@@ -449,6 +459,7 @@ export default function App() {
       setActiveTab(null);
       setSettingsOpen(false);
       setUserProfileOpen(false);
+      setUserProfileType(null);
       setHelpAboutOpen(false);
       setShareModalOpen(false);
       setSearchQuery('');
@@ -541,11 +552,33 @@ export default function App() {
                 setNotificationsOpen(false);
                 setUserProfileOpen(true);
               }}
-              aria-label="User Profile"
-              title="User & Service Profile"
+              aria-label={
+                userProfileType === 'business'
+                  ? 'Business Profile'
+                  : userProfileType === 'service'
+                    ? 'Service Profile'
+                    : userProfileType === 'seeker'
+                      ? 'Seeker Profile'
+                      : 'Profile'
+              }
+              title={
+                userProfileType === 'business'
+                  ? 'Business Profile'
+                  : userProfileType === 'service'
+                    ? 'Service Profile'
+                    : userProfileType === 'seeker'
+                      ? 'Seeker Profile'
+                      : 'Profile'
+              }
               className="absolute top-1/2 right-12 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-slate-100 text-slate-700 shadow-sm transition hover:bg-slate-200 hover:text-slate-900 active:scale-95"
             >
-              <User className="h-4 w-4" strokeWidth={2.2} />
+              {userProfileType === 'business' ? (
+                <Building2 className="h-4 w-4" strokeWidth={2.2} />
+              ) : userProfileType === 'service' ? (
+                <Briefcase className="h-4 w-4" strokeWidth={2.2} />
+              ) : (
+                <User className="h-4 w-4" strokeWidth={2.2} />
+              )}
             </button>
             <button
               type="button"
@@ -1412,7 +1445,11 @@ export default function App() {
           user={user}
           open={userProfileOpen}
           onClose={() => setUserProfileOpen(false)}
-          isBusinessProfile={activeTab === 'business'}
+          profileType={userProfileType}
+          onProfileTypeChange={setUserProfileType}
+          isBusinessProfile={
+            userProfileType ? userProfileType === 'business' : activeTab === 'business'
+          }
         />
       )}
 
@@ -1432,6 +1469,7 @@ export default function App() {
           user={user}
           onComplete={(profileType, selectedTrade) => {
             setShowOnboardingModal(false);
+            setUserProfileType(profileType);
             if (profileType === 'seeker') {
               setActiveTab('seekers');
               setSelectedTrades((prev) => ({ ...prev, seekers: selectedTrade }));
