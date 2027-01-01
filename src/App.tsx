@@ -619,35 +619,33 @@ export default function App() {
               {(activeTab === 'seekers' || activeTab === 'services') && user && (
                 <SmallProfitButton userId={user.uid} roleContext={activeTab === 'seekers' ? 'seeker' : 'service'} />
               )}
-              <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                <FeatureInfoButton featureId={activeTab} />
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNotificationsOpen(false);
-                      setAdminDashboardOpen(true);
-                    }}
-                    aria-label="Admin Dashboard"
-                    title="Platform Admin Dashboard (Lucihanomatthews@gmail.com)"
-                    className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-amber-300/90 bg-amber-50 text-amber-700 shadow-sm backdrop-blur-md transition hover:border-amber-400 hover:bg-amber-100 hover:text-amber-800 active:scale-95"
-                  >
-                    <ShieldAlert className="h-3.5 w-3.5" strokeWidth={2.2} />
-                  </button>
-                )}
+              <FeatureInfoButton featureId={activeTab} />
+              {isAdmin && (
                 <button
                   type="button"
                   onClick={() => {
                     setNotificationsOpen(false);
-                    setSettingsOpen(true);
+                    setAdminDashboardOpen(true);
                   }}
-                  aria-label="Settings"
-                  title="Settings"
-                  className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-600 shadow-sm backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
+                  aria-label="Admin Dashboard"
+                  title="Platform Admin Dashboard (Lucihanomatthews@gmail.com)"
+                  className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-amber-300/90 bg-amber-50 text-amber-700 shadow-sm backdrop-blur-md transition hover:border-amber-400 hover:bg-amber-100 hover:text-amber-800 active:scale-95"
                 >
-                  <Settings className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  <ShieldAlert className="h-3.5 w-3.5" strokeWidth={2.2} />
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  setSettingsOpen(true);
+                }}
+                aria-label="Settings"
+                title="Settings"
+                className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-600 shadow-sm backdrop-blur-md transition hover:border-emerald-300 hover:text-emerald-700 active:scale-95"
+              >
+                <Settings className="h-3.5 w-3.5" strokeWidth={2.2} />
+              </button>
             </div>
           )}
         </div>
