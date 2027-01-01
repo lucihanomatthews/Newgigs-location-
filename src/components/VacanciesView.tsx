@@ -15,7 +15,6 @@ import {
   Plus,
   Save,
   Send,
-  ShieldCheck,
   Trash2,
   X,
   XCircle,
@@ -59,6 +58,7 @@ import {
   normalizeSafeWebsiteHref,
 } from '../lib/privacyAndSafety';
 import { ProtectedImage } from './ProtectedImage';
+import { FullScreenImageModal } from './FullScreenImageModal';
 import { SafetyReportModal } from './SafetyReportModal';
 
 export interface VacancyListing {
@@ -1452,37 +1452,13 @@ export function VacanciesView({
 
       {/* Full-Screen Protected Logo Viewer */}
       {fullScreenLogo && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${fullScreenLogo.title} logo`}
-          onClick={() => setFullScreenLogo(null)}
-          onContextMenu={(e) => e.preventDefault()}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
-        >
-          <button
-            type="button"
-            onClick={() => setFullScreenLogo(null)}
-            aria-label="Close full screen logo"
-            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <ProtectedImage
-            src={fullScreenLogo.url}
-            alt={fullScreenLogo.title}
-            onClick={(e) => e.stopPropagation()}
-            containerClassName="relative flex max-h-[82dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
-            className="max-h-[82dvh] max-w-[92vw] rounded-2xl object-contain"
-          />
-          <p className="mt-3 max-w-[92vw] break-words text-center text-sm font-medium text-white/90 sm:max-w-md">
-            {fullScreenLogo.title}
-          </p>
-          <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Protected photo · Unauthorized saving restricted</span>
-          </span>
-        </div>
+        <FullScreenImageModal
+          src={fullScreenLogo.url}
+          alt={fullScreenLogo.title}
+          ariaLabel={`${fullScreenLogo.title} logo`}
+          closeAriaLabel="Close full screen logo"
+          onClose={() => setFullScreenLogo(null)}
+        />
       )}
 
       <SafetyReportModal

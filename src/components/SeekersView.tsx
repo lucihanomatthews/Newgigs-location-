@@ -59,6 +59,7 @@ import {
   normalizeSafeWebsiteHref,
 } from '../lib/privacyAndSafety';
 import { ProtectedImage } from './ProtectedImage';
+import { FullScreenImageModal } from './FullScreenImageModal';
 import { SafetyReportModal } from './SafetyReportModal';
 import { UserProfitBalanceCard } from './UserProfitBalanceCard';
 import {
@@ -1351,30 +1352,13 @@ export function SeekersView({
 
       {/* Full-Screen Protected Photo Viewer */}
       {fullScreenLogo && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${fullScreenLogo.title} photo`}
-          onClick={() => setFullScreenLogo(null)}
-          onContextMenu={(e) => e.preventDefault()}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm select-none"
-        >
-          <button
-            type="button"
-            onClick={() => setFullScreenLogo(null)}
-            aria-label="Close full screen photo"
-            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <ProtectedImage
-            src={fullScreenLogo.url}
-            alt={fullScreenLogo.title}
-            onClick={(e) => e.stopPropagation()}
-            containerClassName="relative flex max-h-[86dvh] max-w-[92vw] items-center justify-center overflow-hidden rounded-2xl shadow-2xl select-none"
-            className="max-h-[86dvh] max-w-[92vw] rounded-2xl object-contain"
-          />
-        </div>
+        <FullScreenImageModal
+          src={fullScreenLogo.url}
+          alt={fullScreenLogo.title}
+          ariaLabel={`${fullScreenLogo.title} photo`}
+          closeAriaLabel="Close full screen photo"
+          onClose={() => setFullScreenLogo(null)}
+        />
       )}
       {/* Direct Service-to-Seeker Inbox Modal */}
       {inboxSeeker && (
