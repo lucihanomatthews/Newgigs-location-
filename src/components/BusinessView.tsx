@@ -69,6 +69,7 @@ export interface BusinessListing {
   hours: string;
   contactPrivate: boolean;
   logoUrl?: string;
+  status?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -183,6 +184,14 @@ function mapDocToBusiness(id: string, raw: any): BusinessListing | null {
     hours: typeof raw.hours === 'string' ? raw.hours : '',
     contactPrivate: Boolean(raw.contactPrivate),
     logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
+    status:
+      typeof raw.status === 'string'
+        ? raw.status
+        : raw.approved === true
+          ? 'approved'
+          : raw.approved === false
+            ? 'rejected'
+            : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };
@@ -362,6 +371,7 @@ export function BusinessView({
 
     return businesses.filter((b) => {
       if (reportedIds.has(b.id)) return false;
+      if (b.status === 'rejected' && b.userId !== user.uid) return false;
       if (cat) {
         const haystack = [b.category, b.title, b.businessName, b.description].join(' ').toLowerCase();
         const matchesCategory =
@@ -488,7 +498,11 @@ export function BusinessView({
         hours: form.hours.trim(),
         contactPrivate: Boolean(form.contactPrivate),
         logoUrl: form.logoUrl.trim(),
-        status: 'posted',
+        status: editingBusiness
+          ? editingBusiness.status === 'approved'
+            ? 'approved'
+            : 'pending'
+          : 'pending',
         isPosted: true,
         updatedAt: now,
       };
@@ -719,6 +733,22 @@ export function BusinessView({
                           {metaParts.join(' · ')}
                         </p>
                       )}
+                      {business.status === 'approved' ? (
+                        <div className="mt-1 mr-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
+                          <span>Approved</span>
+                        </div>
+                      ) : isOwner && business.status === 'rejected' ? (
+                        <div className="mt-1 mr-1.5 inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-700">
+                          <X className="h-2.5 w-2.5" strokeWidth={2.5} />
+                          <span>Rejected by Admin</span>
+                        </div>
+                      ) : isOwner && (business.status === 'pending' || business.status === 'posted') ? (
+                        <div className="mt-1 mr-1.5 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          <Clock className="h-2.5 w-2.5" />
+                          <span>Pending review</span>
+                        </div>
+                      ) : null}
                       {business.userId && userRatings[business.userId] ? (
                         <div
                           aria-label={`Rated ${userRatings[business.userId].avg} out of 5 stars from ${userRatings[business.userId].count} review${userRatings[business.userId].count > 1 ? 's' : ''}`}
