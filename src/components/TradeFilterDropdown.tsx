@@ -44,13 +44,13 @@ export function TradeFilterDropdown({ value, onChange, resetKey }: TradeFilterDr
           aria-expanded={open}
           aria-haspopup="listbox"
           onClick={() => setOpen((prev) => !prev)}
-          className={`inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+          className={`inline-flex min-h-[28px] max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition ${
             hasFilter ? 'text-emerald-700' : 'text-slate-700 hover:text-slate-900'
           }`}
         >
-          <SlidersHorizontal className="h-3 w-3 shrink-0" strokeWidth={2.2} />
-          <span className="break-words text-left leading-tight">
-            {hasFilter ? value : 'Filter trades'}
+          <SlidersHorizontal className="h-2.5 w-2.5 shrink-0" strokeWidth={2.2} />
+          <span className="truncate text-left leading-tight">
+            {hasFilter ? value : 'Trades'}
           </span>
           <ChevronDown
             className={`h-3 w-3 shrink-0 text-slate-400 transition-transform ${
