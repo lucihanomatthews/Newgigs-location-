@@ -6,6 +6,7 @@ import {
   Building2,
   Check,
   ClipboardList,
+  CreditCard,
   Eye,
   EyeOff,
   HelpCircle,
@@ -29,6 +30,7 @@ import {
   doc,
   getDoc,
   onAuthStateChanged,
+  onSnapshot,
   setDoc,
   signInWithEmailPassword,
   signInWithGoogleOAuth,
@@ -37,6 +39,12 @@ import {
   type AppAuthUser,
 } from './lib/supabaseData';
 import { ToolsWallpaper } from './components/ToolsWallpaper';
+import { usePlatformBilling } from './hooks/usePlatformBilling';
+import {
+  computeUserBillingState,
+  TRIAL_DURATION_DAYS,
+} from './lib/subscriptionBilling';
+import { SubscriptionPaymentModal } from './components/SubscriptionPaymentModal';
 import { HireServicesView } from './components/HireServicesView';
 import { BusinessView } from './components/BusinessView';
 import { GigsView } from './components/GigsView';
@@ -169,12 +177,28 @@ export default function App() {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [logoutReminderOpen, setLogoutReminderOpen] = useState(false);
   const [adminDashboardOpen, setAdminDashboardOpen] = useState(false);
+  const [userDocData, setUserDocData] = useState<Record<string, any> | null>(null);
+  const [subscriptionModalOpen, setSubscriptionModalOpen] = useState(false);
   const [termsRequiredForUser, setTermsRequiredForUser] = useState(false);
   const [savingTermsAgreement, setSavingTermsAgreement] = useState(false);
   const welcomeShownForUidRef = useRef<string | null>(null);
+  const trialBackfilledUidRef = useRef<string | null>(null);
   const justSignedUpRef = useRef(false);
   const isAdmin = Boolean(
     user?.email && user.email.trim().toLowerCase() === 'lucihanomatthews@gmail.com'
+  );
+  const { settings: platformBillingSettings } = usePlatformBilling(Boolean(user));
+  const billingState = computeUserBillingState(
+    userDocData,
+    platformBillingSettings,
+    isAdmin
+  );
+  const paymentGateActive = Boolean(
+    user &&
+      !showIntro &&
+      !showOnboardingModal &&
+      !termsRequiredForUser &&
+      billingState.requiresPaymentGate
   );
   const anyModalOpen =
     serviceModalOpen ||
@@ -183,7 +207,9 @@ export default function App() {
     vacancyModalOpen ||
     seekerModalOpen ||
     settingsOpen ||
-    adminDashboardOpen;
+    adminDashboardOpen ||
+    subscriptionModalOpen ||
+    paymentGateActive;
 
   usePresenceHeartbeat(user);
   const onlineUsers = useOnlineUsersMap(Boolean(user));
@@ -226,13 +252,19 @@ export default function App() {
   useEffect(() => {
     if (!settingsOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !helpAboutOpen && !legalModalOpen && !shareModalOpen) {
+      if (
+        e.key === 'Escape' &&
+        !helpAboutOpen &&
+        !legalModalOpen &&
+        !shareModalOpen &&
+        !subscriptionModalOpen
+      ) {
         setSettingsOpen(false);
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [settingsOpen, helpAboutOpen, legalModalOpen, shareModalOpen]);
+  }, [settingsOpen, helpAboutOpen, legalModalOpen, shareModalOpen, subscriptionModalOpen]);
 
   useEffect(() => {
     let active = true;
@@ -243,26 +275,11 @@ export default function App() {
       if (nextUser) {
         setShowIntro(false);
         setActiveTab((prev) => prev ?? 'gigs');
-        getDoc(doc(db, 'users', nextUser.uid))
-          .then((snap) => {
-            if (!active) return;
-            const data = snap.exists() ? snap.data() : null;
-            const pt =
-              typeof data?.profileType === 'string'
-                ? data.profileType.trim().toLowerCase()
-                : '';
-            setUserProfileType(pt);
-            if (!data?.onboardingCompleted) {
-              setShowOnboardingModal(true);
-            }
-          })
-          .catch(() => {
-            if (!active) return;
-            setUserProfileType('');
-            setShowOnboardingModal(true);
-          });
       } else {
         setUserProfileType('');
+        setUserDocData(null);
+        setSubscriptionModalOpen(false);
+        trialBackfilledUidRef.current = null;
       }
     });
     return () => {
@@ -270,6 +287,52 @@ export default function App() {
       unsub();
     };
   }, []);
+
+  useEffect(() => {
+    if (!user?.uid) {
+      setUserDocData(null);
+      setUserProfileType('');
+      trialBackfilledUidRef.current = null;
+      return;
+    }
+    let active = true;
+    const unsub = onSnapshot(doc(db, 'users', user.uid), (snap) => {
+      if (!active) return;
+      const data = snap.exists() ? (snap.data() as Record<string, any>) : null;
+      setUserDocData(data);
+      const pt =
+        typeof data?.profileType === 'string'
+          ? data.profileType.trim().toLowerCase()
+          : '';
+      setUserProfileType(pt);
+      if (!data?.onboardingCompleted) {
+        setShowOnboardingModal(true);
+      }
+      if (trialBackfilledUidRef.current !== user.uid && !data?.trialStartedAt) {
+        trialBackfilledUidRef.current = user.uid;
+        const fallbackStart =
+          (typeof data?.createdAt === 'string' && data.createdAt) ||
+          (typeof data?.termsAcceptedAt === 'string' && data.termsAcceptedAt) ||
+          new Date().toISOString();
+        void setDoc(
+          doc(db, 'users', user.uid),
+          {
+            email: user.email,
+            trialStartedAt: fallbackStart,
+            subscriptionStatus:
+              typeof data?.subscriptionStatus === 'string' && data.subscriptionStatus
+                ? data.subscriptionStatus
+                : 'trial',
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [user?.uid, user?.email]);
 
   // Verify that every signed-in user/service/business has agreed to current Terms & Privacy
   useEffect(() => {
@@ -474,8 +537,13 @@ export default function App() {
       await markUserOffline(user?.uid);
       await signOutUser(null);
       welcomeShownForUidRef.current = null;
+      trialBackfilledUidRef.current = null;
       justSignedUpRef.current = false;
       setWelcomeBackOpen(false);
+      setUserDocData(null);
+      setSubscriptionModalOpen(false);
+      setShowOnboardingModal(false);
+      setAdminDashboardOpen(false);
       setEmail('');
       setPassword('');
       setAgreedToTerms(false);
@@ -1296,6 +1364,59 @@ export default function App() {
 
             <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
               <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                {TRIAL_DURATION_DAYS}-Day Trial &amp; Subscription
+              </p>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-emerald-700 shadow-xs">
+                    <CreditCard className="h-4 w-4" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">
+                      {billingState.phase === 'admin'
+                        ? 'Admin Exempt'
+                        : billingState.phase === 'active'
+                          ? `Active · ${billingState.paidDaysLeft}d left`
+                          : billingState.phase === 'trial'
+                            ? `${TRIAL_DURATION_DAYS}-Day Trial · ${billingState.trialDaysLeft}d left`
+                            : billingState.phase === 'pending_review'
+                              ? 'Proof Under Review'
+                              : billingState.phase === 'rejected'
+                                ? 'Payment Proof Rejected'
+                                : 'Trial Ended · Payment Required'}
+                    </p>
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      {billingState.phase === 'admin'
+                        ? 'Configure monthly fees & bank details in Admin'
+                        : `${
+                            billingState.role === 'business'
+                              ? 'Business'
+                              : billingState.role === 'service'
+                                ? 'Hire Service'
+                                : 'Seeker'
+                          } fee: ${userCurrency.symbol}${billingState.monthlyFee.toFixed(2)}/mo via bank transfer`}
+                    </p>
+                  </div>
+                </div>
+                {!isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setSubscriptionModalOpen(true);
+                    }}
+                    className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                  >
+                    {billingState.phase === 'trial' || billingState.phase === 'active'
+                      ? 'Billing'
+                      : 'Pay / Proof'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2 border-b border-slate-100 pb-4">
+              <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
                 Privacy &amp; Safety
               </p>
               <button
@@ -1513,6 +1634,23 @@ export default function App() {
           open={adminDashboardOpen}
           onClose={() => setAdminDashboardOpen(false)}
           adminUser={user}
+        />
+      )}
+
+      {user && !isAdmin && (
+        <SubscriptionPaymentModal
+          open={paymentGateActive || subscriptionModalOpen}
+          blocking={paymentGateActive}
+          user={user}
+          userDisplayName={
+            (typeof userDocData?.displayName === 'string' && userDocData.displayName) ||
+            user.displayName ||
+            user.email
+          }
+          billingState={billingState}
+          platformSettings={platformBillingSettings}
+          onClose={() => setSubscriptionModalOpen(false)}
+          onLogout={() => void handleSignOut()}
         />
       )}
 

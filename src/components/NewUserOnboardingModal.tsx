@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Briefcase, Building2, Check, FileText, Loader2, Upload, Users } from 'lucide-react';
 import { BUSINESS_WORK_TRADES, CASUAL_GIG_TYPES } from '../data/casualGigTypes';
-import { db, doc, setDoc, type AppAuthUser } from '../lib/supabaseData';
+import { db, doc, getDoc, setDoc, type AppAuthUser } from '../lib/supabaseData';
 
 interface NewUserOnboardingModalProps {
   open: boolean;
@@ -45,8 +45,20 @@ export function NewUserOnboardingModal({
     setSaving(true);
     try {
       const now = new Date().toISOString();
+      const userRef = doc(db, 'users', user.uid);
+      const existingSnap = await getDoc(userRef).catch(() => null);
+      const existingData = existingSnap && existingSnap.exists() ? existingSnap.data() : null;
+      const trialStartedAt =
+        typeof existingData?.trialStartedAt === 'string' && existingData.trialStartedAt
+          ? existingData.trialStartedAt
+          : now;
+      const subscriptionStatus =
+        typeof existingData?.subscriptionStatus === 'string' && existingData.subscriptionStatus
+          ? existingData.subscriptionStatus
+          : 'trial';
+
       await setDoc(
-        doc(db, 'users', user.uid),
+        userRef,
         {
           email: user.email,
           onboardingCompleted: true,
@@ -54,6 +66,8 @@ export function NewUserOnboardingModal({
           primaryTrade: selectedTrade,
           supportingDoc: docFileName || 'Business_Document.pdf',
           docStatus: profileType === 'seeker' ? 'approved' : 'pending_review',
+          trialStartedAt,
+          subscriptionStatus,
           updatedAt: now,
         },
         { merge: true }

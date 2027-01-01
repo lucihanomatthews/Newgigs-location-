@@ -9,11 +9,13 @@ import {
   DollarSign,
   ExternalLink,
   FileText,
+  Landmark,
   Loader2,
   Mail,
   MapPin,
   Phone,
   Plus,
+  Save,
   Search,
   ShieldAlert,
   TrendingUp,
@@ -32,6 +34,14 @@ import {
 } from '../lib/supabaseData';
 import { useUserCurrency } from '../hooks/useUserCurrency';
 import { ToolsWallpaper } from './ToolsWallpaper';
+import {
+  computeUserBillingState,
+  DEFAULT_PLATFORM_BILLING_SETTINGS,
+  normalizeBillingSettings,
+  normalizeRoleForBilling,
+  type PaymentProofRecord,
+  type PlatformBillingSettings,
+} from '../lib/subscriptionBilling';
 
 interface AdminDashboardProps {
   open: boolean;
@@ -39,7 +49,7 @@ interface AdminDashboardProps {
   adminUser: AppAuthUser;
 }
 
-type AdminTabId = 'signups' | 'services' | 'businesses' | 'subscriptions';
+type AdminTabId = 'signups' | 'services' | 'businesses' | 'subscriptions' | 'pricing';
 type ReviewFilter = 'all' | 'pending' | 'approved' | 'rejected';
 
 interface UserSignupItem {
@@ -53,6 +63,9 @@ interface UserSignupItem {
   onboardingCompleted?: boolean;
   isOnline?: boolean;
   lastSeenAt?: string;
+  trialStartedAt?: string;
+  subscriptionStatus?: string;
+  subscriptionPaidUntil?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -90,7 +103,7 @@ interface BusinessApprovalItem {
 interface SubscriptionLedgerItem {
   id: string;
   entityName: string;
-  entityType: 'business' | 'service';
+  entityType: 'business' | 'service' | 'seeker';
   planName: string;
   amount: number;
   status: 'active' | 'paid' | 'overdue';
@@ -115,14 +128,39 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
   const [signupRoleFilter, setSignupRoleFilter] = useState<string>('all');
   const [serviceStatusFilter, setServiceStatusFilter] = useState<ReviewFilter>('all');
   const [businessStatusFilter, setBusinessStatusFilter] = useState<ReviewFilter>('all');
-  const [docModalItem, setDocModalItem] = useState<{ name: string; docName: string } | null>(null);
+  const [proofStatusFilter, setProofStatusFilter] = useState<ReviewFilter>('all');
+  const [docModalItem, setDocModalItem] = useState<{
+    name: string;
+    docName: string;
+    docUrl?: string;
+  } | null>(null);
 
   const [usersList, setUsersList] = useState<UserSignupItem[]>([]);
   const [servicesList, setServicesList] = useState<ServiceApprovalItem[]>([]);
   const [listingBusinesses, setListingBusinesses] = useState<BusinessApprovalItem[]>([]);
   const [subscriptionsList, setSubscriptionsList] = useState<SubscriptionLedgerItem[]>([]);
+  const [paymentProofs, setPaymentProofs] = useState<PaymentProofRecord[]>([]);
+  const [platformSettings, setPlatformSettings] = useState<PlatformBillingSettings>(
+    DEFAULT_PLATFORM_BILLING_SETTINGS
+  );
   const [loading, setLoading] = useState(true);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+
+  // Editable Fees & Bank Transfer form states
+  const [seekerFeeInput, setSeekerFeeInput] = useState('9.99');
+  const [serviceFeeInput, setServiceFeeInput] = useState('19.99');
+  const [businessFeeInput, setBusinessFeeInput] = useState('29.99');
+  const [bankNameInput, setBankNameInput] = useState('');
+  const [accountNameInput, setAccountNameInput] = useState('');
+  const [accountNumberInput, setAccountNumberInput] = useState('');
+  const [branchCodeInput, setBranchCodeInput] = useState('');
+  const [referenceNoteInput, setReferenceNoteInput] = useState(
+    DEFAULT_PLATFORM_BILLING_SETTINGS.bankDetails.referenceNote
+  );
+  const [savingPricing, setSavingPricing] = useState(false);
+  const [savingBank, setSavingBank] = useState(false);
+  const [pricingSavedMsg, setPricingSavedMsg] = useState<string | null>(null);
+  const [bankSavedMsg, setBankSavedMsg] = useState<string | null>(null);
 
   const [showAddSubModal, setShowAddSubModal] = useState(false);
   const [newSubEntity, setNewSubEntity] = useState('');
@@ -151,6 +189,21 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
     if (!open) return;
     setLoading(true);
 
+    const unsubBilling = onSnapshot(doc(db, 'platform', 'billingSettings'), (snap) => {
+      const normalized = snap.exists()
+        ? normalizeBillingSettings(snap.data())
+        : DEFAULT_PLATFORM_BILLING_SETTINGS;
+      setPlatformSettings(normalized);
+      setSeekerFeeInput(normalized.seekerMonthlyFee.toFixed(2));
+      setServiceFeeInput(normalized.serviceMonthlyFee.toFixed(2));
+      setBusinessFeeInput(normalized.businessMonthlyFee.toFixed(2));
+      setBankNameInput(normalized.bankDetails.bankName);
+      setAccountNameInput(normalized.bankDetails.accountName);
+      setAccountNumberInput(normalized.bankDetails.accountNumber);
+      setBranchCodeInput(normalized.bankDetails.branchCode);
+      setReferenceNoteInput(normalized.bankDetails.referenceNote);
+    });
+
     const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
       const uList: UserSignupItem[] = [];
       snap.docs.forEach((d) => {
@@ -170,6 +223,9 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
           onboardingCompleted: Boolean(raw.onboardingCompleted),
           isOnline: Boolean(raw.isOnline),
           lastSeenAt: raw.lastSeenAt,
+          trialStartedAt: raw.trialStartedAt,
+          subscriptionStatus: raw.subscriptionStatus,
+          subscriptionPaidUntil: raw.subscriptionPaidUntil,
           createdAt: raw.createdAt || raw.updatedAt,
           updatedAt: raw.updatedAt,
         });
@@ -201,9 +257,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
           updatedAt: raw.updatedAt || raw.createdAt,
         });
       });
-      sList.sort(
-        (a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0')
-      );
+      sList.sort((a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0'));
       setServicesList(sList);
     });
 
@@ -245,92 +299,75 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
           updatedAt: raw.updatedAt || raw.createdAt,
         });
       });
-      bList.sort(
-        (a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0')
-      );
+      bList.sort((a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0'));
       setListingBusinesses(bList);
     });
 
-    const unsubSubs = onSnapshot(collection(db, 'marketRequests'), (snap) => {
+    const unsubRequests = onSnapshot(collection(db, 'marketRequests'), (snap) => {
       const subs: SubscriptionLedgerItem[] = [];
+      const proofs: PaymentProofRecord[] = [];
       snap.docs.forEach((d) => {
         const raw = d.data();
-        if (raw && raw.type === 'subscription_fee') {
+        if (!raw || typeof raw !== 'object') return;
+        if (raw.type === 'subscription_fee') {
           subs.push({
             id: d.id,
-            entityName: raw.entityName || 'Business Subscriber',
-            entityType: raw.entityType === 'service' ? 'service' : 'business',
+            entityName: raw.entityName || 'Subscriber',
+            entityType:
+              raw.entityType === 'service'
+                ? 'service'
+                : raw.entityType === 'seeker'
+                  ? 'seeker'
+                  : 'business',
             planName: raw.planName || 'Monthly Subscription',
             amount: Number(raw.amount) || 29.99,
             status: raw.status || 'paid',
             date: raw.date || raw.createdAt || new Date().toISOString(),
             invoiceId: raw.invoiceId || `INV-${d.id.substring(0, 6).toUpperCase()}`,
           });
+        } else if (raw.type === 'payment_proof') {
+          proofs.push({
+            id: d.id,
+            userId: typeof raw.userId === 'string' ? raw.userId : '',
+            userEmail: typeof raw.userEmail === 'string' ? raw.userEmail : '',
+            userName: typeof raw.userName === 'string' ? raw.userName : raw.userEmail || 'Member',
+            profileType: normalizeRoleForBilling(raw.profileType),
+            amount: Number(raw.amount) || 0,
+            currencyCode: typeof raw.currencyCode === 'string' ? raw.currencyCode : 'USD',
+            currencySymbol: typeof raw.currencySymbol === 'string' ? raw.currencySymbol : '$',
+            reference: typeof raw.reference === 'string' ? raw.reference : '',
+            fileName: typeof raw.fileName === 'string' ? raw.fileName : 'Proof_of_Payment.pdf',
+            fileUrl: typeof raw.fileUrl === 'string' ? raw.fileUrl : '',
+            status:
+              raw.status === 'approved' || raw.status === 'rejected'
+                ? raw.status
+                : 'pending',
+            rejectionReason:
+              typeof raw.rejectionReason === 'string' ? raw.rejectionReason : undefined,
+            createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+            updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+          });
         }
       });
-      if (subs.length === 0) {
-        subs.push(
-          {
-            id: 'sub-base-1',
-            entityName: 'Apex Plumbing & Heating Co.',
-            entityType: 'business',
-            planName: 'Business Pro Monthly',
-            amount: 29.99,
-            status: 'paid',
-            date: new Date(Date.now() - 86400000 * 2).toISOString(),
-            invoiceId: 'INV-APEX-881',
-          },
-          {
-            id: 'sub-base-2',
-            entityName: 'Elite Master Electricians',
-            entityType: 'business',
-            planName: 'Business Pro Monthly',
-            amount: 29.99,
-            status: 'paid',
-            date: new Date(Date.now() - 86400000 * 4).toISOString(),
-            invoiceId: 'INV-ELT-402',
-          },
-          {
-            id: 'sub-base-3',
-            entityName: 'GreenThumb Landscaping LLC',
-            entityType: 'service',
-            planName: 'Service Premium Tier',
-            amount: 19.99,
-            status: 'paid',
-            date: new Date(Date.now() - 86400000 * 7).toISOString(),
-            invoiceId: 'INV-GRN-109',
-          },
-          {
-            id: 'sub-base-4',
-            entityName: 'Precision Carpentry Specialists',
-            entityType: 'service',
-            planName: 'Service Premium Tier',
-            amount: 19.99,
-            status: 'paid',
-            date: new Date(Date.now() - 86400000 * 12).toISOString(),
-            invoiceId: 'INV-PRC-774',
-          }
-        );
-      }
       subs.sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+      proofs.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       setSubscriptionsList(subs);
+      setPaymentProofs(proofs);
       setLoading(false);
     });
 
     return () => {
+      unsubBilling();
       unsubUsers();
       unsubServices();
       unsubMarketBusinesses();
-      unsubSubs();
+      unsubRequests();
     };
   }, [open]);
 
-  // Combine posted business pages (marketListings type='business') and onboarded business accounts
   const businessesList = useMemo(() => {
     const userDocById = new Map(usersList.map((u) => [u.id, u]));
-    const listingOwnerIds = new Set(
-      listingBusinesses.map((b) => b.userId).filter(Boolean)
-    );
+    const listingOwnerIds = new Set(listingBusinesses.map((b) => b.userId).filter(Boolean));
 
     const enrichedListings = listingBusinesses.map((b) => {
       const ownerDoc = b.userId ? userDocById.get(b.userId) : undefined;
@@ -373,6 +410,8 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
   const pendingBusinessesCount = businessesList.filter((b) => b.status === 'pending').length;
   const approvedBusinessesCount = businessesList.filter((b) => b.status === 'approved').length;
   const rejectedBusinessesCount = businessesList.filter((b) => b.status === 'rejected').length;
+
+  const pendingProofsCount = paymentProofs.filter((p) => p.status === 'pending').length;
 
   const totalSubFeeBalance = useMemo(() => {
     return subscriptionsList.reduce((acc, curr) => acc + curr.amount, 0);
@@ -420,14 +459,23 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
     });
   }, [businessesList, businessStatusFilter, searchQuery]);
 
+  const filteredProofs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return paymentProofs.filter((p) => {
+      if (proofStatusFilter !== 'all' && p.status !== proofStatusFilter) return false;
+      if (!q) return true;
+      return [p.userName, p.userEmail, p.profileType, p.reference, p.fileName]
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [paymentProofs, proofStatusFilter, searchQuery]);
+
   const filteredSubscriptions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return subscriptionsList;
     return subscriptionsList.filter((item) =>
-      [item.entityName, item.planName, item.invoiceId]
-        .join(' ')
-        .toLowerCase()
-        .includes(q)
+      [item.entityName, item.planName, item.invoiceId].join(' ').toLowerCase().includes(q)
     );
   }, [subscriptionsList, searchQuery]);
 
@@ -493,6 +541,131 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
     }
   };
 
+  const handlePaymentProofDecision = async (
+    proof: PaymentProofRecord,
+    decision: 'approved' | 'rejected'
+  ) => {
+    setActionBusyId(proof.id);
+    try {
+      const nowMs = Date.now();
+      const now = new Date(nowMs).toISOString();
+      const paidUntil = new Date(nowMs + 30 * 24 * 60 * 60 * 1000).toISOString();
+
+      await setDoc(
+        doc(db, 'marketRequests', proof.id),
+        {
+          status: decision,
+          rejectionReason:
+            decision === 'rejected'
+              ? 'Bank transfer could not be verified. Please upload a clearer proof of payment.'
+              : '',
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      if (proof.userId) {
+        await setDoc(
+          doc(db, 'users', proof.userId),
+          {
+            subscriptionStatus: decision === 'approved' ? 'active' : 'rejected',
+            ...(decision === 'approved' ? { subscriptionPaidUntil: paidUntil } : {}),
+            paymentRejectionReason:
+              decision === 'rejected'
+                ? 'Bank transfer could not be verified. Please upload a clearer proof of payment.'
+                : '',
+            latestPaymentProof: {
+              requestId: proof.id,
+              fileName: proof.fileName,
+              fileUrl: proof.fileUrl,
+              amount: proof.amount,
+              role: proof.profileType,
+              reference: proof.reference,
+              submittedAt: proof.createdAt,
+              status: decision,
+            },
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      }
+
+      if (decision === 'approved') {
+        await addDoc(collection(db, 'marketRequests'), {
+          type: 'subscription_fee',
+          entityName: proof.userName || proof.userEmail,
+          entityType: proof.profileType,
+          planName: `${proof.profileType.charAt(0).toUpperCase() + proof.profileType.slice(1)} Monthly (Bank Transfer)`,
+          amount: proof.amount,
+          status: 'paid',
+          date: now,
+          invoiceId: `INV-${proof.id.substring(0, 6).toUpperCase()}`,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    } catch {
+      // Ignored
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleSaveSubscriptionFees = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sFee = Math.max(0, Number.parseFloat(seekerFeeInput) || 0);
+    const svFee = Math.max(0, Number.parseFloat(serviceFeeInput) || 0);
+    const bFee = Math.max(0, Number.parseFloat(businessFeeInput) || 0);
+    setSavingPricing(true);
+    setPricingSavedMsg(null);
+    try {
+      await setDoc(
+        doc(db, 'platform', 'billingSettings'),
+        {
+          seekerMonthlyFee: Math.round(sFee * 100) / 100,
+          serviceMonthlyFee: Math.round(svFee * 100) / 100,
+          businessMonthlyFee: Math.round(bFee * 100) / 100,
+          updatedAt: new Date().toISOString(),
+          updatedBy: adminUser.email,
+        },
+        { merge: true }
+      );
+      setPricingSavedMsg('Monthly subscription fees updated for Seekers, Services, and Businesses.');
+      window.setTimeout(() => setPricingSavedMsg(null), 3500);
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
+  const handleSaveBankDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBank(true);
+    setBankSavedMsg(null);
+    try {
+      await setDoc(
+        doc(db, 'platform', 'billingSettings'),
+        {
+          bankDetails: {
+            bankName: bankNameInput.trim(),
+            accountName: accountNameInput.trim(),
+            accountNumber: accountNumberInput.trim(),
+            branchCode: branchCodeInput.trim(),
+            referenceNote:
+              referenceNoteInput.trim() ||
+              DEFAULT_PLATFORM_BILLING_SETTINGS.bankDetails.referenceNote,
+          },
+          updatedAt: new Date().toISOString(),
+          updatedBy: adminUser.email,
+        },
+        { merge: true }
+      );
+      setBankSavedMsg('Bank transfer details saved and live for all users.');
+      window.setTimeout(() => setBankSavedMsg(null), 3500);
+    } finally {
+      setSavingBank(false);
+    }
+  };
+
   const handleAddSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
     const amt = parseFloat(newSubAmount);
@@ -549,8 +722,21 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
       id: 'subscriptions',
       label: 'Billing',
       icon: CreditCard,
+      badgeCount: pendingProofsCount,
+      badgeTone: 'amber',
+    },
+    {
+      id: 'pricing',
+      label: 'Fees & Bank',
+      icon: Landmark,
     },
   ];
+
+  const docUrlIsImage = Boolean(
+    docModalItem?.docUrl &&
+      (docModalItem.docUrl.startsWith('data:image/') ||
+        /\.(png|jpe?g|webp|gif)(\?|$)/i.test(docModalItem.docUrl))
+  );
 
   return (
     <div
@@ -594,35 +780,36 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
 
         {/* Main Active Feature Content */}
         <main className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-          {/* Shared Search Control for Active Tab */}
-          <div className="relative max-w-md">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              type="text"
-              placeholder={
-                activeTab === 'signups'
-                  ? 'Search signups by name, trade, or email...'
-                  : activeTab === 'services'
-                    ? 'Search services by title, provider, trade, or area...'
-                    : activeTab === 'businesses'
-                      ? 'Search businesses by name, trade, location, or email...'
-                      : 'Search billing by business, plan, or invoice ID...'
-              }
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 w-full rounded-xl border border-slate-700 bg-slate-900/90 pr-8 pl-9 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          {activeTab !== 'pricing' && (
+            <div className="relative max-w-md">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                placeholder={
+                  activeTab === 'signups'
+                    ? 'Search signups by name, trade, or email...'
+                    : activeTab === 'services'
+                      ? 'Search services by title, provider, trade, or area...'
+                      : activeTab === 'businesses'
+                        ? 'Search businesses by name, trade, location, or email...'
+                        : 'Search proofs or invoices by user, reference, or ID...'
+                }
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-9 w-full rounded-xl border border-slate-700 bg-slate-900/90 pr-8 pl-9 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {loading && (
             <div className="flex h-64 items-center justify-center gap-2 text-slate-400">
@@ -672,10 +859,10 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-sm font-bold text-white sm:text-base">
-                    Application Signups &amp; Members
+                    Application Signups &amp; 30-Day Trial Status
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Registered app accounts, selected trades, and supporting document verification.
+                    Registered accounts, 30-day free trial countdowns, and supporting document verification.
                   </p>
                 </div>
                 <select
@@ -697,141 +884,160 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                     <tr>
                       <th className="px-4 py-3">User &amp; Email</th>
                       <th className="px-4 py-3">Role</th>
-                      <th className="px-4 py-3">Trade</th>
+                      <th className="px-4 py-3">Trial / Plan</th>
                       <th className="px-4 py-3">Supporting Doc</th>
-                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Doc Status</th>
                       <th className="px-4 py-3">Online</th>
-                      <th className="px-4 py-3">Updated</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/80">
-                    {filteredUsers.map((userItem) => (
-                      <tr key={userItem.id} className="transition hover:bg-slate-800/50">
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-white">
-                            {userItem.displayName || 'Casually Member'}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-400">{userItem.email}</div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                              userItem.profileType === 'seeker'
-                                ? 'border border-emerald-400/20 bg-emerald-500/15 text-emerald-300'
-                                : userItem.profileType === 'service'
-                                  ? 'border border-blue-400/20 bg-blue-500/15 text-blue-300'
-                                  : userItem.profileType === 'business'
-                                    ? 'border border-purple-400/20 bg-purple-500/15 text-purple-300'
-                                    : 'bg-slate-800 text-slate-300'
-                            }`}
-                          >
-                            {userItem.profileType || 'Seeker'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 font-medium text-slate-200">
-                          {userItem.primaryTrade || 'General'}
-                        </td>
-                        <td className="px-4 py-3">
-                          {userItem.supportingDoc ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDocModalItem({
-                                  name: userItem.displayName || userItem.email,
-                                  docName: userItem.supportingDoc!,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 hover:underline"
+                    {filteredUsers.map((userItem) => {
+                      const billing = computeUserBillingState(
+                        userItem,
+                        platformSettings,
+                        userItem.email.toLowerCase() === 'lucihanomatthews@gmail.com'
+                      );
+                      return (
+                        <tr key={userItem.id} className="transition hover:bg-slate-800/50">
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-white">
+                              {userItem.displayName || 'Casually Member'}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-400">
+                              {userItem.email}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                userItem.profileType === 'seeker'
+                                  ? 'border border-emerald-400/20 bg-emerald-500/15 text-emerald-300'
+                                  : userItem.profileType === 'service'
+                                    ? 'border border-blue-400/20 bg-blue-500/15 text-blue-300'
+                                    : userItem.profileType === 'business'
+                                      ? 'border border-purple-400/20 bg-purple-500/15 text-purple-300'
+                                      : 'bg-slate-800 text-slate-300'
+                              }`}
                             >
-                              <FileText className="h-3.5 w-3.5" />
-                              <span className="max-w-[140px] truncate">{userItem.supportingDoc}</span>
-                            </button>
-                          ) : (
-                            <span className="italic text-slate-500">None required</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              userItem.docStatus === 'approved'
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : userItem.docStatus === 'rejected'
-                                  ? 'bg-red-500/20 text-red-300'
-                                  : 'bg-amber-500/20 text-amber-300'
-                            }`}
-                          >
-                            {userItem.docStatus === 'approved' ? (
-                              <CheckCircle2 className="h-3 w-3" />
-                            ) : userItem.docStatus === 'rejected' ? (
-                              <XCircle className="h-3 w-3" />
+                              {userItem.profileType || 'Seeker'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            {billing.phase === 'admin' ? (
+                              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                                Admin Exempt
+                              </span>
+                            ) : billing.phase === 'active' ? (
+                              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                Active ({billing.paidDaysLeft}d left)
+                              </span>
+                            ) : billing.phase === 'trial' ? (
+                              <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-300">
+                                30d Trial ({billing.trialDaysLeft}d left)
+                              </span>
+                            ) : billing.phase === 'pending_review' ? (
+                              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                                Proof Pending
+                              </span>
                             ) : (
-                              <Clock className="h-3 w-3" />
+                              <span className="rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-semibold text-red-300">
+                                Trial Ended
+                              </span>
                             )}
-                            <span>
-                              {userItem.docStatus === 'approved'
-                                ? 'Approved'
-                                : userItem.docStatus === 'rejected'
-                                  ? 'Rejected'
-                                  : 'Pending Review'}
-                            </span>
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          {userItem.isOnline ? (
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
-                              <span className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20" />
-                              Online
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-500">Offline</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-[11px] tabular-nums text-slate-400">
-                          {userItem.updatedAt
-                            ? new Date(userItem.updatedAt).toLocaleDateString(undefined, {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                              })
-                            : 'Recent'}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            {userItem.docStatus !== 'approved' && (
+                          </td>
+                          <td className="px-4 py-3">
+                            {userItem.supportingDoc ? (
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  await setDoc(
-                                    doc(db, 'users', userItem.id),
-                                    { docStatus: 'approved' },
-                                    { merge: true }
-                                  );
-                                }}
-                                className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                                onClick={() =>
+                                  setDocModalItem({
+                                    name: userItem.displayName || userItem.email,
+                                    docName: userItem.supportingDoc!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 hover:underline"
                               >
-                                Approve
+                                <FileText className="h-3.5 w-3.5" />
+                                <span className="max-w-[140px] truncate">{userItem.supportingDoc}</span>
                               </button>
+                            ) : (
+                              <span className="italic text-slate-500">None required</span>
                             )}
-                            {userItem.docStatus !== 'rejected' && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await setDoc(
-                                    doc(db, 'users', userItem.id),
-                                    { docStatus: 'rejected' },
-                                    { merge: true }
-                                  );
-                                }}
-                                className="rounded border border-red-800 bg-red-950/60 px-2 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-900"
-                              >
-                                Reject
-                              </button>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                userItem.docStatus === 'approved'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : userItem.docStatus === 'rejected'
+                                    ? 'bg-red-500/20 text-red-300'
+                                    : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {userItem.docStatus === 'approved' ? (
+                                <CheckCircle2 className="h-3 w-3" />
+                              ) : userItem.docStatus === 'rejected' ? (
+                                <XCircle className="h-3 w-3" />
+                              ) : (
+                                <Clock className="h-3 w-3" />
+                              )}
+                              <span>
+                                {userItem.docStatus === 'approved'
+                                  ? 'Approved'
+                                  : userItem.docStatus === 'rejected'
+                                    ? 'Rejected'
+                                    : 'Pending Review'}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            {userItem.isOnline ? (
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                                <span className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20" />
+                                Online
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">Offline</span>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              {userItem.docStatus !== 'approved' && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await setDoc(
+                                      doc(db, 'users', userItem.id),
+                                      { docStatus: 'approved' },
+                                      { merge: true }
+                                    );
+                                  }}
+                                  className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              {userItem.docStatus !== 'rejected' && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await setDoc(
+                                      doc(db, 'users', userItem.id),
+                                      { docStatus: 'rejected' },
+                                      { merge: true }
+                                    );
+                                  }}
+                                  className="rounded border border-red-800 bg-red-950/60 px-2 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-900"
+                                >
+                                  Reject
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -943,9 +1149,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                         <h3 className="font-display mt-2 text-sm font-bold text-white">
                           {service.title}
                         </h3>
-                        <p className="text-xs font-medium text-slate-300">
-                          {service.businessName}
-                        </p>
+                        <p className="text-xs font-medium text-slate-300">{service.businessName}</p>
 
                         <div className="mt-2.5 space-y-1 text-xs text-slate-400">
                           <div className="flex items-center gap-1.5">
@@ -1122,9 +1326,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                           </span>
                         </div>
 
-                        <h3 className="font-display mt-2 text-sm font-bold text-white">
-                          {biz.name}
-                        </h3>
+                        <h3 className="font-display mt-2 text-sm font-bold text-white">{biz.name}</h3>
                         {biz.title && biz.title !== biz.name && (
                           <p className="text-xs font-medium text-slate-300">{biz.title}</p>
                         )}
@@ -1202,16 +1404,16 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
             </div>
           )}
 
-          {/* FEATURE 4: SUBSCRIPTION FEE BALANCE & BILLING */}
+          {/* FEATURE 4: PROOF OF PAYMENT REVIEWS & SUBSCRIPTION BILLING */}
           {!loading && activeTab === 'subscriptions' && (
-            <div className="space-y-5">
+            <div className="space-y-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-sm font-bold text-white sm:text-base">
-                    Subscription Fee Balance &amp; Billing
+                    Bank Transfer Proof Reviews &amp; Subscription Balance
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Subscription ledger, collected monthly fees, and active subscriber accounts.
+                    Verify uploaded bank transfer proof documents after 30-day trials end and track revenue.
                   </p>
                 </div>
                 <button
@@ -1236,91 +1438,441 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                     {formatMoney(totalSubFeeBalance)}
                   </p>
                   <p className="mt-1 text-xs text-emerald-300">
-                    {subscriptionsList.length} active subscription records ({userCurrency.currencyCode})
+                    {subscriptionsList.length} paid records ({userCurrency.currencyCode})
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-5 shadow-lg">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                      Pending Payment Proofs
+                    </p>
+                    <Clock className="h-5 w-5 text-amber-400" />
+                  </div>
+                  <p className="mt-2 text-3xl font-extrabold text-amber-300 tabular-nums">
+                    {pendingProofsCount}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Bank transfer proofs awaiting verification.
                   </p>
                 </div>
 
                 <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-5 shadow-lg">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      Monthly Recurring Revenue
+                      Monthly Plan Rates
                     </p>
                     <TrendingUp className="h-5 w-5 text-blue-400" />
                   </div>
-                  <p className="mt-2 text-3xl font-extrabold text-white tabular-nums">
-                    {formatMoney(totalSubFeeBalance * 0.42)}
+                  <p className="mt-2 text-xs leading-relaxed text-slate-200 tabular-nums">
+                    Seekers: <strong className="text-emerald-400">{formatMoney(platformSettings.seekerMonthlyFee)}</strong> · Services:{' '}
+                    <strong className="text-blue-400">{formatMoney(platformSettings.serviceMonthlyFee)}</strong> · Businesses:{' '}
+                    <strong className="text-purple-400">{formatMoney(platformSettings.businessMonthlyFee)}</strong>
                   </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Est. 30-day recurring run-rate from active accounts.
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-5 shadow-lg">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      Standard Subscription Tier
-                    </p>
-                    <CreditCard className="h-5 w-5 text-purple-400" />
-                  </div>
-                  <p className="mt-2 text-3xl font-extrabold text-white tabular-nums">
-                    {formatMoney(29.99)}{' '}
-                    <span className="text-xs font-normal text-slate-400">/ month</span>
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Verified business profile &amp; unlimited listing fee.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('pricing')}
+                    className="mt-2 text-[11px] font-semibold text-emerald-400 hover:underline"
+                  >
+                    Edit fees &amp; bank details &rarr;
+                  </button>
                 </div>
               </div>
 
+              {/* Uploaded Proof of Payment Documents */}
+              <div className="space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                    Uploaded Proof of Payment Documents
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['all', 'pending', 'approved', 'rejected'] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setProofStatusFilter(status)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize transition ${
+                          proofStatusFilter === status
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {filteredProofs.length === 0 ? (
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">
+                    No proof of payment uploads match the current filter.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {filteredProofs.map((proof) => (
+                      <div
+                        key={proof.id}
+                        className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-slate-900/80 p-4 shadow-md"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="rounded border border-emerald-400/20 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                              {proof.profileType}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                proof.status === 'approved'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : proof.status === 'rejected'
+                                    ? 'bg-red-500/20 text-red-300'
+                                    : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {proof.status === 'approved'
+                                ? 'Approved'
+                                : proof.status === 'rejected'
+                                  ? 'Rejected'
+                                  : 'Pending Verification'}
+                            </span>
+                          </div>
+
+                          <div>
+                            <h4 className="font-display text-sm font-bold text-white">
+                              {proof.userName}
+                            </h4>
+                            <p className="font-mono text-[11px] text-slate-400">{proof.userEmail}</p>
+                          </div>
+
+                          <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2 text-xs">
+                            <span className="text-slate-400">Amount</span>
+                            <span className="font-bold text-emerald-400 tabular-nums">
+                              {proof.currencySymbol}
+                              {proof.amount.toFixed(2)} ({proof.currencyCode})
+                            </span>
+                          </div>
+
+                          {proof.reference && (
+                            <p className="text-[11px] text-slate-300">
+                              <span className="text-slate-500">Ref:</span>{' '}
+                              <span className="font-mono">{proof.reference}</span>
+                            </p>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDocModalItem({
+                                name: proof.userName || proof.userEmail,
+                                docName: proof.fileName,
+                                docUrl: proof.fileUrl,
+                              })
+                            }
+                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-emerald-400 hover:border-emerald-500/50 hover:underline"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <FileText className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{proof.fileName}</span>
+                            </span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2 border-t border-slate-800 pt-2">
+                          <button
+                            type="button"
+                            disabled={actionBusyId === proof.id || proof.status === 'rejected'}
+                            onClick={() => void handlePaymentProofDecision(proof, 'rejected')}
+                            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-red-800 bg-red-950/50 text-xs font-semibold text-red-300 hover:bg-red-900 disabled:opacity-45"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            <span>{proof.status === 'rejected' ? 'Rejected' : 'Reject'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusyId === proof.id || proof.status === 'approved'}
+                            onClick={() => void handlePaymentProofDecision(proof, 'approved')}
+                            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45"
+                          >
+                            {actionBusyId === proof.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5" />
+                            )}
+                            <span>{proof.status === 'approved' ? 'Approved' : 'Approve'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Subscription Transactions Table */}
               <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 shadow-md">
                 <div className="border-b border-slate-800 bg-slate-900 px-4 py-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-white">
                     Subscription Transactions &amp; Invoices
                   </h3>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-slate-300">
-                    <thead className="border-b border-slate-800 bg-slate-900/80 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                      <tr>
-                        <th className="px-4 py-3">Invoice ID</th>
-                        <th className="px-4 py-3">Business / Entity</th>
-                        <th className="px-4 py-3">Subscription Tier</th>
-                        <th className="px-4 py-3">Fee Amount</th>
-                        <th className="px-4 py-3">Payment Status</th>
-                        <th className="px-4 py-3">Date Collected</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/80">
-                      {filteredSubscriptions.map((item) => (
-                        <tr key={item.id} className="transition hover:bg-slate-800/50">
-                          <td className="px-4 py-3 font-mono font-medium text-emerald-400">
-                            {item.invoiceId}
-                          </td>
-                          <td className="px-4 py-3 font-semibold text-white">
-                            {item.entityName}
-                          </td>
-                          <td className="px-4 py-3 text-slate-300">{item.planName}</td>
-                          <td className="px-4 py-3 font-bold text-emerald-300 tabular-nums">
-                            {formatMoney(item.amount)}
-                          </td>
-                          <td className="px-4 py-3">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                              <Check className="h-3 w-3" />
-                              <span>Paid</span>
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 tabular-nums text-slate-400">
-                            {new Date(item.date).toLocaleDateString(undefined, {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                            })}
-                          </td>
+                {filteredSubscriptions.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-400">
+                    No subscription transactions recorded yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs text-slate-300">
+                      <thead className="border-b border-slate-800 bg-slate-900/80 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        <tr>
+                          <th className="px-4 py-3">Invoice ID</th>
+                          <th className="px-4 py-3">Member / Business</th>
+                          <th className="px-4 py-3">Subscription Plan</th>
+                          <th className="px-4 py-3">Fee Amount</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3">Date Collected</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/80">
+                        {filteredSubscriptions.map((item) => (
+                          <tr key={item.id} className="transition hover:bg-slate-800/50">
+                            <td className="px-4 py-3 font-mono font-medium text-emerald-400">
+                              {item.invoiceId}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-white">
+                              {item.entityName}
+                            </td>
+                            <td className="px-4 py-3 text-slate-300">{item.planName}</td>
+                            <td className="px-4 py-3 font-bold text-emerald-300 tabular-nums">
+                              {formatMoney(item.amount)}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                <Check className="h-3 w-3" />
+                                <span>Paid</span>
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 tabular-nums text-slate-400">
+                              {new Date(item.date).toLocaleDateString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                              })}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* FEATURE 5: SUBSCRIPTION FEES & BANK TRANSFER DETAILS */}
+          {!loading && activeTab === 'pricing' && (
+            <div className="mx-auto max-w-4xl space-y-5">
+              <div>
+                <h2 className="text-sm font-bold text-white sm:text-base">
+                  Monthly Subscription Fees &amp; Bank Transfer Details
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Set monthly subscription rates for Seekers, Hire Services, and Businesses after their 30-day free trial, and configure the bank account for transfers.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                {/* Monthly Fees Editor */}
+                <form
+                  onSubmit={(e) => void handleSaveSubscriptionFees(e)}
+                  className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg"
+                >
+                  <div className="flex items-center gap-2.5 border-b border-slate-800 pb-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                      <DollarSign className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white">Monthly Subscription Fees</h3>
+                      <p className="text-[11px] text-slate-400">
+                        Applied automatically when each 30-day free trial ends.
+                      </p>
+                    </div>
+                  </div>
+
+                  {pricingSavedMsg && (
+                    <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>{pricingSavedMsg}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-300">
+                        Seekers Monthly Fee ({userCurrency.symbol} / month)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={seekerFeeInput}
+                        onChange={(e) => setSeekerFeeInput(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 text-sm text-white tabular-nums focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-300">
+                        Hire Services Monthly Fee ({userCurrency.symbol} / month)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={serviceFeeInput}
+                        onChange={(e) => setServiceFeeInput(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 text-sm text-white tabular-nums focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-300">
+                        Businesses Monthly Fee ({userCurrency.symbol} / month)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={businessFeeInput}
+                        onChange={(e) => setBusinessFeeInput(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 text-sm text-white tabular-nums focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingPricing}
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+                  >
+                    {savingPricing ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+                    <span>Save Monthly Fees</span>
+                  </button>
+                </form>
+
+                {/* Bank Transfer Details Editor */}
+                <form
+                  onSubmit={(e) => void handleSaveBankDetails(e)}
+                  className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg"
+                >
+                  <div className="flex items-center gap-2.5 border-b border-slate-800 pb-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-500/15 text-blue-400">
+                      <Landmark className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white">Bank Transfer Details</h3>
+                      <p className="text-[11px] text-slate-400">
+                        Shown to Seekers, Services, and Businesses to pay by bank transfer.
+                      </p>
+                    </div>
+                  </div>
+
+                  {bankSavedMsg && (
+                    <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>{bankSavedMsg}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-300">
+                        Bank Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={bankNameInput}
+                        onChange={(e) => setBankNameInput(e.target.value)}
+                        placeholder="e.g. First National Bank"
+                        className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-300">
+                        Account Holder Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={accountNameInput}
+                        onChange={(e) => setAccountNameInput(e.target.value)}
+                        placeholder="e.g. Casually Pty Ltd"
+                        className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-300">
+                          Account Number *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={accountNumberInput}
+                          onChange={(e) => setAccountNumberInput(e.target.value)}
+                          placeholder="e.g. 62819044210"
+                          className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 font-mono text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-300">
+                          Branch / Routing Code
+                        </label>
+                        <input
+                          type="text"
+                          value={branchCodeInput}
+                          onChange={(e) => setBranchCodeInput(e.target.value)}
+                          placeholder="e.g. 250655"
+                          className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 font-mono text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-300">
+                        Payment Reference Instructions
+                      </label>
+                      <input
+                        type="text"
+                        value={referenceNoteInput}
+                        onChange={(e) => setReferenceNoteInput(e.target.value)}
+                        placeholder="Use your registered email as payment reference"
+                        className="h-10 w-full rounded-xl border border-slate-700 bg-slate-800 px-3 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingBank}
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+                  >
+                    {savingBank ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+                    <span>Save Bank Transfer Details</span>
+                  </button>
+                </form>
               </div>
             </div>
           )}
@@ -1331,7 +1883,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
           aria-label="Admin navigation"
           className="relative z-20 shrink-0 border-t border-slate-800 bg-slate-900/95 backdrop-blur-md pb-[env(safe-area-inset-bottom,0px)]"
         >
-          <div className="mx-auto grid h-16 max-w-2xl grid-cols-4 items-center px-1">
+          <div className="mx-auto grid h-16 max-w-2xl grid-cols-5 items-center px-0.5 sm:px-1">
             {bottomNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -1341,12 +1893,12 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                   type="button"
                   onClick={() => setActiveTab(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`relative flex h-full flex-col items-center justify-center gap-0.5 rounded-xl px-1 transition active:scale-95 ${
+                  className={`relative flex h-full flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 transition active:scale-95 ${
                     active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <div
-                    className={`relative flex h-7 w-11 items-center justify-center rounded-full transition ${
+                    className={`relative flex h-7 w-10 items-center justify-center rounded-full transition ${
                       active ? 'bg-emerald-500/15' : ''
                     }`}
                   >
@@ -1363,7 +1915,9 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                       </span>
                     )}
                   </div>
-                  <span className="text-[10px] font-semibold tracking-tight">{item.label}</span>
+                  <span className="truncate text-[10px] font-semibold tracking-tight">
+                    {item.label}
+                  </span>
                 </button>
               );
             })}
@@ -1388,7 +1942,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                     <FileText className="h-5 w-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white">Supporting Document</h3>
+                    <h3 className="text-sm font-bold text-white">Document Preview</h3>
                     <p className="text-xs text-slate-400">{docModalItem.name}</p>
                   </div>
                 </div>
@@ -1402,22 +1956,31 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                 </button>
               </div>
 
-              <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950 p-4 text-center">
-                <FileText className="mx-auto h-10 w-10 text-emerald-400" />
+              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-center">
+                {docUrlIsImage && docModalItem.docUrl ? (
+                  <img
+                    src={docModalItem.docUrl}
+                    alt={docModalItem.docName}
+                    referrerPolicy="no-referrer"
+                    className="mx-auto max-h-64 w-full rounded-lg object-contain"
+                  />
+                ) : (
+                  <FileText className="mx-auto h-10 w-10 text-emerald-400" />
+                )}
                 <p className="truncate font-mono text-xs font-semibold text-white">
                   {docModalItem.docName}
                 </p>
-                <p className="text-[11px] text-slate-400">
-                  Official document uploaded from device during verification onboarding.
-                </p>
-                <div className="flex justify-center gap-2 pt-2">
-                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    Valid PDF Format
-                  </span>
-                  <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                    Verified Device Hash
-                  </span>
-                </div>
+                {docModalItem.docUrl && (
+                  <a
+                    href={docModalItem.docUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>Open / Download Document</span>
+                  </a>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -1449,7 +2012,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                 <div>
                   <h3 className="text-sm font-bold text-white">Record Subscription Payment</h3>
                   <p className="text-xs text-slate-400">
-                    Manually log a business or service subscription fee.
+                    Manually log a seeker, service, or business subscription fee.
                   </p>
                 </div>
                 <button
@@ -1465,7 +2028,7 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
               <form onSubmit={handleAddSubscription} className="space-y-3 text-xs">
                 <div>
                   <label className="block text-[10px] font-semibold uppercase text-slate-400">
-                    Business / Provider Name *
+                    Member / Business Name *
                   </label>
                   <input
                     type="text"
@@ -1500,9 +2063,9 @@ export function AdminDashboard({ open, onClose, adminUser }: AdminDashboardProps
                       onChange={(e) => setNewSubPlan(e.target.value)}
                       className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-2 text-white focus:border-emerald-500 focus:outline-none"
                     >
-                      <option value="Business Monthly Pro">Business Monthly Pro</option>
-                      <option value="Service Premium Tier">Service Premium Tier</option>
-                      <option value="Annual Enterprise">Annual Enterprise</option>
+                      <option value="Business Monthly Pro">Business Monthly</option>
+                      <option value="Service Premium Tier">Service Monthly</option>
+                      <option value="Seeker Monthly Plan">Seeker Monthly</option>
                     </select>
                   </div>
                 </div>
